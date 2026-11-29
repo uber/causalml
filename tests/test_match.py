@@ -235,3 +235,115 @@ def test_match_optimizer(generate_unmatched_data):
     matched = optimizer.search_best_match(df)
 
     assert sum(matched[TREATMENT_COL] == 0) == sum(matched[TREATMENT_COL] != 0)
+
+
+def test_match_optimizer_uses_deviation_transformation_for_matched_data():
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        min_users_per_group=2,
+        max_deviation=0.1,
+        smd_cols=[],
+        dev_cols_transformations={"spend": np.median},
+        verbose=False,
+    )
+    optimizer.original_stats = {"spend": 2.0}
+    matched = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            "spend": [1.0, 2.0, 100.0, 1.0, 2.0, 3.0],
+        }
+    )
+    tableone = pd.DataFrame({"SMD": [0.05]}, index=["spend"])
+
+    optimizer.check_table_one(tableone, matched, [SCORE_COL], 0.95, 0.1)
+
+    assert optimizer.best_score == 0.0
+    assert optimizer.pass_all
+
+
+def test_match_optimizer_equal_zero_deviation_statistics_pass():
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        min_users_per_group=2,
+        max_deviation=0.1,
+        smd_cols=[],
+        dev_cols_transformations={"spend": np.median},
+        verbose=False,
+    )
+    original = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1],
+            "spend": [0.0, 0.0, 10.0],
+        }
+    )
+    optimizer.original_stats = {
+        "spend": np.median(original.loc[original[TREATMENT_COL] == 1, "spend"])
+    }
+    matched = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            "spend": [0.0, 0.0, 5.0, 0.0, 0.0, 3.0],
+        }
+    )
+    tableone = pd.DataFrame({"SMD": [0.05]}, index=["spend"])
+
+    optimizer.check_table_one(tableone, matched, [SCORE_COL], 0.95, 0.1)
+
+    assert optimizer.best_score == 0.0
+    assert optimizer.pass_all
+
+
+def test_match_optimizer_equal_infinite_deviation_statistics_fail():
+    def infinite_stat(values):
+        return np.inf
+
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        min_users_per_group=2,
+        max_deviation=0.1,
+        smd_cols=[],
+        dev_cols_transformations={"spend": infinite_stat},
+        verbose=False,
+    )
+    original = pd.DataFrame({TREATMENT_COL: [1, 1, 1], "spend": [1.0, 2.0, 3.0]})
+    optimizer.original_stats = {
+        "spend": infinite_stat(original.loc[original[TREATMENT_COL] == 1, "spend"])
+    }
+    matched = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            "spend": [1.0, 2.0, 3.0, 1.0, 2.0, 3.0],
+        }
+    )
+    tableone = pd.DataFrame({"SMD": [0.05]}, index=["spend"])
+
+    with np.errstate(invalid="ignore"):
+        optimizer.check_table_one(tableone, matched, [SCORE_COL], 0.95, 0.1)
+
+    assert not optimizer.pass_all
+
+
+def test_match_optimizer_named_index_matches_unnamed_index():
+    df = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            SCORE_COL: [0.1, 0.2, 0.3, 0.1, 0.2, 0.3],
+        }
+    )
+    named_df = df.copy()
+    named_df.index.name = "user_id"
+
+    optimizer_kwargs = {
+        "treatment_col": TREATMENT_COL,
+        "ps_col": SCORE_COL,
+        "matching_covariates": [SCORE_COL],
+        "min_users_per_group": 1,
+        "smd_cols": [SCORE_COL],
+        "dev_cols_transformations": {SCORE_COL: np.mean},
+        "max_iter_per_param": 2,
+        "verbose": False,
+    }
+    unnamed_matched = MatchOptimizer(**optimizer_kwargs).search_best_match(df)
+    named_matched = MatchOptimizer(**optimizer_kwargs).search_best_match(named_df)
+
+    pd.testing.assert_frame_equal(named_matched, unnamed_matched, check_names=False)
