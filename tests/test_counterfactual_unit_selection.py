@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LogisticRegressionCV
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 
 from causalml.dataset import make_uplift_classification
 from causalml.optimize.unit_selection import CounterfactualUnitSelector
@@ -10,6 +10,74 @@ from causalml.optimize.utils import get_treatment_costs
 from causalml.optimize.utils import get_actual_value
 
 from tests.const import RANDOM_SEED
+
+
+def _make_unbalanced_unit_selection_data():
+    return pd.DataFrame(
+        {
+            "feature": np.ones(1000),
+            "treatment": np.r_[np.ones(200), np.zeros(800)],
+            "outcome": np.r_[
+                np.ones(120),
+                np.zeros(80),
+                np.ones(200),
+                np.zeros(600),
+            ],
+        }
+    )
+
+
+def test_counterfactual_unit_selection_exact_benefit_uses_arm_probabilities():
+    data = _make_unbalanced_unit_selection_data()
+    treatment_probability = 0.6
+    control_probability = 0.25
+
+    for theta, gamma, beta, delta in [
+        (3, 5, 8, 0),
+        (0, -2.5, 17.5, -20),
+    ]:
+        cus = CounterfactualUnitSelector(
+            learner=LogisticRegression(tol=1e-12),
+            nevertaker_payoff=theta,
+            alwaystaker_payoff=gamma,
+            complier_payoff=beta,
+            defier_payoff=delta,
+        )
+        cus.fit(data=data, treatment="treatment", outcome="outcome")
+
+        payoff = cus.predict(data=data, treatment="treatment", outcome="outcome")
+        expected = (
+            (beta - theta) * treatment_probability
+            + (gamma - beta) * control_probability
+            + theta
+        )
+
+        assert payoff.shape == (data.shape[0], 1)
+        np.testing.assert_allclose(payoff, expected, atol=1e-8)
+
+
+def test_counterfactual_unit_selection_exact_benefit_is_continuous_with_bounds():
+    data = _make_unbalanced_unit_selection_data()
+    common_kwargs = {
+        "learner": LogisticRegression(tol=1e-12),
+        "nevertaker_payoff": 0,
+        "alwaystaker_payoff": -2.5,
+        "complier_payoff": 17.5,
+    }
+    exact_cus = CounterfactualUnitSelector(defier_payoff=-20, **common_kwargs)
+    bounds_cus = CounterfactualUnitSelector(defier_payoff=-20 + 1e-9, **common_kwargs)
+    exact_cus.fit(data=data, treatment="treatment", outcome="outcome")
+    bounds_cus.fit(data=data, treatment="treatment", outcome="outcome")
+
+    exact_payoff = exact_cus.predict(
+        data=data, treatment="treatment", outcome="outcome"
+    )
+    bounds_payoff = bounds_cus.predict(
+        data=data, treatment="treatment", outcome="outcome"
+    )
+
+    assert exact_payoff.shape == (data.shape[0], 1)
+    np.testing.assert_allclose(exact_payoff.ravel(), bounds_payoff, atol=1e-8)
 
 
 def test_counterfactual_unit_selection():
