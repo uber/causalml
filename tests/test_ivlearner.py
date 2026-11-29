@@ -1,3 +1,4 @@
+from unittest.mock import Mock
 import pandas as pd
 import pytest
 import numpy as np
@@ -139,3 +140,117 @@ def test_drivlearner_estimate_ate_pretrain():
         ).estimate_ate(
             X=X, assignment=assignment, treatment=treatment, y=y, p=p, pretrain=True
         )
+
+
+def test_drivlearner_fit_predict_forwards_fit_arguments():
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    learner.fit = Mock()
+    learner.predict = Mock(return_value=np.zeros((6, 1)))
+    learner.t_groups = np.array([1])
+
+    X = np.zeros((6, 2))
+    assignment = np.array([0, 1, 0, 1, 0, 1])
+    treatment = np.array([0, 1, 0, 1, 0, 1])
+    y = np.zeros(6)
+    p = (np.full(6, 0.2), np.full(6, 0.8))
+    pZ = np.full(6, 0.5)
+
+    learner.fit_predict(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=pZ,
+        seed=42,
+        calibrate=False,
+    )
+
+    learner.fit.assert_called_once()
+
+    args, kwargs = learner.fit.call_args
+
+    assert len(args) == 4
+    assert np.array_equal(args[0], X)
+    assert np.array_equal(args[1], assignment)
+    assert np.array_equal(args[2], treatment)
+    assert np.array_equal(args[3], y)
+
+    assert np.array_equal(kwargs["p"][0], p[0])
+    assert np.array_equal(kwargs["p"][1], p[1])
+    assert np.array_equal(kwargs["pZ"], pZ)
+    assert kwargs["seed"] == 42
+    assert kwargs["calibrate"] is False
+
+
+def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    n = 6
+    X = np.zeros((n, 2))
+    assignment = np.array([0, 1, 0, 1, 0, 1])
+    treatment = np.array([0, 1, 0, 1, 0, 1])
+    y = np.arange(n, dtype=float)
+
+    p = (np.full(n, 0.2), np.full(n, 0.8))
+    pZ = np.full(n, 0.5)
+
+    learner.t_groups = np.array([1])
+    learner._classes = {1: 0}
+    learner.models_mu_c = {}
+    learner.models_mu_t = {}
+    learner.models_tau = {}
+
+    te = np.ones((n, 1))
+    yhat_cs = {1: np.zeros(n)}
+    yhat_ts = {1: np.ones(n)}
+
+    learner.fit_predict = Mock(return_value=(te, yhat_cs, yhat_ts))
+    learner.bootstrap = Mock(return_value=np.ones((n, 1)))
+
+    learner.estimate_ate(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=pZ,
+        bootstrap_ci=True,
+        n_bootstraps=1,
+        bootstrap_size=n,
+    )
+
+    assert learner.fit_predict.call_args.kwargs["pZ"] is pZ
+    assert learner.bootstrap.call_args.args[5] is pZ
+
+
+def test_drivlearner_accepts_zero_unassigned_propensity():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+
+    p = (np.zeros(600), p[1])
+    pZ = np.full(600, 0.5)
+
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    te = learner.fit_predict(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=pZ,
+        seed=RANDOM_SEED,
+    )
+
+    assert te.shape == (600, 1)
+    assert np.isfinite(te).all()
