@@ -187,13 +187,17 @@ class OneHotEncoder(base.BaseEstimator):
         i = index[labels > 0]
         j = labels[labels > 0] - 1  # column index starts from 0
 
-        if len(i) > 0:
-            return sparse.coo_matrix(
-                (np.ones_like(i), (i, j)), shape=(x.shape[0], label_max)
-            )
-        else:
-            # if there is no non-zero value, return no matrix
+        # label_max is 0 when the column has a single frequent value, and NaN
+        # when no value reaches min_obs; either way the column has no dummy.
+        if not label_max > 0:
             return None
+
+        # Keep the fitted width even when x has no non-zero label (e.g. new
+        # data holding only the base or infrequent values), so every column
+        # contributes the same dummies to transform's output as at fit time.
+        return sparse.coo_matrix(
+            (np.ones_like(i), (i, j)), shape=(x.shape[0], label_max)
+        )
 
     def fit(self, X, y=None):
         self.label_encoder.fit(X)
