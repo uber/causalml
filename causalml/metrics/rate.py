@@ -25,15 +25,15 @@ def _compute_rate_from_toc(toc, weighting):
     quantiles = toc.index.values
     q_mid = (quantiles[:-1] + quantiles[1:]) / 2
     toc_mid = (toc.iloc[:-1].values + toc.iloc[1:].values) / 2
+    # Midpoint-rule approximation of theta_alpha(S) = integral_0^1 alpha(u) TOC(u; S) du
+    # (Yadlowsky et al., 2021, Definition 3): alpha(u) = 1 for "autoc" (Example 2)
+    # and alpha(u) = u for "qini" (Example 3). The grid is uniform, so for "autoc"
+    # the integral is the plain mean of the midpoint TOC values.
     if weighting == "autoc":
-        weights = 1.0 / q_mid
+        rate = toc_mid.mean(axis=0)
     else:
-        weights = q_mid
-    weights = weights / weights.sum()
-    return pd.Series(
-        np.average(toc_mid, axis=0, weights=weights),
-        index=toc.columns,
-    )
+        rate = (q_mid[:, None] * toc_mid).mean(axis=0)
+    return pd.Series(rate, index=toc.columns)
 
 
 def _validate_bootstrap_args(n_bootstrap, alpha):
@@ -282,20 +282,19 @@ def rate_score(
 
     Two standard weighting schemes are supported (Yadlowsky et al., 2021):
 
-    - ``"autoc"``: alpha(q) = 1/q. Places more weight on the highest-priority units.
-      Most powerful when treatment effects are concentrated in a small subgroup.
+    - ``"autoc"``: alpha(q) = 1. This is the area under the TOC curve (AUTOC).
+      Places more weight on the highest-priority units; most powerful when treatment
+      effects are concentrated in a small subgroup.
 
-    - ``"qini"``: alpha(q) = q. Uniform weighting across units; reduces to the Qini
-      coefficient. More powerful when treatment effects are diffuse across the population.
+    - ``"qini"``: alpha(q) = q. Reduces to the Qini coefficient. More powerful when
+      treatment effects are diffuse across the population.
 
     A positive RATE indicates the prioritization rule effectively identifies units with
     above-average treatment benefit. A RATE near zero suggests little heterogeneity or
     a poor prioritization rule.
 
-    Note: the integral is approximated via a weighted mean over the discrete quantile grid
-    using midpoint values. Weights are normalized to sum to 1 (i.e. ``weights / weights.sum()``),
-    so the absolute scale matches the TOC values but may differ slightly from the paper's
-    continuous integral definition. Model rankings are preserved.
+    Note: the integral is approximated via the midpoint rule over the discrete quantile
+    grid of ``get_toc()``.
 
     When return_ci=True, standard errors and confidence intervals are estimated via the
     half-sample bootstrap (m = n // 2 draws without replacement), which gives valid
