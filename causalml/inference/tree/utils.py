@@ -159,73 +159,18 @@ def cat_continuous(x, granularity="Medium"):
         List of percentile bins for the feature value.
     """
     if granularity == "High":
-        lspercentile = [
-            np.percentile(x, 5),
-            np.percentile(x, 10),
-            np.percentile(x, 15),
-            np.percentile(x, 20),
-            np.percentile(x, 25),
-            np.percentile(x, 30),
-            np.percentile(x, 35),
-            np.percentile(x, 40),
-            np.percentile(x, 45),
-            np.percentile(x, 50),
-            np.percentile(x, 55),
-            np.percentile(x, 60),
-            np.percentile(x, 65),
-            np.percentile(x, 70),
-            np.percentile(x, 75),
-            np.percentile(x, 80),
-            np.percentile(x, 85),
-            np.percentile(x, 90),
-            np.percentile(x, 95),
-            np.percentile(x, 99),
-        ]
-        res = [
-            (
-                "> p90 (%s)" % (lspercentile[8])
-                if z > lspercentile[8]
-                else (
-                    "<= p10 (%s)" % (lspercentile[0])
-                    if z <= lspercentile[0]
-                    else (
-                        "<= p20 (%s)" % (lspercentile[1])
-                        if z <= lspercentile[1]
-                        else (
-                            "<= p30 (%s)" % (lspercentile[2])
-                            if z <= lspercentile[2]
-                            else (
-                                "<= p40 (%s)" % (lspercentile[3])
-                                if z <= lspercentile[3]
-                                else (
-                                    "<= p50 (%s)" % (lspercentile[4])
-                                    if z <= lspercentile[4]
-                                    else (
-                                        "<= p60 (%s)" % (lspercentile[5])
-                                        if z <= lspercentile[5]
-                                        else (
-                                            "<= p70 (%s)" % (lspercentile[6])
-                                            if z <= lspercentile[6]
-                                            else (
-                                                "<= p80 (%s)" % (lspercentile[7])
-                                                if z <= lspercentile[7]
-                                                else (
-                                                    "<= p90 (%s)" % (lspercentile[8])
-                                                    if z <= lspercentile[8]
-                                                    else "> p90 (%s)"
-                                                    % (lspercentile[8])
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-            for z in x
-        ]
+        percentiles = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+        percentiles += [55, 60, 65, 70, 75, 80, 85, 90, 95, 99]
+        cutoffs = [np.percentile(x, q) for q in percentiles]
+        res = []
+        for z in x:
+            # label each value with the first percentile cut-off it falls under
+            for q, cutoff in zip(percentiles, cutoffs):
+                if z <= cutoff:
+                    res.append("<= p%s (%s)" % (q, cutoff))
+                    break
+            else:
+                res.append("> p%s (%s)" % (percentiles[-1], cutoffs[-1]))
     elif granularity == "Medium":
         lspercentile = [
             np.percentile(x, 10),
