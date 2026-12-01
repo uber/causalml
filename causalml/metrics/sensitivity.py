@@ -11,6 +11,11 @@ logger = logging.getLogger("sensitivity")
 SUMMARY_COLS = ["Method", "ATE", "New ATE", "New ATE LB", "New ATE UB"]
 
 
+def _padded_limits(lower, upper):
+    """Return lower and upper plot limits with ten-percent padding."""
+    return lower - abs(lower) * 0.1, upper + abs(upper) * 0.1
+
+
 def one_sided(alpha, p, treatment):
     """One sided confounding function.
     Reference:  Blackwell, Matthew. "A selection bias approach to sensitivity analysis
@@ -592,21 +597,21 @@ class SensitivitySelectionBias(Sensitivity):
 
         if type == "raw" and not ci:
             fig, ax = plt.subplots()
-            y_max = round(sens_df["New ATE UB"].max() * 1.1, 4)
-            y_min = round(sens_df["New ATE LB"].min() * 0.9, 4)
-            x_max = round(sens_df.alpha.max() * 1.1, 4)
-            x_min = round(sens_df.alpha.min() * 0.9, 4)
-            plt.ylim(y_min, y_max)
-            plt.xlim(x_min, x_max)
+            plt.ylim(
+                *_padded_limits(
+                    sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
+                )
+            )
+            plt.xlim(*_padded_limits(sens_df.alpha.min(), sens_df.alpha.max()))
             ax.plot(sens_df.alpha, sens_df["New ATE"])
         elif type == "raw" and ci:
             fig, ax = plt.subplots()
-            y_max = round(sens_df["New ATE UB"].max() * 1.1, 4)
-            y_min = round(sens_df["New ATE LB"].min() * 0.9, 4)
-            x_max = round(sens_df.alpha.max() * 1.1, 4)
-            x_min = round(sens_df.alpha.min() * 0.9, 4)
-            plt.ylim(y_min, y_max)
-            plt.xlim(x_min, x_max)
+            plt.ylim(
+                *_padded_limits(
+                    sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
+                )
+            )
+            plt.xlim(*_padded_limits(sens_df.alpha.min(), sens_df.alpha.max()))
             ax.fill_between(
                 sens_df.alpha,
                 sens_df["New ATE LB"],
@@ -617,9 +622,11 @@ class SensitivitySelectionBias(Sensitivity):
             ax.plot(sens_df.alpha, sens_df["New ATE"])
         elif type == "r.squared" and ci:
             fig, ax = plt.subplots()
-            y_max = round(sens_df["New ATE UB"].max() * 1.1, 4)
-            y_min = round(sens_df["New ATE LB"].min() * 0.9, 4)
-            plt.ylim(y_min, y_max)
+            plt.ylim(
+                *_padded_limits(
+                    sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
+                )
+            )
             ax.fill_between(
                 sens_df.rsqs,
                 sens_df["New ATE LB"],
@@ -639,9 +646,11 @@ class SensitivitySelectionBias(Sensitivity):
                 )
         elif type == "r.squared" and not ci:
             fig, ax = plt.subplots()
-            y_max = round(sens_df["New ATE UB"].max() * 1.1, 4)
-            y_min = round(sens_df["New ATE LB"].min() * 0.9, 4)
-            plt.ylim(y_min, y_max)
+            plt.ylim(
+                *_padded_limits(
+                    sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
+                )
+            )
             plt.plot(sens_df.rsqs, sens_df["New ATE"])
             if partial_rsqs:
                 plt.scatter(
