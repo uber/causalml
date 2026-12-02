@@ -8,13 +8,18 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
         Data from an observational study
     T : str
         Name of the binary treatment indicator
-    y : str
+    Y : str
         Name of the binary outcome indicator
     type : str
         Type of probability of causation desired. Acceptable args are:
             - ``PNS``: Probability of necessary and sufficient causation
             - ``PS``: Probability of sufficient causation
             - ``PN``: Probability of necessary causation
+
+    Raises
+    ------
+    ValueError
+        If ``type`` is not one of ``PNS``, ``PN``, or ``PS``.
 
     Notes
     -----
@@ -31,6 +36,9 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
     `Bareinboim and Pearl (2016) <https://www.pnas.org/doi/10.1073/pnas.1510507113>`_ discuss conditions
     under which :math:`P(Y|do(T))` can be recovered from :math:`P(Y|do(T), S)`.
     """
+
+    if type not in ("PNS", "PN", "PS"):
+        raise ValueError(f'type must be one of "PNS", "PN", or "PS"; got {type!r}')
 
     # Probabilities calculated from observational data
     Y1 = data_obs[Y].mean()
@@ -61,11 +69,11 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
 
         ub_args = [Y1doT1, Y0doT0, T1Y1 + T0Y0, Y1doT1 - Y1doT0 + T1Y0 + T0Y1]
 
-    if type == "PN":
+    elif type == "PN":
         lb_args = [0, (Y1 - Y1doT0) / T1Y1]
         ub_args = [1, (Y0doT0 - T0Y0) / T1Y1]
 
-    if type == "PS":
+    elif type == "PS":
         lb_args = [0, (Y1doT1 - Y1) / T0Y0]
         ub_args = [1, (Y1doT1 - T1Y1) / T0Y0]
 
