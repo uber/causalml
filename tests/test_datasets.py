@@ -9,6 +9,7 @@ from causalml.dataset import (
     get_synthetic_preds,
     get_synthetic_summary,
     get_synthetic_auuc,
+    make_uplift_classification_logistic,
 )
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
@@ -104,3 +105,14 @@ def test_get_synthetic_preds_holdout_uses_given_estimators():
     assert "My S Learner" in preds_valid
     assert not [k for k in preds_train if "Learner (" in k]
     assert not [k for k in preds_valid if "Learner (" in k]
+
+
+def test_make_uplift_classification_logistic_with_fewer_associations_than_features():
+    # Informative feature i uses association i, falling back to a random one when the
+    # list is shorter. That fallback called np.asscalar, which numpy 1.23 removed.
+    df, x_names = make_uplift_classification_logistic(
+        n_samples=100, feature_association_list=["linear"]
+    )
+
+    assert len(df) == 400
+    assert set(x_names) <= set(df.columns)
