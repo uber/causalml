@@ -275,22 +275,21 @@ number with a weight function :math:`\alpha(q)`:
 .. math::
    \text{RATE} = \int_0^1 \alpha(q)\,\text{TOC}(q)\,dq
 
-Two weightings are implemented, and the choice between them is one of
-statistical power rather than correctness:
+Two weightings are implemented (Yadlowsky et al., 2021, Examples 2 and 3), and
+the choice between them is one of statistical power rather than correctness:
 
-- ``weighting="autoc"`` (the default) sets :math:`\alpha(q) = 1/q`. It weights
-  the highest-priority units most heavily and is most powerful when the benefit
-  is concentrated in a small subgroup.
+- ``weighting="autoc"`` (the default) sets :math:`\alpha(q) = 1`, i.e. the area
+  under the TOC curve. It weights the highest-priority units most heavily and is
+  most powerful when the benefit is concentrated in a small subgroup.
 - ``weighting="qini"`` sets :math:`\alpha(q) = q`, which recovers the Qini
   coefficient. It is more powerful when treatment effects are diffuse across
   the population.
 
 ``causalml.metrics.rate_score`` returns the scalar;
 ``causalml.metrics.get_toc`` and ``causalml.metrics.plot_toc`` return and draw
-the curve behind it. The integral is evaluated on the discrete quantile grid as
-a midpoint-weighted mean whose weights are normalized to sum to one, so the
-absolute scale can differ slightly from the continuous definition above while
-the ordering of models is unchanged.
+the curve behind it. The integral is evaluated on the discrete quantile grid
+with the midpoint rule, matching the continuous definition above up to the
+discretization error.
 
 Passing ``return_ci=True`` adds a standard error, a confidence interval and a
 p-value for :math:`H_0: \text{RATE} = 0` -- the null that the ranking is no
