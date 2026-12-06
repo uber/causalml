@@ -2,9 +2,10 @@ from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
 
-from causalml.metrics.visualize import get_cumlift, plot_tmlegain
+from causalml.metrics.visualize import get_cumlift, plot_tmlegain, plot_tmleqini
 from causalml.inference.meta import LRSRegressor
 
 
@@ -169,3 +170,21 @@ def test_get_std_diffs_is_invariant_to_binary_coding():
         np.testing.assert_allclose(
             std_diffs[["b12", "bm11", "bcat12", "bfloat"]], std_diffs["b01"]
         )
+
+
+@pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
+def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
+    monkeypatch.setattr(plt, "show", lambda: None)
+
+    y, X, treatment, tau, b, e = generate_regression_data()
+    df = pd.DataFrame({"y": y, "w": treatment, "p": e, "model": tau})
+    inference_cols = []
+    for i in range(X.shape[1]):
+        df[f"col_{i}"] = X[:, i]
+        inference_cols.append(f"col_{i}")
+
+    plot_fn(df, inference_col=inference_cols, learner=LinearRegression(), cv=KFold(3))
+
+    labels = plt.gca().get_legend_handles_labels()[1]
+    assert "model" in labels and "p" not in labels
+    plt.close("all")
