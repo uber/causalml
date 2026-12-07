@@ -217,8 +217,8 @@ class BaseDRLearner(BaseLearner):
                 y_filt = y_tau[mask]
                 w_filt = (treatment_tau_np[mask] == group).astype(int)
                 p_filt = cur_p[group][mask]
-                mu_t = self.models_mu_t[group][ifold].predict(X_filt)
-                mu_c = self.models_mu_c[ifold].predict(X_filt)
+                mu_t = self._predict_outcome(self.models_mu_t[group][ifold], X_filt)
+                mu_c = self._predict_outcome(self.models_mu_c[ifold], X_filt)
                 dr = (
                     (w_filt - p_filt)
                     / p_filt
@@ -229,6 +229,9 @@ class BaseDRLearner(BaseLearner):
                 )
                 self.models_tau[group][ifold].fit(X_filt, dr)
         return self
+
+    def _predict_outcome(self, model, X):
+        return model.predict(X)
 
     def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None, seed=None):
         """Runs a single bootstrap with optional deterministic cross-fit seed.
@@ -582,6 +585,9 @@ class BaseDRClassifier(BaseDRLearner):
             ate_alpha=ate_alpha,
             control_name=control_name,
         )
+
+    def _predict_outcome(self, model, X):
+        return model.predict_proba(X)[:, 1]
 
     def predict(
         self, X, treatment=None, y=None, p=None, return_components=False, verbose=True
