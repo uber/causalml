@@ -332,7 +332,6 @@ def compute_r_residuals(
               (or w - p directly if `p` was supplied), or None if
               compute_w_residual=False
     """
-    X = np.asarray(X)
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
 
@@ -357,17 +356,18 @@ def compute_r_residuals(
     if p is not None:
         w_residual = treatment - np.asarray(p, dtype=float)
     else:
+        X_rows = getattr(X, "iloc", X)
         w_residual = np.empty(len(treatment), dtype=float)
         for train_idx, test_idx in splits:
             p_test, _ = compute_propensity_score(
-                X=X[train_idx],
+                X=X_rows[train_idx],
                 treatment=treatment[train_idx],
                 p_model=(
                     clone(propensity_learner)
                     if propensity_learner is not None
                     else None
                 ),
-                X_pred=X[test_idx],
+                X_pred=X_rows[test_idx],
                 treatment_pred=treatment[test_idx],
             )
             w_residual[test_idx] = treatment[test_idx] - p_test

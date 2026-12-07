@@ -1,7 +1,10 @@
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.linear_model import LinearRegression
+from sklearn.compose import make_column_transformer
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder
 
 from causalml.metrics.cate_scoring import (
     compute_dr_pseudo_outcomes,
@@ -327,6 +330,28 @@ def test_compute_r_residuals_shape(synthetic_data):
     )
     assert y_residual.shape == (len(df),)
     assert w_residual.shape == (len(df),)
+    assert np.isfinite(y_residual).all()
+    assert np.isfinite(w_residual).all()
+
+
+def test_compute_r_residuals_keeps_dataframe_columns(synthetic_data):
+    df, X = synthetic_data
+    X = pd.DataFrame(X).add_prefix("x")
+    X["city"] = pd.Categorical(np.where(X["x0"] > 0, "a", "b"))
+    encode = make_column_transformer(
+        (OneHotEncoder(), ["city"]), remainder="passthrough"
+    )
+
+    y_residual, w_residual = compute_r_residuals(
+        X,
+        df["w"],
+        df["y"],
+        outcome_learner=make_pipeline(encode, LinearRegression()),
+        propensity_learner=make_pipeline(encode, LogisticRegression()),
+        random_state=RANDOM_SEED,
+        n_jobs=1,
+    )
+
     assert np.isfinite(y_residual).all()
     assert np.isfinite(w_residual).all()
 
