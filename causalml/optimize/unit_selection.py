@@ -13,7 +13,8 @@ class CounterfactualUnitSelector:
     Parameters
     ----------
     learner : object
-        The base learner used to estimate the segment probabilities.
+        The base learner cloned for the segment model and the treatment/control
+        conversion models used across both prediction paths.
 
     nevertaker_payoff : float
         The payoff from targeting a never-taker
@@ -73,12 +74,8 @@ class CounterfactualUnitSelector:
         Fits the class.
         """
 
-        if self._gain_equality_check():
-            self._fit_segment_model(data, treatment, outcome)
-
-        else:
-            self._fit_segment_model(data, treatment, outcome)
-            self._fit_condprob_models(data, treatment, outcome)
+        self._fit_segment_model(data, treatment, outcome)
+        self._fit_condprob_models(data, treatment, outcome)
 
     def predict(self, data, treatment, outcome):
         """
@@ -169,14 +166,10 @@ class CounterfactualUnitSelector:
 
         X = data.drop([treatment, outcome], axis=1)
 
-        segment_prob = self.segment_model.predict_proba(X)
-        segment_name = self.segment_model.classes_
+        pr_y1_w1 = self.trt_model.predict_proba(X)[:, [1]]
+        pr_y1_w0 = self.ctr_model.predict_proba(X)[:, [1]]
 
-        benefit = (
-            (beta - theta) * segment_prob[:, segment_name == "AC"]
-            + (gamma - beta) * segment_prob[:, segment_name == "AD"]
-            + theta
-        )
+        benefit = (beta - theta) * pr_y1_w1 + (gamma - beta) * pr_y1_w0 + theta
 
         return benefit
 
