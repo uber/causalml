@@ -1462,6 +1462,27 @@ def test_BaseDRClassifier(generate_classification_data):
     assert te_separate.shape == te.shape
 
 
+def test_BaseDRClassifier_fits_effect_on_outcome_probabilities():
+    class ProbaLogisticRegression(LogisticRegression):
+        def predict(self, X):
+            return self.predict_proba(X)[:, 1]
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(1000, 2))
+    treatment = rng.binomial(1, 0.5, size=1000)
+    y = rng.binomial(1, 1 / (1 + np.exp(1 - X[:, 0] - treatment)))
+    p = np.full(1000, 0.5)
+
+    te = BaseDRClassifier(
+        learner=LogisticRegression(), treatment_effect_learner=LinearRegression()
+    ).fit_predict(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+    expected = BaseDRRegressor(
+        learner=ProbaLogisticRegression(), treatment_effect_learner=LinearRegression()
+    ).fit_predict(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+
+    np.testing.assert_allclose(te, expected)
+
+
 def test_BaseTLearner_predict_return_ci(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
