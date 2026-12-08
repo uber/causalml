@@ -180,6 +180,41 @@ def test_standard_error_shrinks_as_the_sample_grows(score_fn):
     assert 1.4 < ratio < 2.8
 
 
+@pytest.mark.parametrize("normalize", [True, False])
+@pytest.mark.parametrize("score_fn", [auuc_score, qini_score])
+def test_standard_error_matches_the_spread_across_samples(score_fn, normalize):
+    """The reported se should match how much the score moves between samples.
+
+    The reference is the standard deviation of the point estimate over
+    independent data sets from the same process. Without normalization the
+    score grows with the number of rows, so a half-sample draw that is not
+    scaled back to the full size reports about half the true standard error.
+    """
+    spread = np.std(
+        [
+            score_fn(_uplift_df(n=1000, seed=seed), normalize=normalize)[
+                "informative_model"
+            ]
+            for seed in range(40)
+        ],
+        ddof=1,
+    )
+    se = np.mean(
+        [
+            score_fn(
+                _uplift_df(n=1000, seed=1000 + seed),
+                normalize=normalize,
+                return_ci=True,
+                n_bootstrap=N_BOOTSTRAP,
+                random_state=RANDOM_SEED,
+            ).loc["informative_model", "se"]
+            for seed in range(3)
+        ]
+    )
+
+    assert 0.7 < se / spread < 1.4
+
+
 @pytest.mark.parametrize("score_fn", [auuc_score, qini_score])
 def test_same_random_state_reproduces_the_interval(uplift_df, score_fn):
     first = score_fn(
