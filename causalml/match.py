@@ -155,6 +155,15 @@ class NearestNeighborMatch:
                 treatment and control group data.
         """
         assert isinstance(score_cols, list), "score_cols must be a list"
+        if isinstance(self.ratio, bool) or not isinstance(self.ratio, (int, np.integer)) or self.ratio < 1:
+            raise ValueError(f"ratio must be a positive integer, but was {self.ratio!r}")
+        if (
+            isinstance(self.caliper, bool)
+            or not isinstance(self.caliper, (int, float, np.integer, np.floating))
+            or not np.isfinite(self.caliper)
+            or self.caliper < 0
+        ):
+            raise ValueError(f"caliper must be a non-negative finite float, but was {self.caliper!r}")
         treatment = data.loc[data[treatment_col] == 1, score_cols]
         control = data.loc[data[treatment_col] == 0, score_cols]
 
