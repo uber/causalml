@@ -1,7 +1,9 @@
 import numpy as np
+import pytest
 from sklearn.base import clone
 
 from causalml.propensity import (
+    compute_propensity_score,
     ElasticNetPropensityModel,
     GradientBoostedPropensityModel,
     LogisticRegressionPropensityModel,
@@ -177,3 +179,18 @@ def test_propensity_model_clone():
         assert clone(m).get_params() == m.get_params()
     assert clone(ElasticNetPropensityModel(n_fold=3)).model.cv.n_splits == 3
     assert ElasticNetPropensityModel().set_params(Cs=3).model.Cs == 3
+
+
+@pytest.mark.parametrize(
+    "clip_bounds",
+    [(0.9, 0.1), (0.5, 0.5), (0.0, 0.9), (0.1, 1.0), (-0.1, 0.9), (0.1, np.nan), (0.1,)],
+)
+def test_propensity_model_rejects_invalid_clip_bounds(clip_bounds):
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(20, 2))
+    w = rng.randint(0, 2, size=20)
+
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        ElasticNetPropensityModel(clip_bounds=clip_bounds).fit(X, w)
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        compute_propensity_score(X, w, clip_bounds=clip_bounds)
