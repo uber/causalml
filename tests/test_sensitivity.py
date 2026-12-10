@@ -302,6 +302,27 @@ def test_one_sided_att():
     assert y.shape == adj.shape
 
 
+def test_att_confounding_functions_follow_their_definitions():
+    # Blackwell (2014): one-sided bias is q(t, x) = alpha * (2t - 1) and
+    # alignment bias is q(t, x) = alpha. For the ATT only the control units are
+    # adjusted, by q(0, x), so the two functions differ in sign.
+    alpha = 2.0
+    treatment = np.array([1, 1, 0, 0])
+    p = np.full(4, 0.5)
+
+    np.testing.assert_array_equal(
+        one_sided_att(alpha, p, treatment), [0, 0, -alpha, -alpha]
+    )
+    np.testing.assert_array_equal(
+        alignment_att(alpha, p, treatment), [0, 0, alpha, alpha]
+    )
+    # Same sign for the control units as the ATE version of one-sided bias.
+    assert np.all(
+        np.sign(one_sided_att(alpha, p, treatment)[treatment == 0])
+        == np.sign(one_sided(alpha, p, treatment)[treatment == 0])
+    )
+
+
 def test_alignment_att():
     y, X, treatment, tau, b, e = synthetic_data(
         mode=1, n=100000, p=NUM_FEATURES, sigma=1.0

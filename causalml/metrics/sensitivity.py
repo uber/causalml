@@ -57,7 +57,7 @@ def one_sided_att(alpha, p, treatment):
         treatment (np.array): a treatment vector (1 if treated, otherwise 0)
     """
     assert p.shape[0] == treatment.shape[0]
-    adj = alpha * (1 - treatment)
+    adj = -alpha * (1 - treatment)
     return adj
 
 
