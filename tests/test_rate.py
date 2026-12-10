@@ -208,3 +208,60 @@ def test_rate_score_ci_qini_weighting(synthetic_df):
     )
     assert isinstance(result, pd.DataFrame)
     assert not result["se"].isnull().any()
+
+
+def _paper_rate(toc, alpha):
+    """Midpoint-rule RATE integral from Definition 3 of Yadlowsky et al. (2021),
+    computed independently of _compute_rate_from_toc."""
+    q = toc.index.values
+    q_mid, dq = (q[:-1] + q[1:]) / 2, np.diff(q)
+    toc_mid = (toc.iloc[:-1].values + toc.iloc[1:].values) / 2
+    return pd.Series((alpha(q_mid) * dq) @ toc_mid, index=toc.columns)
+
+
+@pytest.fixture
+def concentrated_vs_broad_df():
+    # Rule "a" finds a small 2% subgroup with effect 0.6 (random elsewhere);
+    # rule "b" orders a broad effect of 0.3 * z exactly. The paper's AUTOC ranks
+    # b above a; alpha(q) = 1/q ranks a above b (issue #1091).
+    rng = np.random.default_rng(3)
+    n = 40000
+    group = rng.random(n) < 0.02
+    z = rng.random(n)
+    return pd.DataFrame(
+        {
+            "tau": np.where(group, 0.6, 0.3 * z),
+            "a": np.where(group, 2 + rng.random(n), rng.random(n)),
+            "b": z,
+        }
+    )
+
+
+def test_rate_score_matches_paper_definitions(synthetic_df):
+    toc = get_toc(synthetic_df, treatment_effect_col="tau")
+    for weighting, alpha in [
+        ("autoc", lambda u: np.ones_like(u)),
+        ("qini", lambda u: u),
+    ]:
+        expected = _paper_rate(toc, alpha)
+        actual = rate_score(
+            synthetic_df, treatment_effect_col="tau", weighting=weighting
+        )
+        assert np.allclose(actual.values, expected.values, atol=1e-10)
+
+
+def test_rate_score_autoc_follows_paper_ranking(concentrated_vs_broad_df):
+    scores = rate_score(
+        concentrated_vs_broad_df, treatment_effect_col="tau", weighting="autoc"
+    )
+    # Paper AUTOC (alpha = 1) ranks the broad rule above the concentrated rule here
+    assert scores["b"] > scores["a"]
+
+
+def test_rate_score_qini_matches_paper_scale(concentrated_vs_broad_df):
+    toc = get_toc(concentrated_vs_broad_df, treatment_effect_col="tau")
+    scores = rate_score(
+        concentrated_vs_broad_df, treatment_effect_col="tau", weighting="qini"
+    )
+    expected = _paper_rate(toc, lambda u: u)
+    assert np.allclose(scores.values, expected.values, atol=1e-10)
