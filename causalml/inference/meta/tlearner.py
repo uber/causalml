@@ -20,7 +20,7 @@ except ValueError as exc:
 
     handle_xgboost_error(exc)
 
-from causalml.inference.meta.base import BaseLearner
+from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
     check_treatment_vector,
     collect_if_lazy,
@@ -535,24 +535,26 @@ class BaseTClassifier(BaseTLearner):
             return te, yhat_cs, yhat_ts
 
 
-class XGBTRegressor(BaseTRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, *args, **kwargs):
+class XGBTRegressor(LearnerKwargsMixin, BaseTRegressor):
+    def __init__(self, ate_alpha=0.05, control_name=0, **kwargs):
         """Initialize a T-learner with two XGBoost models."""
         super().__init__(
-            learner=XGBRegressor(*args, **kwargs),
+            learner=XGBRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
         )
+        self.learner_kwargs = kwargs
 
 
-class MLPTRegressor(BaseTRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, *args, **kwargs):
+class MLPTRegressor(LearnerKwargsMixin, BaseTRegressor):
+    def __init__(self, ate_alpha=0.05, control_name=0, **kwargs):
         """Initialize a T-learner with two MLP models."""
         super().__init__(
-            learner=MLPRegressor(*args, **kwargs),
+            learner=MLPRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
         )
+        self.learner_kwargs = kwargs
 
 
 class XGBTClassifier(BaseTClassifier):
