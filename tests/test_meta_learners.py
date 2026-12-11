@@ -1416,6 +1416,109 @@ def test_BaseDRLearner_estimate_ate_bootstrap(generate_regression_data):
     assert state_before[2:] == state_after[2:]
 
 
+def _confounded_data(seed, n, strength=1.5):
+    """Binary treatment whose propensity depends on X[:, 0]; true ATE is 1."""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 2))
+    e = 1 / (1 + np.exp(-strength * X[:, 0]))
+    treatment = rng.binomial(1, e)
+    y = X[:, 0] + X[:, 1] + treatment + rng.normal(size=n)
+    return X, treatment, y, e
+
+
+def _dr_influence_function_se(y, w, p, yhat_c, yhat_t):
+    psi = yhat_t - yhat_c + w * (y - yhat_t) / p - (1 - w) * (y - yhat_c) / (1 - p)
+    return psi.std() / np.sqrt(y.shape[0])
+
+
+def test_BaseDRLearner_estimate_ate_se_uses_propensity():
+    """The ATE standard error is that of the DR influence function, whose
+    residuals are weighted by the propensity score rather than the overall
+    treated share."""
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
+    learner = BaseDRRegressor(learner=LinearRegression())
+    ate, lb, ub = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=e, seed=RANDOM_SEED
+    )
+
+    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
+    se = _dr_influence_function_se(y, treatment, e, yhat_cs[1], yhat_ts[1])
+    z = norm.ppf(1 - learner.ate_alpha / 2)
+    np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
+    np.testing.assert_allclose(ate - lb, z * se, rtol=1e-8)
+
+    # Propensity scores fit() estimated are used when p is not given.
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, seed=0)
+    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
+    p_hat = learner.propensity[1]
+    se = _dr_influence_function_se(y, treatment, p_hat, yhat_cs[1], yhat_ts[1])
+    np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
+
+
+def test_BaseDRLearner_estimate_ate_se_multiple_treatments():
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 3000
+    X = rng.normal(size=(n, 2))
+    logits = np.c_[np.zeros(n), X[:, 0], -X[:, 0]]
+    probs = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+    treatment = (rng.random(n)[:, None] > probs.cumsum(axis=1)).sum(axis=1)
+    y = X[:, 0] + X[:, 1] + treatment + rng.normal(size=n)
+    # Propensity of each group against the control, as fit() estimates it.
+    p = {g: probs[:, g] / (probs[:, 0] + probs[:, g]) for g in (1, 2)}
+
+    learner = BaseDRRegressor(learner=LinearRegression())
+    ate, lb, ub = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED
+    )
+    assert ate.shape == lb.shape == ub.shape == (2,)
+
+    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
+    z = norm.ppf(1 - learner.ate_alpha / 2)
+    for i, g in enumerate((1, 2)):
+        mask = (treatment == g) | (treatment == 0)
+        se = _dr_influence_function_se(
+            y[mask],
+            (treatment[mask] == g).astype(int),
+            p[g][mask],
+            yhat_cs[g][mask],
+            yhat_ts[g][mask],
+        )
+        np.testing.assert_allclose(ub[i] - ate[i], z * se, rtol=1e-8)
+
+
+def test_BaseDRLearner_estimate_ate_se_matches_spread_across_samples():
+    """Under confounding, the reported standard error tracks the spread of the
+    ATE estimate over repeated samples. It was about two thirds of it when the
+    residual variances were divided by the overall treated share."""
+    estimates, ses = [], []
+    for seed in range(200):
+        X, treatment, y, e = _confounded_data(seed, n=2000)
+        ate, lb, ub = BaseDRRegressor(learner=LinearRegression()).estimate_ate(
+            X=X, treatment=treatment, y=y, p=e, seed=seed
+        )
+        estimates.append(ate[0])
+        ses.append((ub[0] - lb[0]) / 2 / norm.ppf(0.975))
+
+    ratio = np.mean(ses) / np.std(estimates, ddof=1)
+    assert 0.9 < ratio < 1.1
+
+
+def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseDRRegressor(learner=LinearRegression())
+    learner.fit(X=X, treatment=treatment, y=y, seed=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="No propensity scores"):
+        learner.estimate_ate(
+            X=X[:500], treatment=treatment[:500], y=y[:500], pretrain=True
+        )
+
+    ate, lb, ub = learner.estimate_ate(
+        X=X[:500], treatment=treatment[:500], y=y[:500], p=e[:500], pretrain=True
+    )
+    assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
 def test_BaseDRClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 

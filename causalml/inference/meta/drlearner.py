@@ -434,7 +434,11 @@ class BaseDRLearner(BaseLearner):
             seed (int): random seed for cross-fitting
             pretrain (bool): whether a model has been fit, default False.
         Returns:
-            The mean and confidence interval (LB, UB) of the ATE estimate.
+            The mean and confidence interval (LB, UB) of the ATE estimate. Without
+            ``bootstrap_ci``, the standard error is the standard deviation of the
+            doubly robust influence function over the treated and control rows,
+            divided by the square root of their number. It needs propensity scores
+            for the rows of X: ``p``, or the ones ``fit()`` estimated on the same X.
         """
         X = collect_if_lazy(X)
 
@@ -458,10 +462,18 @@ class BaseDRLearner(BaseLearner):
             p = self.propensity
         else:
             check_p_conditions(p, self.t_groups)
-        if isinstance(p, (np.ndarray, pd.Series)):
-            p = {self.t_groups[0]: to_numpy(p)}
-        elif isinstance(p, dict):
+        if isinstance(p, dict):
             p = {k: to_numpy(v) for k, v in p.items()}
+        else:
+            p = {self.t_groups[0]: to_numpy(p)}
+
+        for group in self.t_groups:
+            if group not in p or p[group].shape[0] != y_np.shape[0]:
+                raise ValueError(
+                    "No propensity scores for the rows of X. Pass p to "
+                    "estimate_ate() when X is not the data the model was fit on, "
+                    "or when the model was fit with p."
+                )
 
         ate = np.zeros(self.t_groups.shape[0])
         ate_lb = np.zeros(self.t_groups.shape[0])
@@ -473,20 +485,21 @@ class BaseDRLearner(BaseLearner):
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = treatment_np[mask]
             w = (treatment_filt == group).astype(int)
-            prob_treatment = float(sum(w)) / w.shape[0]
 
             yhat_c = yhat_cs[group][mask]
             yhat_t = yhat_ts[group][mask]
             y_filt = y_np[mask]
+            p_filt = p[group][mask]
 
-            se = np.sqrt(
-                (
-                    (y_filt[w == 0] - yhat_c[w == 0]).var() / (1 - prob_treatment)
-                    + (y_filt[w == 1] - yhat_t[w == 1]).var() / prob_treatment
-                    + (yhat_t - yhat_c).var()
-                )
-                / y_filt.shape[0]
+            # Influence function of the doubly robust (AIPW) ATE, weighted by
+            # the same propensity scores as the DR pseudo-outcomes in fit().
+            psi = (
+                yhat_t
+                - yhat_c
+                + w * (y_filt - yhat_t) / p_filt
+                - (1 - w) * (y_filt - yhat_c) / (1 - p_filt)
             )
+            se = psi.std() / np.sqrt(y_filt.shape[0])
 
             _ate_lb = _ate - se * norm.ppf(1 - self.ate_alpha / 2)
             _ate_ub = _ate + se * norm.ppf(1 - self.ate_alpha / 2)
