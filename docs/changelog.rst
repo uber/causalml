@@ -12,6 +12,10 @@ Bug Fixes
 ~~~~~~~~~
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
+* ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
+  function, weighting residuals by the propensity score instead of the overall treated share.
+  Under confounding the interval is wider and its coverage is close to nominal. With
+  ``pretrain=True`` on rows other than those ``fit()`` saw, pass ``p``.
 
 0.18.0 (Oct 2026)
 -----------------
