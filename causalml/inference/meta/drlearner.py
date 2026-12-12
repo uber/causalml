@@ -1,4 +1,5 @@
 from copy import deepcopy
+import hashlib
 import logging
 import numpy as np
 import pandas as pd
@@ -27,6 +28,14 @@ from causalml.metrics import regression_metrics, classification_metrics
 from causalml.propensity import compute_propensity_score
 
 logger = logging.getLogger("causalml")
+
+
+def _data_fingerprint(X, treatment):
+    """Digest of the feature values, treatment and row order of a data set."""
+    digest = hashlib.sha256()
+    digest.update(np.ascontiguousarray(to_numpy(X), dtype=float).tobytes())
+    digest.update("\x1f".join(map(str, treatment)).encode())
+    return digest.hexdigest()
 
 
 class BaseDRLearner(BaseLearner):
@@ -155,6 +164,11 @@ class BaseDRLearner(BaseLearner):
             self.propensity = {
                 group: np.zeros(y_np.shape[0]) for group in self.t_groups
             }
+            self._propensity_data = _data_fingerprint(X, treatment_np)
+        else:
+            # Estimated propensities from an earlier fit belong to other data.
+            self.propensity = {}
+            self._propensity_data = None
 
         for ifold in range(3):
             treatment_idx = split_indices[ifold]
@@ -459,6 +473,14 @@ class BaseDRLearner(BaseLearner):
         y_np = to_numpy(y)
 
         if p is None:
+            if getattr(self, "_propensity_data", None) != _data_fingerprint(
+                X, treatment_np
+            ):
+                raise ValueError(
+                    "No propensity scores for the rows of X. Pass p to "
+                    "estimate_ate() when X is not the data the model was fit on, "
+                    "or when the model was fit with p."
+                )
             p = self.propensity
         else:
             check_p_conditions(p, self.t_groups)

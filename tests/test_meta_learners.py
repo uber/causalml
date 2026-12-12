@@ -1519,6 +1519,45 @@ def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
     assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
 
 
+def test_BaseDRLearner_estimate_ate_pretrain_rejects_same_size_other_rows():
+    """Rows of the same size as the fitting data but in another order, or other
+    rows, cannot reuse the propensities estimated in fit()."""
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseDRRegressor(learner=LinearRegression())
+    learner.fit(X=X, treatment=treatment, y=y, seed=RANDOM_SEED)
+
+    # the data fit() estimated propensities on is accepted
+    learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    order = np.random.default_rng(RANDOM_SEED).permutation(len(y))
+    X_other, treatment_other, y_other, _ = _confounded_data(RANDOM_SEED + 1, n=1000)
+    for X_new, treatment_new, y_new in [
+        (X[order], treatment[order], y[order]),
+        (X_other, treatment_other, y_other),
+    ]:
+        with pytest.raises(ValueError, match="No propensity scores"):
+            learner.estimate_ate(
+                X=X_new, treatment=treatment_new, y=y_new, pretrain=True
+            )
+
+
+def test_BaseDRLearner_estimate_ate_pretrain_after_refit_with_p():
+    """A refit with explicit p discards the propensities of an earlier fit
+    without p."""
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseDRRegressor(learner=LinearRegression())
+    learner.fit(X=X, treatment=treatment, y=y, seed=RANDOM_SEED)
+    learner.fit(X=X, treatment=treatment, y=y, p=e, seed=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="No propensity scores"):
+        learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    ate, lb, ub = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=e, pretrain=True
+    )
+    assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
 def test_BaseDRClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 
