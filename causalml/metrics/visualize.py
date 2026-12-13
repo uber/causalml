@@ -850,6 +850,13 @@ def auuc_score(
     if not return_ci:
         return point
 
+    # Without normalization the gain curve is a cumulative sum over rows, so the
+    # score grows in proportion to the number of rows. A half-sample draw then
+    # scores about half of what the full data would, and the spread of the draws
+    # is about half the standard error of the full-sample score. Scale each draw
+    # back to the full sample size. A normalized score does not depend on the
+    # number of rows and is left as is.
+    n = len(df)
     return _bootstrap_score_ci(
         df,
         lambda resampled: auuc_score(
@@ -858,7 +865,8 @@ def auuc_score(
             treatment_col=treatment_col,
             treatment_effect_col=treatment_effect_col,
             normalize=normalize,
-        ),
+        )
+        * (1 if normalize else n / len(resampled)),
         point,
         "auuc",
         n_bootstrap,
@@ -935,6 +943,9 @@ def qini_score(
     if not return_ci:
         return point
 
+    # As in auuc_score(): an unnormalized Qini curve grows with the number of
+    # rows, so each half-sample draw is scaled back to the full sample size.
+    n = len(df)
     return _bootstrap_score_ci(
         df,
         lambda resampled: qini_score(
@@ -943,7 +954,8 @@ def qini_score(
             treatment_col=treatment_col,
             treatment_effect_col=treatment_effect_col,
             normalize=normalize,
-        ),
+        )
+        * (1 if normalize else n / len(resampled)),
         point,
         "qini",
         n_bootstrap,
