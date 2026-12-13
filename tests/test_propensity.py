@@ -73,6 +73,7 @@ def test_gradientboosted_propensity_model_earlystopping(generate_regression_data
 
 
 def test_propensity_models_imbalanced_1027():
+    # scikit-learn 1.10 made `C_` a float; before, an array of shape (n_classes,).
     rng = np.random.RandomState(RANDOM_SEED)
     X = rng.normal(size=(400, 25))
     logit = 0.3 * X[:, 0] + rng.normal(size=400)
@@ -80,11 +81,11 @@ def test_propensity_models_imbalanced_1027():
 
     pm_lr = LogisticRegressionPropensityModel(random_state=RANDOM_SEED)
     pm_lr.fit_predict(X, treatment)
-    assert pm_lr.model.C_[0] > 1e-4
+    assert np.ravel(pm_lr.model.C_)[0] > 1e-4
 
     pm_en = ElasticNetPropensityModel(random_state=RANDOM_SEED)
     pm_en.fit_predict(X, treatment)
-    assert pm_en.model.C_[0] > 1e-4
+    assert np.ravel(pm_en.model.C_)[0] > 1e-4
 
 
 def test_gradientboosted_propensity_model_earlystopping_is_reproducible():
