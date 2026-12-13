@@ -120,3 +120,14 @@ def test_make_uplift_classification_logistic_is_reproducible():
 
     assert x_names1 == x_names2
     pd.testing.assert_frame_equal(df1, df2)
+    
+    
+def test_make_uplift_classification_logistic_with_fewer_associations_than_features():
+    # Informative feature i uses association i, falling back to a random one when the
+    # list is shorter. That fallback called np.asscalar, which numpy 1.23 removed.
+    df, x_names = make_uplift_classification_logistic(
+        n_samples=100, feature_association_list=["linear"]
+    )
+
+    assert len(df) == 400
+    assert set(x_names) <= set(df.columns)
