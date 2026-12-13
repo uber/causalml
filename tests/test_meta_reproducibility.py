@@ -1,7 +1,5 @@
 import numpy as np
 import pytest
-from packaging import version
-import sklearn
 from sklearn.base import clone
 from sklearn.linear_model import LinearRegression
 
@@ -160,12 +158,9 @@ def test_positional_args_backward_compatibility():
     assert clf.xgb_kwargs == {"max_depth": 4}
     assert clf.random_state is None
 
-    reg = MLPTRegressor(0.05, 0, (50, 50))
-    assert reg.random_state is None
-    if version.parse(sklearn.__version__) >= version.parse("1.9.0"):
-        assert reg.learner.loss == (50, 50)
-    else:
-        assert reg.learner.hidden_layer_sizes == (50, 50)
+    # MLP hyperparameters are keyword-only since #1101.
+    with pytest.raises(TypeError):
+        MLPTRegressor(0.05, 0, (50, 50))
 
     reg_kw = MLPTRegressor(0.05, 0, hidden_layer_sizes=(50, 50))
     assert reg_kw.learner.hidden_layer_sizes == (50, 50)

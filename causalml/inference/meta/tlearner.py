@@ -557,7 +557,7 @@ class XGBTRegressor(LearnerKwargsMixin, BaseTRegressor):
             learner=XGBRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
-            random_state=random_state,
+            random_state=kwargs.get("random_state"),
         )
         self.learner_kwargs = kwargs
 
@@ -569,7 +569,7 @@ class MLPTRegressor(LearnerKwargsMixin, BaseTRegressor):
             learner=MLPRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
-            random_state=random_state,
+            random_state=kwargs.get("random_state"),
         )
         self.learner_kwargs = kwargs
 
