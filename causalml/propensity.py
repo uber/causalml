@@ -17,7 +17,6 @@ except ValueError as exc:
 logger = logging.getLogger("causalml")
 
 
-
 def _validate_clip_bounds(clip_bounds):
     try:
         lower, upper = clip_bounds
@@ -31,6 +30,7 @@ def _validate_clip_bounds(clip_bounds):
             f"clip_bounds must satisfy 0 < lower < upper < 1, but was {clip_bounds!r}"
         )
     return lower, upper
+
 
 class PropensityModel(BaseEstimator, metaclass=ABCMeta):
     def __init__(self, clip_bounds=(1e-3, 1 - 1e-3), calibrate=True, **model_kwargs):
@@ -79,7 +79,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
         """
-        self.clip_bounds = _validate_clip_bounds(self.clip_bounds)
+        _validate_clip_bounds(self.clip_bounds)
         self.model.fit(X, y)
         if self.calibrate:
             # Fit a calibrator to the propensity scores with IsotonicRegression.
@@ -101,7 +101,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
         Returns:
             (numpy.ndarray): Propensity scores between 0 and 1.
         """
-        self.clip_bounds = _validate_clip_bounds(self.clip_bounds)
+        _validate_clip_bounds(self.clip_bounds)
         p = self.model.predict_proba(X)[:, 1]
         if self.calibrate:
             p = self.calibrator.transform(p)
@@ -203,7 +203,7 @@ class GradientBoostedPropensityModel(PropensityModel):
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
         """
-        self.clip_bounds = _validate_clip_bounds(self.clip_bounds)
+        _validate_clip_bounds(self.clip_bounds)
         if self.early_stop:
             # Same seed as the classifier (see _model), and stratified on
             # treatment so the validation set keeps both arms. stratify needs

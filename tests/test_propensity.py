@@ -183,7 +183,15 @@ def test_propensity_model_clone():
 
 @pytest.mark.parametrize(
     "clip_bounds",
-    [(0.9, 0.1), (0.5, 0.5), (0.0, 0.9), (0.1, 1.0), (-0.1, 0.9), (0.1, np.nan), (0.1,)],
+    [
+        (0.9, 0.1),
+        (0.5, 0.5),
+        (0.0, 0.9),
+        (0.1, 1.0),
+        (-0.1, 0.9),
+        (0.1, np.nan),
+        (0.1,),
+    ],
 )
 def test_propensity_model_rejects_invalid_clip_bounds(clip_bounds):
     rng = np.random.RandomState(RANDOM_SEED)
