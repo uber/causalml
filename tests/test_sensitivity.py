@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 import numpy as np
+import matplotlib.pyplot as plt
 from sklearn.linear_model import LinearRegression
 
 from causalml.dataset import synthetic_data
@@ -270,6 +271,56 @@ def test_SensitivitySelectionBias_summary_ate():
     assert len(baseline) == 1
 
     assert np.allclose(summary["ATE"], baseline.values[0])
+
+
+@pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize(
+    "alpha, ate",
+    [
+        ([-1.0, 0.0, 1.0], [-3.0, -2.0, -1.0]),
+        ([-1.0, 0.0, 1.0], [1.0, 2.0, 3.0]),
+        ([-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]),
+        ([-4e-5, 0.0, 6e-5], [-4e-5, 0.0, 6e-5]),
+    ],
+    ids=["negative", "positive", "crossing-zero", "small-magnitude"],
+)
+def test_SensitivitySelectionBias_plot_limits_contain_data(plot_type, ci, alpha, ate):
+    alpha = np.asarray(alpha)
+    ate = np.asarray(ate)
+    sens_df = pd.DataFrame(
+        {
+            "alpha": alpha,
+            "rsqs": np.abs(alpha),
+            "New ATE": ate,
+            "New ATE LB": ate - 1e-6,
+            "New ATE UB": ate + 1e-6,
+        }
+    )
+    partial_rsqs_df = pd.DataFrame({"partial_rsqs": [0.01]})
+
+    SensitivitySelectionBias.plot(
+        sens_df,
+        partial_rsqs_df=partial_rsqs_df,
+        partial_rsqs=True,
+        type=plot_type,
+        ci=ci,
+    )
+    ax = plt.gca()
+    try:
+        x_data = sens_df["alpha"] if plot_type == "raw" else sens_df["rsqs"]
+        y_data = [sens_df["New ATE"]]
+        if ci:
+            y_data.extend([sens_df["New ATE LB"], sens_df["New ATE UB"]])
+        y_data = pd.concat(y_data)
+
+        assert ax.get_xlim()[0] <= x_data.min()
+        assert ax.get_xlim()[1] >= x_data.max()
+        assert ax.get_ylim()[0] <= y_data.min()
+        assert ax.get_ylim()[1] >= y_data.max()
+
+    finally:
+        plt.close(ax.figure)
 
 
 def test_one_sided():
