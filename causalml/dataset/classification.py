@@ -125,7 +125,7 @@ def _fixed_transformation(fs, x, f_index=0):
     try:
         y = fs[f_index](x)
     except IndexError:
-        y = fs[np.asscalar(np.random.choice(len(fs), 1))](x)
+        y = fs[np.random.choice(len(fs))](x)
     y = _standardize(y)
     return y
 
