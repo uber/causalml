@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMRegressor
 from scipy import stats
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
 from causalml.propensity import compute_propensity_score, compute_r_residuals
 
@@ -61,13 +61,14 @@ def compute_dr_pseudo_outcomes(
     y,
     p=None,
     learner=LGBMRegressor(
-        num_leaves=64, learning_rate=0.05, n_estimators=300, verbose=-1
+        num_leaves=64, learning_rate=0.05, n_estimators=100, verbose=-1
     ),
     control_outcome_learner=None,
     treatment_outcome_learner=None,
     n_folds=5,
     p_clip_bounds=(0.02, 0.98),
     random_state=None,
+    groups=None,
 ):
     """Construct cross-fitted doubly-robust (AIPW) pseudo-outcomes for CATE evaluation.
 
@@ -118,6 +119,9 @@ def compute_dr_pseudo_outcomes(
             (0.02, 0.98).
         random_state (int or None, optional): random seed for the fold splitter.
             Default None.
+        groups (array-like, optional): one group ID per row, in the same order as
+            ``X``. Rows sharing an ID stay in the same fold. Supply at least
+            ``n_folds`` distinct groups, with both arms in every training fold.
 
     Returns:
         (numpy.ndarray): the cross-fitted DR pseudo-outcomes, one per row of ``X``
@@ -134,15 +138,25 @@ def compute_dr_pseudo_outcomes(
     n = X.shape[0]
     phi = np.empty(n, dtype=float)
 
-    cv = StratifiedKFold(
-        n_splits=n_folds,
-        shuffle=True,
-        random_state=random_state,
-    )
+    if groups is None:
+        cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=random_state)
+    else:
+        groups = np.asarray(groups)
+        if groups.shape != (n,) or pd.isna(groups).any():
+            raise ValueError("groups must contain one non-missing ID per row of X.")
+        if len(pd.unique(groups)) < n_folds:
+            raise ValueError("Grouped cross-fitting requires at least n_folds groups.")
+        cv = StratifiedGroupKFold(
+            n_splits=n_folds, shuffle=True, random_state=random_state
+        )
 
-    for train_idx, test_idx in cv.split(X, treatment):
+    for train_idx, test_idx in cv.split(X, treatment, groups):
         w_train = treatment[train_idx]
         w_test = treatment[test_idx]
+        if groups is not None and not (np.any(w_train == 0) and np.any(w_train == 1)):
+            raise ValueError(
+                "Each grouped training fold must contain both treatment arms."
+            )
 
         mu_c = deepcopy(_control_outcome_learner)
         mu_c.fit(X[train_idx][w_train == 0], y[train_idx][w_train == 0])
@@ -273,7 +287,7 @@ def dr_score(
     pseudo_outcome_col=None,
     p=None,
     learner=LGBMRegressor(
-        num_leaves=64, learning_rate=0.05, n_estimators=300, verbose=-1
+        num_leaves=64, learning_rate=0.05, n_estimators=100, verbose=-1
     ),
     control_outcome_learner=None,
     treatment_outcome_learner=None,
@@ -283,6 +297,7 @@ def dr_score(
     n_bootstrap=200,
     alpha=0.05,
     random_state=None,
+    groups=None,
 ):
     """Score fitted CATE models via the doubly-robust (DR) pseudo-outcome loss.
 
@@ -301,6 +316,12 @@ def dr_score(
     e.g. computed once with ``compute_dr_pseudo_outcomes()`` and reused across
     multiple scoring calls or shared with ``rate_score()``) or computed internally
     from ``X``, ``treatment_col``, and ``outcome_col``.
+
+    Note:
+        When comparing multiple candidate CATE models, precompute the pseudo-outcomes
+        once with ``compute_dr_pseudo_outcomes()`` and pass them via
+        ``pseudo_outcome_col``. Computing pseudo-outcomes internally refits
+        cross-validation nuisance models (e.g. 10 LGBM fits per call) for every call.
 
     Args:
         df (pandas.DataFrame): a data frame with fitted CATE model estimates as
@@ -339,6 +360,8 @@ def dr_score(
             Only used when return_ci=True. Default 0.05
         random_state (int or None, optional): random seed for cross-fitting and
             the bootstrap sampler. Default None
+        groups (array-like, optional): group IDs for cross-fitting when computing
+            pseudo-outcomes internally. Bootstrap intervals still resample rows.
 
     Returns:
         If return_ci=False: (pandas.Series): DR loss for each model column (lower is better)
@@ -379,6 +402,7 @@ def dr_score(
             n_folds=n_folds,
             p_clip_bounds=p_clip_bounds,
             random_state=random_state,
+            groups=groups,
         )
 
     return _score_against_pseudo_outcome(
@@ -399,7 +423,7 @@ def plug_in_t_score(
     treatment_col="w",
     outcome_col="y",
     learner=LGBMRegressor(
-        num_leaves=64, learning_rate=0.05, n_estimators=300, verbose=-1
+        num_leaves=64, learning_rate=0.05, n_estimators=100, verbose=-1
     ),
     control_outcome_learner=None,
     treatment_outcome_learner=None,
@@ -507,7 +531,7 @@ def rlearner_score(
     y_residual_col=None,
     w_residual_col=None,
     outcome_learner=LGBMRegressor(
-        num_leaves=64, learning_rate=0.05, n_estimators=300, verbose=-1
+        num_leaves=64, learning_rate=0.05, n_estimators=100, verbose=-1
     ),
     propensity_learner=None,
     n_folds=5,

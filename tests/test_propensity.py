@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.base import clone
 
 from causalml.propensity import (
     ElasticNetPropensityModel,
@@ -72,6 +73,7 @@ def test_gradientboosted_propensity_model_earlystopping(generate_regression_data
 
 
 def test_propensity_models_imbalanced_1027():
+    # scikit-learn 1.10 made `C_` a float; before, an array of shape (n_classes,).
     rng = np.random.RandomState(RANDOM_SEED)
     X = rng.normal(size=(400, 25))
     logit = 0.3 * X[:, 0] + rng.normal(size=400)
@@ -79,11 +81,11 @@ def test_propensity_models_imbalanced_1027():
 
     pm_lr = LogisticRegressionPropensityModel(random_state=RANDOM_SEED)
     pm_lr.fit_predict(X, treatment)
-    assert pm_lr.model.C_[0] > 1e-4
+    assert np.ravel(pm_lr.model.C_)[0] > 1e-4
 
     pm_en = ElasticNetPropensityModel(random_state=RANDOM_SEED)
     pm_en.fit_predict(X, treatment)
-    assert pm_en.model.C_[0] > 1e-4
+    assert np.ravel(pm_en.model.C_)[0] > 1e-4
 
 
 def test_gradientboosted_propensity_model_earlystopping_is_reproducible():
@@ -122,3 +124,57 @@ def test_gradientboosted_propensity_model_earlystopping_keeps_both_arms():
     kwargs = split.call_args.kwargs
     assert kwargs["random_state"] == RANDOM_SEED
     np.testing.assert_array_equal(kwargs["stratify"], treatment)
+
+
+def test_compute_propensity_score_clips_a_user_supplied_model():
+    """clip_bounds has to hold for any model, not only the built-in ones.
+
+    ``PropensityModel.predict`` clips, but a plain scikit-learn classifier does
+    not, and a score of exactly 0 or 1 divides by zero in the DR-learner and in
+    TMLE, and fails ``check_p_conditions``.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    from causalml.propensity import compute_propensity_score
+
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 400
+    X = rng.normal(size=(n, 3))
+    # perfectly separable, so an unregularised classifier saturates at 0 and 1
+    treatment = (X[:, 0] > 0).astype(int)
+
+    clip_bounds = (1e-3, 1 - 1e-3)
+    p, _ = compute_propensity_score(
+        X=X,
+        treatment=treatment,
+        p_model=LogisticRegression(C=1e9, max_iter=1000),
+        clip_bounds=clip_bounds,
+    )
+
+    assert p.min() >= clip_bounds[0]
+    assert p.max() <= clip_bounds[1]
+
+
+def test_compute_propensity_score_honors_custom_clip_bounds():
+    from causalml.propensity import compute_propensity_score
+
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 400
+    X = rng.normal(size=(n, 3))
+    treatment = (X[:, 0] > 0).astype(int)
+
+    clip_bounds = (0.2, 0.8)
+    p, _ = compute_propensity_score(X=X, treatment=treatment, clip_bounds=clip_bounds)
+
+    assert p.min() >= clip_bounds[0]
+    assert p.max() <= clip_bounds[1]
+
+
+def test_propensity_model_clone():
+    for m in (
+        ElasticNetPropensityModel(n_fold=3, Cs=2),
+        GradientBoostedPropensityModel(early_stop=True, max_depth=2),
+    ):
+        assert clone(m).get_params() == m.get_params()
+    assert clone(ElasticNetPropensityModel(n_fold=3)).model.cv.n_splits == 3
+    assert ElasticNetPropensityModel().set_params(Cs=3).model.Cs == 3

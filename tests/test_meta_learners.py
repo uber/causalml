@@ -1,12 +1,15 @@
 import numpy as np
 import pandas as pd
 import pytest
+from unittest.mock import patch
 
 from sklearn.base import clone
 from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold, train_test_split
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from scipy.stats import norm
 from xgboost import XGBRegressor
 from xgboost import XGBClassifier
 from sklearn.ensemble import RandomForestRegressor
@@ -34,10 +37,12 @@ from causalml.inference.meta import (
     XGBRRegressor,
     XGBRClassifier,
 )
+from causalml.inference.meta import rlearner
 from causalml.inference.meta import TMLELearner
 from causalml.inference.meta import BaseDRLearner
 from causalml.inference.meta import BaseDRRegressor
 from causalml.inference.meta import BaseDRClassifier
+from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.metrics import ape, auuc_score
 
@@ -707,6 +712,48 @@ def test_explainer_auto_importance_catboost(generate_regression_data):
     assert len(importance[CONTROL_NAME]) == X.shape[1]
 
 
+def test_BaseRLearner_ate_standard_error():
+    np.random.seed(RANDOM_SEED)
+
+    n = 500
+    X = np.random.normal(size=(n, 3))
+    treatment = np.random.binomial(1, 0.5, size=n)
+    y = 2.0 * treatment + np.random.normal(size=n)
+
+    learner = BaseRLearner(
+        learner=LinearRegression(),
+        effect_learner=LinearRegression(),
+        cv_n_jobs=1,
+    )
+
+    ate, lb, ub = learner.estimate_ate(
+        X=X,
+        treatment=treatment,
+        y=y,
+        p=np.full(n, 0.5),
+    )
+
+    te = learner.predict(X, p=np.full(n, 0.5))
+    group = learner.t_groups[0]
+    prob_treatment = np.mean(treatment == group)
+
+    expected_se = np.sqrt(
+        (
+            learner.vars_t[group] / prob_treatment
+            + learner.vars_c[group] / (1 - prob_treatment)
+            + te[:, 0].var()
+        )
+        / n
+    )
+
+    z = norm.ppf(1 - learner.ate_alpha / 2)
+    expected_lb = ate[0] - expected_se * z
+    expected_ub = ate[0] + expected_se * z
+
+    np.testing.assert_allclose(lb[0], expected_lb)
+    np.testing.assert_allclose(ub[0], expected_ub)
+
+
 def test_BaseRLearner_without_p(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
@@ -846,6 +893,46 @@ def test_TMLELearner(generate_regression_data):
     ate_p, lb, ub = learner.estimate_ate(X=X, p=e, treatment=treatment, y=y)
     assert (ate_p >= lb) and (ate_p <= ub)
     assert ape(tau.mean(), ate_p) < ERROR_THRESHOLD
+
+
+@pytest.mark.parametrize(
+    "cv", [None, KFold(n_splits=3, shuffle=True, random_state=RANDOM_SEED)]
+)
+def test_TMLELearner_multi_treatment(cv):
+    """Each treatment group is compared with the control group only.
+
+    The rows of the other treatment groups must not be used as control rows.
+    """
+    np.random.seed(RANDOM_SEED)
+    n = 3000
+    X = np.random.randn(n, 3)
+    treatment = np.tile([0, 1, 2], n // 3)
+    tau = np.select([treatment == 1, treatment == 2], [1.0, 5.0], 0.0)
+    y = X[:, 0] + tau + 0.5 * np.random.randn(n)
+    segment = (X[:, 1] > 0).astype(int)
+    # Within {group, control}, each treatment group has a propensity of 0.5.
+    p = {1: np.full(n, 0.5), 2: np.full(n, 0.5)}
+
+    learner = TMLELearner(learner=LinearRegression(), control_name=0, cv=cv)
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+    np.testing.assert_allclose(ate, [1.0, 5.0], atol=0.1)
+    assert np.all((lb <= ate) & (ate <= ub))
+
+    ate_seg, _, _ = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=segment
+    )
+    assert ate_seg.shape == (2, 2)
+    np.testing.assert_allclose(ate_seg, [[1.0, 1.0], [5.0, 5.0]], atol=0.15)
+
+    # A group's estimate does not change when the other group's rows are removed.
+    for i, group in enumerate([1, 2]):
+        mask = (treatment == 0) | (treatment == group)
+        ate_group, _, _ = TMLELearner(
+            learner=LinearRegression(), control_name=0, cv=cv
+        ).estimate_ate(
+            X=X[mask], treatment=treatment[mask], y=y[mask], p=p[group][mask]
+        )
+        np.testing.assert_allclose(ate[i], ate_group[0])
 
 
 def test_BaseSClassifier(generate_classification_data):
@@ -1990,6 +2077,9 @@ _REGRESSOR_CONFIGS = [
     (BaseXRegressor, {"learner": _DT_REG}),
     (BaseDRRegressor, {"learner": _DT_REG}),
     (BaseRRegressor, {"learner": _DT_REG}),
+    (XGBTRegressor, {"n_estimators": 5}),
+    (MLPTRegressor, {"hidden_layer_sizes": (5, 5)}),
+    (XGBDRRegressor, {"n_estimators": 5}),
 ]
 
 _CLASSIFIER_CONFIGS = [
@@ -2058,6 +2148,23 @@ def test_xgb_rregressor_clone_with_kwargs():
     r2 = clone(r)
     assert r2.xgb_kwargs == {"max_depth": 3, "learning_rate": 0.05}
     assert _params_repr_equal(r2.get_params(), r.get_params())
+
+
+def test_xgb_tregressor_forwards_kwargs_to_clones():
+    learner = XGBTRegressor(n_estimators=5).set_params(max_depth=2)
+    assert repr(learner) == "XGBTRegressor(max_depth=2, n_estimators=5)"
+
+    learner.fit(
+        X=_X,
+        treatment=_TREATMENT,
+        y=_Y_CONT,
+        store_bootstraps=True,
+        n_bootstraps=2,
+        bootstrap_size=100,
+    )
+    for model in learner.bootstrap_models_:
+        assert model.model_c.n_estimators == 5
+        assert model.model_c.max_depth == 2
 
 
 def test_XGBTClassifier(generate_classification_data):
@@ -2373,3 +2480,69 @@ def test_base_rlearner_bootstrap_reproducibility(generate_regression_data):
     np.testing.assert_array_equal(ub3_ate, ub4_ate)
     np.testing.assert_array_equal(lb3_te, lb4_te)
     np.testing.assert_array_equal(ub3_te, ub4_te)
+
+
+@pytest.mark.parametrize(
+    "make_learner, binary_outcome",
+    [
+        (
+            lambda: BaseRClassifier(
+                outcome_learner=LogisticRegression(),
+                effect_learner=LinearRegression(),
+                random_state=RANDOM_SEED,
+            ),
+            True,
+        ),
+        (lambda: XGBRRegressor(random_state=RANDOM_SEED), False),
+    ],
+    ids=["BaseRClassifier", "XGBRRegressor"],
+)
+def test_r_learner_cross_val_predict_respects_cv_n_jobs(make_learner, binary_outcome):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(100, 3))
+    treatment = rng.integers(0, 2, size=100)
+    y = rng.integers(0, 2, size=100) if binary_outcome else rng.normal(size=100)
+
+    model = make_learner()
+    model.cv_n_jobs = 1
+    with patch.object(
+        rlearner, "cross_val_predict", wraps=rlearner.cross_val_predict
+    ) as cross_val_predict:
+        model.fit(X, treatment=treatment, y=y, p=np.full(100, 0.5), verbose=False)
+
+    assert cross_val_predict.call_count == 1
+    assert cross_val_predict.call_args.kwargs["n_jobs"] == 1
+
+
+def test_rlearner_does_not_share_propensity_model(generate_regression_data):
+    y, X, treatment, _, _, _ = generate_regression_data()
+    treatment = np.where(treatment == 1, np.random.choice(["a", "b"], len(y)), "c")
+    a = BaseRRegressor(learner=LinearRegression(), control_name="c")
+    b = BaseRRegressor(learner=LinearRegression(), control_name="c")
+    a.fit(X=X, treatment=treatment, y=y)
+    b.fit(X=X, treatment=treatment, y=y)
+
+    assert a.propensity_model["a"] is not a.propensity_model["b"]
+    assert a.propensity_model["a"] is not b.propensity_model["a"]
+
+
+@pytest.mark.parametrize(
+    "learner",
+    [
+        BaseRRegressor(learner=LinearRegression()),
+        BaseRClassifier(
+            outcome_learner=LogisticRegression(), effect_learner=LinearRegression()
+        ),
+        XGBRRegressor(),
+    ],
+)
+def test_rlearner_propensity_is_out_of_fold(learner):
+    # 1-NN memorizes the treatment in-sample, but predicts it at chance out of fold.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(500, 3))
+    treatment = rng.integers(0, 2, size=500)
+    y = rng.integers(0, 2, size=500)
+    learner.propensity_learner = KNeighborsClassifier(n_neighbors=1)
+    learner.fit(X=X, treatment=treatment, y=y, verbose=False)
+
+    assert abs(np.corrcoef(learner.propensity[1], treatment)[0, 1]) < 0.2

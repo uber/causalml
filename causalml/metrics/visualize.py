@@ -6,7 +6,7 @@ import pandas as pd
 import seaborn as sns
 from lightgbm import LGBMRegressor
 from ..inference.meta.tmle import TMLELearner
-from .rate import _bootstrap_score_ci, _validate_bootstrap_args
+from .rate import _average_over_ties, _bootstrap_score_ci, _validate_bootstrap_args
 
 plt.style.use("fivethirtyeight")
 sns.set_palette("Paired")
@@ -163,22 +163,24 @@ def get_cumlift(
     for i, col in enumerate(model_names):
         sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
         sorted_df.index = sorted_df.index + 1
+        scores = sorted_df[col].values
 
         if treatment_effect_col in sorted_df.columns:
             # When treatment_effect_col is given, use it to calculate the average treatment effects
             # of cumulative population.
-            lift.append(sorted_df[treatment_effect_col].cumsum() / sorted_df.index)
+            tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
+            lift.append(
+                pd.Series(tau, index=sorted_df.index).cumsum() / sorted_df.index
+            )
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
-            sorted_df["cumsum_tr"] = sorted_df[treatment_col].cumsum()
+            w = sorted_df[treatment_col].values
+            y = sorted_df[outcome_col].values
+            sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
             sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
-            sorted_df["cumsum_y_tr"] = (
-                sorted_df[outcome_col] * sorted_df[treatment_col]
-            ).cumsum()
-            sorted_df["cumsum_y_ct"] = (
-                sorted_df[outcome_col] * (1 - sorted_df[treatment_col])
-            ).cumsum()
+            sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
+            sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             lift.append(
                 sorted_df["cumsum_y_tr"] / sorted_df["cumsum_tr"]
@@ -295,26 +297,22 @@ def get_qini(
     for i, col in enumerate(model_names):
         sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
         sorted_df.index = sorted_df.index + 1
-        sorted_df["cumsum_tr"] = sorted_df[treatment_col].cumsum()
+        scores = sorted_df[col].values
+        w = sorted_df[treatment_col].values
+        sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
 
         if treatment_effect_col in sorted_df.columns:
             # When treatment_effect_col is given, use it to calculate the average treatment effects
             # of cumulative population.
-            l = (
-                sorted_df[treatment_effect_col].cumsum()
-                / sorted_df.index
-                * sorted_df["cumsum_tr"]
-            )
+            tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
+            l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
+            y = sorted_df[outcome_col].values
             sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
-            sorted_df["cumsum_y_tr"] = (
-                sorted_df[outcome_col] * sorted_df[treatment_col]
-            ).cumsum()
-            sorted_df["cumsum_y_ct"] = (
-                sorted_df[outcome_col] * (1 - sorted_df[treatment_col])
-            ).cumsum()
+            sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
+            sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             l = (
                 sorted_df["cumsum_y_tr"]
@@ -698,7 +696,7 @@ def plot_tmlegain(
     ),
     outcome_col="y",
     treatment_col="w",
-    p_col="tau",
+    p_col="p",
     n_segment=5,
     cv=None,
     ci=False,
@@ -740,7 +738,7 @@ def plot_tmleqini(
     learner=LGBMRegressor(num_leaves=64, learning_rate=0.05, n_estimators=300),
     outcome_col="y",
     treatment_col="w",
-    p_col="tau",
+    p_col="p",
     n_segment=5,
     cv=None,
     ci=False,
@@ -1037,8 +1035,15 @@ def get_std_diffs(X, W, weight=None, weighted=False, numeric_threshold=5):
     treat = W == 1
     contr = W == 0
 
-    X_1 = X.loc[treat, cols]
-    X_0 = X.loc[contr, cols]
+    X_1 = X.loc[treat, cols].copy()
+    X_0 = X.loc[contr, cols].copy()
+
+    for col in prop_cols:
+        values = X[col]
+        higher_level = values.dropna().to_numpy().max()
+        # The p(1-p) formula below assumes 0/1 coding.
+        X_1[col] = X_1[col].eq(higher_level).astype(float).where(X_1[col].notna())
+        X_0[col] = X_0[col].eq(higher_level).astype(float).where(X_0[col].notna())
 
     cont_index = np.array([col in cont_cols for col in cols])
     prop_index = np.array([col in prop_cols for col in cols])
@@ -1092,12 +1097,26 @@ def _get_numeric_vars(X, threshold=5):
     is set to 5 by default.
     """
 
-    cont = [
-        (not hasattr(X.iloc[:, i], "cat")) and (X.iloc[:, i].nunique() >= threshold)
+    # Only numeric columns can be averaged. A categorical column averages fine
+    # when its categories are numbers, and its own dtype is "category" either
+    # way, so test the categories instead.
+    numeric = [
+        pd.api.types.is_numeric_dtype(
+            X.iloc[:, i].cat.categories
+            if hasattr(X.iloc[:, i], "cat")
+            else X.iloc[:, i]
+        )
         for i in range(X.shape[1])
     ]
 
-    prop = [X.iloc[:, i].nunique() == 2 for i in range(X.shape[1])]
+    cont = [
+        numeric[i]
+        and (not hasattr(X.iloc[:, i], "cat"))
+        and (X.iloc[:, i].nunique() >= threshold)
+        for i in range(X.shape[1])
+    ]
+
+    prop = [numeric[i] and X.iloc[:, i].nunique() == 2 for i in range(X.shape[1])]
 
     cont_cols = list(X.loc[:, cont].columns)
     prop_cols = list(X.loc[:, prop].columns)
@@ -1106,7 +1125,7 @@ def _get_numeric_vars(X, threshold=5):
 
     if dropped:
         logger.info(
-            'Some non-binary variables were dropped because they had fewer than {} unique values or were of the \
+            'Some variables were dropped because they were not numeric, had fewer than {} unique values, or were of the \
                      dtype "cat". The dropped variables are: {}'.format(
                 threshold, dropped
             )

@@ -1,7 +1,9 @@
 from abc import ABCMeta, abstractmethod
-from copy import deepcopy
 import logging
 import numpy as np
+from packaging.version import parse as Version
+from sklearn import __version__ as sklearn_version
+from sklearn.base import BaseEstimator, clone
 from sklearn.metrics import roc_auc_score as auc
 from sklearn.linear_model import LogisticRegressionCV
 from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
@@ -16,8 +18,14 @@ except ValueError as exc:
 
 logger = logging.getLogger("causalml")
 
+# scikit-learn 1.10 removed the `penalty` argument of LogisticRegressionCV: the
+# penalty now follows from `l1_ratios` alone. Before 1.10, `l1_ratios` is only
+# used with `penalty="elasticnet"`, so it must still be passed there. `.release`
+# also covers 1.10 pre-releases.
+_SKLEARN_GE_110 = Version(sklearn_version).release[:2] >= (1, 10)
 
-class PropensityModel(metaclass=ABCMeta):
+
+class PropensityModel(BaseEstimator, metaclass=ABCMeta):
     def __init__(self, clip_bounds=(1e-3, 1 - 1e-3), calibrate=True, **model_kwargs):
         """
         Args:
@@ -36,6 +44,18 @@ class PropensityModel(metaclass=ABCMeta):
     @abstractmethod
     def _model(self):
         pass
+
+    def get_params(self, deep=True):
+        return {**super().get_params(deep=False), **self.model_kwargs}
+
+    def set_params(self, **params):
+        for k, v in params.items():
+            if k in self._get_param_names():
+                setattr(self, k, v)
+            else:
+                self.model_kwargs[k] = v
+        self.model = self._model
+        return self
 
     def __repr__(self):
         return self.model.__repr__()
@@ -105,23 +125,20 @@ class LogisticRegressionPropensityModel(PropensityModel):
     @property
     def _model(self):
         kwargs = {
-            "penalty": "elasticnet",
             "solver": "saga",
             "Cs": 4,
             "scoring": "neg_log_loss",
             "l1_ratios": np.linspace(1e-3, 1 - 1e-3, 4),
             "cv": StratifiedKFold(
-                n_splits=(
-                    self.model_kwargs.pop("n_fold")
-                    if "n_fold" in self.model_kwargs
-                    else 4
-                ),
+                n_splits=self.model_kwargs.get("n_fold", 4),
                 shuffle=True,
                 random_state=self.model_kwargs.get("random_state", 42),
             ),
             "random_state": 42,
         }
-        kwargs.update(self.model_kwargs)
+        if not _SKLEARN_GE_110:
+            kwargs["penalty"] = "elasticnet"
+        kwargs.update({k: v for k, v in self.model_kwargs.items() if k != "n_fold"})
 
         return LogisticRegressionCV(**kwargs)
 
@@ -253,7 +270,11 @@ def compute_propensity_score(
         logger.info("predict_proba not available, using predict instead")
         p = p_model.predict(X_pred)
 
-    return p, p_model
+    # PropensityModel.predict already clips, but a user-supplied classifier
+    # does not, and a score of exactly 0 or 1 divides by zero in the DR-learner
+    # and TMLE, and trips check_p_conditions. Clip whatever the model returned
+    # so clip_bounds holds for every model.
+    return np.clip(p, *clip_bounds), p_model
 
 
 def compute_r_residuals(
@@ -351,7 +372,7 @@ def compute_r_residuals(
                 X=X[train_idx],
                 treatment=treatment[train_idx],
                 p_model=(
-                    deepcopy(propensity_learner)
+                    clone(propensity_learner)
                     if propensity_learner is not None
                     else None
                 ),

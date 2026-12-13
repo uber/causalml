@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LogisticRegressionCV
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 
 from causalml.dataset import make_uplift_classification
 from causalml.optimize.unit_selection import CounterfactualUnitSelector
@@ -10,6 +10,74 @@ from causalml.optimize.utils import get_treatment_costs
 from causalml.optimize.utils import get_actual_value
 
 from tests.const import RANDOM_SEED
+
+
+def _make_unbalanced_unit_selection_data():
+    return pd.DataFrame(
+        {
+            "feature": np.ones(1000),
+            "treatment": np.r_[np.ones(200), np.zeros(800)],
+            "outcome": np.r_[
+                np.ones(120),
+                np.zeros(80),
+                np.ones(200),
+                np.zeros(600),
+            ],
+        }
+    )
+
+
+def test_counterfactual_unit_selection_exact_benefit_uses_arm_probabilities():
+    data = _make_unbalanced_unit_selection_data()
+    treatment_probability = 0.6
+    control_probability = 0.25
+
+    for theta, gamma, beta, delta in [
+        (3, 5, 8, 0),
+        (0, -2.5, 17.5, -20),
+    ]:
+        cus = CounterfactualUnitSelector(
+            learner=LogisticRegression(tol=1e-12),
+            nevertaker_payoff=theta,
+            alwaystaker_payoff=gamma,
+            complier_payoff=beta,
+            defier_payoff=delta,
+        )
+        cus.fit(data=data, treatment="treatment", outcome="outcome")
+
+        payoff = cus.predict(data=data, treatment="treatment", outcome="outcome")
+        expected = (
+            (beta - theta) * treatment_probability
+            + (gamma - beta) * control_probability
+            + theta
+        )
+
+        assert payoff.shape == (data.shape[0], 1)
+        np.testing.assert_allclose(payoff, expected, atol=1e-8)
+
+
+def test_counterfactual_unit_selection_exact_benefit_is_continuous_with_bounds():
+    data = _make_unbalanced_unit_selection_data()
+    common_kwargs = {
+        "learner": LogisticRegression(tol=1e-12),
+        "nevertaker_payoff": 0,
+        "alwaystaker_payoff": -2.5,
+        "complier_payoff": 17.5,
+    }
+    exact_cus = CounterfactualUnitSelector(defier_payoff=-20, **common_kwargs)
+    bounds_cus = CounterfactualUnitSelector(defier_payoff=-20 + 1e-9, **common_kwargs)
+    exact_cus.fit(data=data, treatment="treatment", outcome="outcome")
+    bounds_cus.fit(data=data, treatment="treatment", outcome="outcome")
+
+    exact_payoff = exact_cus.predict(
+        data=data, treatment="treatment", outcome="outcome"
+    )
+    bounds_payoff = bounds_cus.predict(
+        data=data, treatment="treatment", outcome="outcome"
+    )
+
+    assert exact_payoff.shape == (data.shape[0], 1)
+    np.testing.assert_allclose(exact_payoff.ravel(), bounds_payoff, atol=1e-8)
 
 
 def test_counterfactual_unit_selection():
@@ -76,3 +144,31 @@ def test_counterfactual_unit_selection():
     cus_value = actual_value.loc[test_idx][actual_is_cus].mean()
 
     assert cus_value > random_allocation_value
+
+
+def test_counterfactual_unit_selection_bounds_with_zero_sigma():
+    # Payoffs where gain equality holds but the two sums are not float-equal:
+    # 1.30 + 9.26 and 7.93 + 2.63 differ in the last bit, so _gain_equality_check
+    # sends predict() down the bounds path, where beta - gamma - theta + delta
+    # evaluates to exactly 0.0 and neither bound branch used to be taken.
+    df, X_names = make_uplift_classification(
+        n_samples=500, treatment_name=["control", "treatment"]
+    )
+    df["treatment_numeric"] = df["treatment_group_key"].replace(
+        {"control": 0, "treatment": 1}
+    )
+    data = df.drop("treatment_group_key", axis=1)
+
+    cus = CounterfactualUnitSelector(
+        learner=LogisticRegressionCV(),
+        nevertaker_payoff=2.63,
+        alwaystaker_payoff=7.93,
+        complier_payoff=1.30,
+        defier_payoff=9.26,
+        organic_conversion=0.3,
+    )
+    cus.fit(data=data, treatment="treatment_numeric", outcome="conversion")
+    payoff = cus.predict(data=data, treatment="treatment_numeric", outcome="conversion")
+
+    assert payoff.shape[0] == data.shape[0]
+    assert np.isfinite(payoff).all()

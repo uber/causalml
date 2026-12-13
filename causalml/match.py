@@ -65,10 +65,7 @@ def create_table_one(data, treatment_col, features, with_std=True, with_counts=T
     t1["SMD"] = data[features].apply(lambda x: smd(x, data[treatment_col])).round(4)
 
     if with_counts:
-        n_row = pd.pivot_table(
-            data[[features[0], treatment_col]], columns=treatment_col, aggfunc=["count"]
-        )
-        n_row.columns = n_row.columns.droplevel(level=0)
+        n_row = data.groupby(treatment_col).size().to_frame().T
         n_row["SMD"] = ""
         n_row.index = ["n"]
 
@@ -219,7 +216,7 @@ class NearestNeighborMatch:
             to_idx_matched = []
             # Track each accepted (from, to) pair so ``matched_indexes_`` can
             # report the actual row-aligned pairing: ``from_idx_matched`` only
-            # records a from-index the first time it is accepted (``i == 0``),
+            # records a from-index the first time a candidate is accepted,
             # so it cannot be repeated to recover pairs under ``ratio > 1``.
             from_pairs_list = []
             to_pairs_list = []
@@ -242,10 +239,12 @@ class NearestNeighborMatch:
                 kth = min(self.ratio, len(dist) - 1)
                 to_np_idx_list = np.argpartition(dist, kth)[: self.ratio]
                 to_idx_list = dist.index[to_np_idx_list]
+                from_idx_added = False
                 for i, to_idx in enumerate(to_idx_list):
                     if dist[to_idx] <= sdcal:
-                        if i == 0:
+                        if not from_idx_added:
                             from_idx_matched.append(from_idx)
+                            from_idx_added = True
                         to_idx_matched.append(to_idx)
                         from_pairs_list.append(from_idx)
                         to_pairs_list.append(to_idx)
@@ -384,21 +383,21 @@ class MatchOptimizer:
             .index.values
         )
         if self.user_col is None:
-            num_users_per_group = (
-                matched.reset_index().groupby(self.treatment_col)["index"].count().min()
-            )
+            num_users_per_group = matched.groupby(self.treatment_col).size().min()
         else:
             num_users_per_group = (
                 matched.groupby(self.treatment_col)[self.user_col].count().min()
             )
-        deviations = [
-            np.abs(
-                self.original_stats[col]
-                / matched[matched[self.treatment_col] == 1][col].mean()
-                - 1
+        deviations = []
+        for col, trans in self.dev_cols_transformations.items():
+            original_stat = self.original_stats[col]
+            matched_stat = trans(matched[matched[self.treatment_col] == 1][col])
+            deviation = (
+                0.0
+                if original_stat == 0 and matched_stat == 0
+                else np.abs(np.divide(original_stat, matched_stat) - 1)
             )
-            for col in self.dev_cols_transformations.keys()
-        ]
+            deviations.append(deviation)
 
         score = num_cols_over_smd
         score += len(

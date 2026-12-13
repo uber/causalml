@@ -2,9 +2,15 @@ from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
 
-from causalml.metrics.visualize import get_cumlift, plot_tmlegain
+from causalml.metrics.visualize import (
+    auuc_score,
+    get_cumlift,
+    plot_tmlegain,
+    qini_score,
+)
 from causalml.inference.meta import LRSRegressor
 
 
@@ -71,3 +77,145 @@ def test_plot_tmlegain(generate_regression_data, monkeypatch):
         cv=kf,
         ci=False,
     )
+
+
+def test_get_std_diffs_skips_non_numeric_covariates():
+    """A string covariate has no mean, so it belongs in the dropped set.
+
+    Before, any column with enough distinct values was classified as
+    continuous whatever its dtype, and the diagnostic died inside numpy with
+    "ufunc 'divide' not supported for the input types" rather than reporting
+    the balance of the columns it could measure.
+    """
+    from causalml.metrics.visualize import _get_numeric_vars, get_std_diffs
+
+    rng = np.random.RandomState(42)
+    n = 50
+    X = pd.DataFrame(
+        {
+            "age": rng.normal(size=n),
+            "group": rng.choice(list("abcdef"), size=n),
+            "flag": rng.randint(0, 2, size=n),
+        }
+    )
+    w = pd.Series(rng.randint(0, 2, size=n))
+
+    cont_cols, prop_cols = _get_numeric_vars(X)
+    assert cont_cols == ["age"]
+    assert prop_cols == ["flag"]
+
+    std_diffs = get_std_diffs(X, w)
+    assert list(std_diffs.index) == ["age", "flag"]
+    assert np.isfinite(std_diffs.values).all()
+
+
+def test_get_std_diffs_errors_when_no_covariate_is_usable():
+    from causalml.metrics.visualize import get_std_diffs
+
+    rng = np.random.RandomState(42)
+    n = 20
+    X = pd.DataFrame({"group": rng.choice(list("abcdef"), size=n)})
+    w = pd.Series(rng.randint(0, 2, size=n))
+
+    with pytest.raises(ValueError):
+        get_std_diffs(X, w)
+
+
+def test_get_std_diffs_keeps_a_numeric_categorical_covariate():
+    """A two-level categorical of numbers is still a usable binary covariate.
+
+    Its dtype is "category" rather than a numeric one, so testing the column
+    dtype on its own would drop a column that has a perfectly good mean. The
+    numbers are on the categories.
+    """
+    from causalml.metrics.visualize import _get_numeric_vars, get_std_diffs
+
+    rng = np.random.RandomState(42)
+    n = 60
+    flag = rng.randint(0, 2, size=n)
+    X = pd.DataFrame({"age": rng.normal(size=n), "flag": pd.Categorical(flag)})
+    w = pd.Series(rng.randint(0, 2, size=n))
+
+    assert _get_numeric_vars(X) == (["age"], ["flag"])
+
+    std_diffs = get_std_diffs(X, w)
+    assert list(std_diffs.index) == ["age", "flag"]
+    np.testing.assert_allclose(std_diffs.values, get_std_diffs(X.assign(flag=flag), w))
+
+    # the categories decide it, so a two-level categorical of strings, which
+    # has no mean, still drops out
+    X_str = X.assign(flag=pd.Categorical(rng.choice(["a", "b"], size=n)))
+    assert _get_numeric_vars(X_str) == (["age"], [])
+    assert list(get_std_diffs(X_str, w).index) == ["age"]
+
+
+def test_get_std_diffs_is_invariant_to_binary_coding():
+    """The p(1-p) formula assumed 0/1 coding, so other binary codings gave
+    NaN or a wrong value."""
+    from causalml.metrics.visualize import get_std_diffs, get_simple_iptw
+
+    rng = np.random.default_rng(0)
+    n = 200
+    w = pd.Series(rng.integers(0, 2, n))
+    binary = rng.integers(0, 2, n)
+    X = pd.DataFrame(
+        {
+            "b01": binary,
+            "b12": binary + 1,
+            "bm11": 2 * binary - 1,
+            "bcat12": pd.Categorical(binary + 1),
+            "bfloat": 0.2 + 0.1 * binary,
+        }
+    )
+    weights = get_simple_iptw(w, rng.uniform(0.2, 0.8, n))
+
+    for kwargs in ({}, {"weight": weights, "weighted": True}):
+        std_diffs = get_std_diffs(X, w, **kwargs)[0]
+        assert np.isfinite(std_diffs).all()
+        np.testing.assert_allclose(
+            std_diffs[["b12", "bm11", "bcat12", "bfloat"]], std_diffs["b01"]
+        )
+
+
+@pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
+def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
+    monkeypatch.setattr(plt, "show", lambda: None)
+
+    y, X, treatment, tau, b, e = generate_regression_data()
+    df = pd.DataFrame({"y": y, "w": treatment, "p": e, "model": tau})
+    inference_cols = []
+    for i in range(X.shape[1]):
+        df[f"col_{i}"] = X[:, i]
+        inference_cols.append(f"col_{i}")
+
+    plot_fn(df, inference_col=inference_cols, learner=LinearRegression(), cv=KFold(3))
+
+    labels = plt.gca().get_legend_handles_labels()[1]
+    assert "model" in labels and "p" not in labels
+    plt.close("all")
+
+
+def _effect_ordered_data(n=2000):
+    # Rows are stored with the largest treatment effect first, so any result
+    # that depends on the row order of tied scores is visibly wrong.
+    rng = np.random.default_rng(0)
+    tau = np.sort(rng.normal(1, 1, n))[::-1]
+    w = rng.integers(0, 2, n)
+    y = rng.normal(0, 1, n) + w * tau
+    return pd.DataFrame({"y": y, "w": w, "tau": tau, "const": np.zeros(n)})
+
+
+@pytest.mark.parametrize("with_tau", [False, True])
+def test_uplift_scores_of_a_constant_model_are_random(with_tau):
+    df = _effect_ordered_data()
+    if not with_tau:
+        df = df.drop(columns="tau")
+    shuffled = df.sample(frac=1, random_state=1)
+
+    # A constant score ranks no unit above another, so it is no better than random.
+    auuc = auuc_score(df, normalize=True)["const"]
+    qini = qini_score(df, normalize=True)["const"]
+    assert auuc == pytest.approx(0.5)
+    assert qini == pytest.approx(0, abs=1e-9)
+    assert auuc_score(shuffled, normalize=True)["const"] == pytest.approx(auuc)
+    assert qini_score(shuffled, normalize=True)["const"] == pytest.approx(qini)

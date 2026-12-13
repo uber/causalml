@@ -104,3 +104,42 @@ def test_OneHotEncoder(generate_categorical_data):
     X_cat = ohe.fit_transform(df[cat_cols]).todense()
 
     assert df.shape[0] == X_cat.shape[0] and X_cat.shape[1] < n_category
+
+
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+def test_encoders_category_dtype_with_missing_values(encoder_class):
+    values = ["a", "a", "b", None, "a", "b", None]
+    df_str = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
+    df_cat = pd.DataFrame({"cat": pd.Series(values, dtype="category")})
+
+    expected = encoder_class(min_obs=2).fit_transform(df_str)
+    result = encoder_class(min_obs=2).fit_transform(df_cat)
+
+    if encoder_class is OneHotEncoder:
+        expected, result = expected.toarray(), result.toarray()
+    else:
+        expected, result = expected.values, result.values
+    np.testing.assert_array_equal(result, expected)
+
+    # transform after fit takes the same path
+    encoder = encoder_class(min_obs=2).fit(df_cat)
+    out = encoder.transform(df_cat)
+    out = out.toarray() if encoder_class is OneHotEncoder else out.values
+    np.testing.assert_array_equal(out, expected)
+
+
+def test_OneHotEncoder_transform_keeps_fitted_columns():
+    # A column whose rows in new data all fall on the base (or an infrequent)
+    # label must still produce its dummy columns, or the remaining columns
+    # shift left and the output no longer matches the fitted layout.
+    train = pd.DataFrame({"a": ["x"] * 10 + ["y"] * 10, "b": ["u"] * 10 + ["v"] * 10})
+    test = pd.DataFrame({"a": ["x"] * 5, "b": ["u"] * 2 + ["v"] * 3})
+
+    ohe = OneHotEncoder(min_obs=2).fit(train)
+    X_train = ohe.transform(train).toarray()
+    X_test = ohe.transform(test).toarray()
+
+    assert X_test.shape == (test.shape[0], X_train.shape[1])
+    # each row encodes the same whatever data it is transformed with
+    X_both = ohe.transform(pd.concat([test, train], ignore_index=True)).toarray()
+    np.testing.assert_array_equal(X_test, X_both[: len(test)])
