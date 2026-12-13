@@ -469,6 +469,7 @@ def get_tmleqini(
         n_segment (int, optional): number of segment that TMLE will estimated for each
         cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object
         ci (bool, optional): whether return confidence intervals for ATE or not
+        normalize (bool, optional): whether to normalize the y-axis to 1 or not
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates based of TMLE
     """
@@ -544,8 +545,16 @@ def get_tmleqini(
         qini = pd.concat([qini, qini_lb, qini_ub], axis=1)
 
     qini = qini.cumsum()
-    qini.loc[n_segment] = ate_all[0] * df[treatment_col].sum()
+    n_treated = df[treatment_col].sum()
+    qini.loc[n_segment, model_names] = ate_all[0] * n_treated
+    if ci:
+        qini.loc[n_segment, qini_lb.columns] = ate_all_lb[0] * n_treated
+        qini.loc[n_segment, qini_ub.columns] = ate_all_ub[0] * n_treated
     qini.index = np.linspace(0, 1, n_segment + 1) * df.shape[0]
+
+    if normalize:
+        # One scale for every column, so the LB/UB bands stay around their curve.
+        qini = qini / np.abs(ate_all[0] * n_treated)
 
     return qini
 
