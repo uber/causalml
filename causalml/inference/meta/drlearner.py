@@ -14,7 +14,7 @@ except ValueError as exc:
 
     handle_xgboost_error(exc)
 
-from causalml.inference.meta.base import BaseLearner
+from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
     check_treatment_vector,
     check_p_conditions,
@@ -231,8 +231,8 @@ class BaseDRLearner(BaseLearner):
                 y_filt = y_tau[mask]
                 w_filt = (treatment_tau_np[mask] == group).astype(int)
                 p_filt = cur_p[group][mask]
-                mu_t = self.models_mu_t[group][ifold].predict(X_filt)
-                mu_c = self.models_mu_c[ifold].predict(X_filt)
+                mu_t = self._predict_outcome(self.models_mu_t[group][ifold], X_filt)
+                mu_c = self._predict_outcome(self.models_mu_c[ifold], X_filt)
                 dr = (
                     (w_filt - p_filt)
                     / p_filt
@@ -243,6 +243,9 @@ class BaseDRLearner(BaseLearner):
                 )
                 self.models_tau[group][ifold].fit(X_filt, dr)
         return self
+
+    def _predict_outcome(self, model, X):
+        return model.predict(X)
 
     def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None, seed=None):
         """Runs a single bootstrap with optional deterministic cross-fit seed.
@@ -618,6 +621,9 @@ class BaseDRClassifier(BaseDRLearner):
             control_name=control_name,
         )
 
+    def _predict_outcome(self, model, X):
+        return model.predict_proba(X)[:, 1]
+
     def predict(
         self, X, treatment=None, y=None, p=None, return_components=False, verbose=True
     ):
@@ -679,11 +685,12 @@ class BaseDRClassifier(BaseDRLearner):
             return te, yhat_cs, yhat_ts
 
 
-class XGBDRRegressor(BaseDRRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, *args, **kwargs):
+class XGBDRRegressor(LearnerKwargsMixin, BaseDRRegressor):
+    def __init__(self, ate_alpha=0.05, control_name=0, **kwargs):
         """Initialize a DR-learner with two XGBoost models."""
         super().__init__(
-            learner=XGBRegressor(*args, **kwargs),
+            learner=XGBRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
         )
+        self.learner_kwargs = kwargs

@@ -1,6 +1,8 @@
 from abc import ABCMeta, abstractmethod
 import logging
 import numpy as np
+from packaging.version import parse as Version
+from sklearn import __version__ as sklearn_version
 from sklearn.base import BaseEstimator, clone
 from sklearn.metrics import roc_auc_score as auc
 from sklearn.linear_model import LogisticRegressionCV
@@ -15,6 +17,12 @@ except ValueError as exc:
     handle_xgboost_error(exc)
 
 logger = logging.getLogger("causalml")
+
+# scikit-learn 1.10 removed the `penalty` argument of LogisticRegressionCV: the
+# penalty now follows from `l1_ratios` alone. Before 1.10, `l1_ratios` is only
+# used with `penalty="elasticnet"`, so it must still be passed there. `.release`
+# also covers 1.10 pre-releases.
+_SKLEARN_GE_110 = Version(sklearn_version).release[:2] >= (1, 10)
 
 
 class PropensityModel(BaseEstimator, metaclass=ABCMeta):
@@ -117,7 +125,6 @@ class LogisticRegressionPropensityModel(PropensityModel):
     @property
     def _model(self):
         kwargs = {
-            "penalty": "elasticnet",
             "solver": "saga",
             "Cs": 4,
             "scoring": "neg_log_loss",
@@ -129,6 +136,8 @@ class LogisticRegressionPropensityModel(PropensityModel):
             ),
             "random_state": 42,
         }
+        if not _SKLEARN_GE_110:
+            kwargs["penalty"] = "elasticnet"
         kwargs.update({k: v for k, v in self.model_kwargs.items() if k != "n_fold"})
 
         return LogisticRegressionCV(**kwargs)
@@ -332,7 +341,6 @@ def compute_r_residuals(
               (or w - p directly if `p` was supplied), or None if
               compute_w_residual=False
     """
-    X = np.asarray(X)
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
 
@@ -357,17 +365,18 @@ def compute_r_residuals(
     if p is not None:
         w_residual = treatment - np.asarray(p, dtype=float)
     else:
+        X_rows = getattr(X, "iloc", X)
         w_residual = np.empty(len(treatment), dtype=float)
         for train_idx, test_idx in splits:
             p_test, _ = compute_propensity_score(
-                X=X[train_idx],
+                X=X_rows[train_idx],
                 treatment=treatment[train_idx],
                 p_model=(
                     clone(propensity_learner)
                     if propensity_learner is not None
                     else None
                 ),
-                X_pred=X[test_idx],
+                X_pred=X_rows[test_idx],
                 treatment_pred=treatment[test_idx],
             )
             w_residual[test_idx] = treatment[test_idx] - p_test

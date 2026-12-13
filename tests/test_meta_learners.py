@@ -42,6 +42,7 @@ from causalml.inference.meta import TMLELearner
 from causalml.inference.meta import BaseDRLearner
 from causalml.inference.meta import BaseDRRegressor
 from causalml.inference.meta import BaseDRClassifier
+from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.metrics import ape, auuc_score
 
@@ -1604,6 +1605,27 @@ def test_BaseDRClassifier(generate_classification_data):
     assert te_separate.shape == te.shape
 
 
+def test_BaseDRClassifier_fits_effect_on_outcome_probabilities():
+    class ProbaLogisticRegression(LogisticRegression):
+        def predict(self, X):
+            return self.predict_proba(X)[:, 1]
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(1000, 2))
+    treatment = rng.binomial(1, 0.5, size=1000)
+    y = rng.binomial(1, 1 / (1 + np.exp(1 - X[:, 0] - treatment)))
+    p = np.full(1000, 0.5)
+
+    te = BaseDRClassifier(
+        learner=LogisticRegression(), treatment_effect_learner=LinearRegression()
+    ).fit_predict(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+    expected = BaseDRRegressor(
+        learner=ProbaLogisticRegression(), treatment_effect_learner=LinearRegression()
+    ).fit_predict(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+
+    np.testing.assert_allclose(te, expected)
+
+
 def test_BaseTLearner_predict_return_ci(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
@@ -2218,6 +2240,9 @@ _REGRESSOR_CONFIGS = [
     (BaseXRegressor, {"learner": _DT_REG}),
     (BaseDRRegressor, {"learner": _DT_REG}),
     (BaseRRegressor, {"learner": _DT_REG}),
+    (XGBTRegressor, {"n_estimators": 5}),
+    (MLPTRegressor, {"hidden_layer_sizes": (5, 5)}),
+    (XGBDRRegressor, {"n_estimators": 5}),
 ]
 
 _CLASSIFIER_CONFIGS = [
@@ -2286,6 +2311,23 @@ def test_xgb_rregressor_clone_with_kwargs():
     r2 = clone(r)
     assert r2.xgb_kwargs == {"max_depth": 3, "learning_rate": 0.05}
     assert _params_repr_equal(r2.get_params(), r.get_params())
+
+
+def test_xgb_tregressor_forwards_kwargs_to_clones():
+    learner = XGBTRegressor(n_estimators=5).set_params(max_depth=2)
+    assert repr(learner) == "XGBTRegressor(max_depth=2, n_estimators=5)"
+
+    learner.fit(
+        X=_X,
+        treatment=_TREATMENT,
+        y=_Y_CONT,
+        store_bootstraps=True,
+        n_bootstraps=2,
+        bootstrap_size=100,
+    )
+    for model in learner.bootstrap_models_:
+        assert model.model_c.n_estimators == 5
+        assert model.model_c.max_depth == 2
 
 
 def test_XGBTClassifier(generate_classification_data):

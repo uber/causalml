@@ -1,4 +1,3 @@
-import random
 import numpy as np
 import pandas as pd
 from sklearn.datasets import make_classification
@@ -125,7 +124,7 @@ def _fixed_transformation(fs, x, f_index=0):
     try:
         y = fs[f_index](x)
     except IndexError:
-        y = fs[np.asscalar(np.random.choice(len(fs), 1))](x)
+        y = fs[np.random.choice(len(fs))](x)
     y = _standardize(y)
     return y
 
@@ -358,7 +357,7 @@ def make_uplift_classification_logistic(
                 x_name_i = x_name_i + "_transformed"
                 if random_select_association:
                     df1[x_name_i] = _fixed_transformation(
-                        f_list, x, random.randint(0, len(f_list) - 1)
+                        f_list, x, np.random.randint(len(f_list))
                     )
                 else:
                     df1[x_name_i] = _fixed_transformation(f_list, x, xi % len(f_list))

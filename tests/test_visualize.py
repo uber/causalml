@@ -2,9 +2,17 @@ from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
 
-from causalml.metrics.visualize import get_cumlift, plot_tmlegain
+from causalml.metrics.visualize import (
+    auuc_score,
+    get_cumlift,
+    get_tmleqini,
+    plot_tmlegain,
+    plot_tmleqini,
+    qini_score,
+)
 from causalml.inference.meta import LRSRegressor
 
 
@@ -169,3 +177,79 @@ def test_get_std_diffs_is_invariant_to_binary_coding():
         np.testing.assert_allclose(
             std_diffs[["b12", "bm11", "bcat12", "bfloat"]], std_diffs["b01"]
         )
+
+
+@pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
+def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
+    monkeypatch.setattr(plt, "show", lambda: None)
+
+    y, X, treatment, tau, b, e = generate_regression_data()
+    df = pd.DataFrame({"y": y, "w": treatment, "p": e, "model": tau})
+    inference_cols = []
+    for i in range(X.shape[1]):
+        df[f"col_{i}"] = X[:, i]
+        inference_cols.append(f"col_{i}")
+
+    plot_fn(df, inference_col=inference_cols, learner=LinearRegression(), cv=KFold(3))
+
+    labels = plt.gca().get_legend_handles_labels()[1]
+    assert "model" in labels and "p" not in labels
+    plt.close("all")
+
+
+def _tmle_frame(generate_regression_data):
+    y, X, treatment, tau, b, e = generate_regression_data()
+    df = pd.DataFrame({"y": y, "w": treatment, "p": e, "model": tau})
+    inference_cols = []
+    for i in range(X.shape[1]):
+        df[f"col_{i}"] = X[:, i]
+        inference_cols.append(f"col_{i}")
+    return df, inference_cols
+
+
+def test_get_tmleqini_ci_last_row_uses_the_ate_bounds(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+
+    qini = get_tmleqini(
+        df, inference_col=inference_cols, learner=LinearRegression(), ci=True
+    )
+
+    last = qini.iloc[-1]
+    assert last["model LB"] < last["model"] < last["model UB"]
+
+
+def test_get_tmleqini_normalize(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    kwargs = dict(inference_col=inference_cols, learner=LinearRegression(), ci=True)
+
+    qini = get_tmleqini(df, **kwargs)
+    normalized = get_tmleqini(df, normalize=True, **kwargs)
+
+    assert normalized["model"].iloc[-1] == pytest.approx(1.0)
+    pd.testing.assert_frame_equal(normalized, qini / np.abs(qini["model"].iloc[-1]))
+
+
+def _effect_ordered_data(n=2000):
+    # Rows are stored with the largest treatment effect first, so any result
+    # that depends on the row order of tied scores is visibly wrong.
+    rng = np.random.default_rng(0)
+    tau = np.sort(rng.normal(1, 1, n))[::-1]
+    w = rng.integers(0, 2, n)
+    y = rng.normal(0, 1, n) + w * tau
+    return pd.DataFrame({"y": y, "w": w, "tau": tau, "const": np.zeros(n)})
+
+
+@pytest.mark.parametrize("with_tau", [False, True])
+def test_uplift_scores_of_a_constant_model_are_random(with_tau):
+    df = _effect_ordered_data()
+    if not with_tau:
+        df = df.drop(columns="tau")
+    shuffled = df.sample(frac=1, random_state=1)
+
+    # A constant score ranks no unit above another, so it is no better than random.
+    auuc = auuc_score(df, normalize=True)["const"]
+    qini = qini_score(df, normalize=True)["const"]
+    assert auuc == pytest.approx(0.5)
+    assert qini == pytest.approx(0, abs=1e-9)
+    assert auuc_score(shuffled, normalize=True)["const"] == pytest.approx(auuc)
+    assert qini_score(shuffled, normalize=True)["const"] == pytest.approx(qini)

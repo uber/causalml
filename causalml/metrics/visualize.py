@@ -6,7 +6,7 @@ import pandas as pd
 import seaborn as sns
 from lightgbm import LGBMRegressor
 from ..inference.meta.tmle import TMLELearner
-from .rate import _bootstrap_score_ci, _validate_bootstrap_args
+from .rate import _average_over_ties, _bootstrap_score_ci, _validate_bootstrap_args
 
 plt.style.use("fivethirtyeight")
 sns.set_palette("Paired")
@@ -163,22 +163,24 @@ def get_cumlift(
     for i, col in enumerate(model_names):
         sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
         sorted_df.index = sorted_df.index + 1
+        scores = sorted_df[col].values
 
         if treatment_effect_col in sorted_df.columns:
             # When treatment_effect_col is given, use it to calculate the average treatment effects
             # of cumulative population.
-            lift.append(sorted_df[treatment_effect_col].cumsum() / sorted_df.index)
+            tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
+            lift.append(
+                pd.Series(tau, index=sorted_df.index).cumsum() / sorted_df.index
+            )
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
-            sorted_df["cumsum_tr"] = sorted_df[treatment_col].cumsum()
+            w = sorted_df[treatment_col].values
+            y = sorted_df[outcome_col].values
+            sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
             sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
-            sorted_df["cumsum_y_tr"] = (
-                sorted_df[outcome_col] * sorted_df[treatment_col]
-            ).cumsum()
-            sorted_df["cumsum_y_ct"] = (
-                sorted_df[outcome_col] * (1 - sorted_df[treatment_col])
-            ).cumsum()
+            sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
+            sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             lift.append(
                 sorted_df["cumsum_y_tr"] / sorted_df["cumsum_tr"]
@@ -295,26 +297,22 @@ def get_qini(
     for i, col in enumerate(model_names):
         sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
         sorted_df.index = sorted_df.index + 1
-        sorted_df["cumsum_tr"] = sorted_df[treatment_col].cumsum()
+        scores = sorted_df[col].values
+        w = sorted_df[treatment_col].values
+        sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
 
         if treatment_effect_col in sorted_df.columns:
             # When treatment_effect_col is given, use it to calculate the average treatment effects
             # of cumulative population.
-            l = (
-                sorted_df[treatment_effect_col].cumsum()
-                / sorted_df.index
-                * sorted_df["cumsum_tr"]
-            )
+            tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
+            l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
+            y = sorted_df[outcome_col].values
             sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
-            sorted_df["cumsum_y_tr"] = (
-                sorted_df[outcome_col] * sorted_df[treatment_col]
-            ).cumsum()
-            sorted_df["cumsum_y_ct"] = (
-                sorted_df[outcome_col] * (1 - sorted_df[treatment_col])
-            ).cumsum()
+            sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
+            sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             l = (
                 sorted_df["cumsum_y_tr"]
@@ -471,6 +469,7 @@ def get_tmleqini(
         n_segment (int, optional): number of segment that TMLE will estimated for each
         cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object
         ci (bool, optional): whether return confidence intervals for ATE or not
+        normalize (bool, optional): whether to normalize the y-axis to 1 or not
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates based of TMLE
     """
@@ -546,8 +545,16 @@ def get_tmleqini(
         qini = pd.concat([qini, qini_lb, qini_ub], axis=1)
 
     qini = qini.cumsum()
-    qini.loc[n_segment] = ate_all[0] * df[treatment_col].sum()
+    n_treated = df[treatment_col].sum()
+    qini.loc[n_segment, model_names] = ate_all[0] * n_treated
+    if ci:
+        qini.loc[n_segment, qini_lb.columns] = ate_all_lb[0] * n_treated
+        qini.loc[n_segment, qini_ub.columns] = ate_all_ub[0] * n_treated
     qini.index = np.linspace(0, 1, n_segment + 1) * df.shape[0]
+
+    if normalize:
+        # One scale for every column, so the LB/UB bands stay around their curve.
+        qini = qini / np.abs(ate_all[0] * n_treated)
 
     return qini
 
@@ -698,7 +705,7 @@ def plot_tmlegain(
     ),
     outcome_col="y",
     treatment_col="w",
-    p_col="tau",
+    p_col="p",
     n_segment=5,
     cv=None,
     ci=False,
@@ -740,7 +747,7 @@ def plot_tmleqini(
     learner=LGBMRegressor(num_leaves=64, learning_rate=0.05, n_estimators=300),
     outcome_col="y",
     treatment_col="w",
-    p_col="tau",
+    p_col="p",
     n_segment=5,
     cv=None,
     ci=False,
@@ -852,6 +859,13 @@ def auuc_score(
     if not return_ci:
         return point
 
+    # Without normalization the gain curve is a cumulative sum over rows, so the
+    # score grows in proportion to the number of rows. A half-sample draw then
+    # scores about half of what the full data would, and the spread of the draws
+    # is about half the standard error of the full-sample score. Scale each draw
+    # back to the full sample size. A normalized score does not depend on the
+    # number of rows and is left as is.
+    n = len(df)
     return _bootstrap_score_ci(
         df,
         lambda resampled: auuc_score(
@@ -860,7 +874,8 @@ def auuc_score(
             treatment_col=treatment_col,
             treatment_effect_col=treatment_effect_col,
             normalize=normalize,
-        ),
+        )
+        * (1 if normalize else n / len(resampled)),
         point,
         "auuc",
         n_bootstrap,
@@ -937,6 +952,9 @@ def qini_score(
     if not return_ci:
         return point
 
+    # As in auuc_score(): an unnormalized Qini curve grows with the number of
+    # rows, so each half-sample draw is scaled back to the full sample size.
+    n = len(df)
     return _bootstrap_score_ci(
         df,
         lambda resampled: qini_score(
@@ -945,7 +963,8 @@ def qini_score(
             treatment_col=treatment_col,
             treatment_effect_col=treatment_effect_col,
             normalize=normalize,
-        ),
+        )
+        * (1 if normalize else n / len(resampled)),
         point,
         "qini",
         n_bootstrap,

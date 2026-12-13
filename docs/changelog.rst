@@ -1,8 +1,7 @@
 .. :changelog:
 
 Changelog
-=========
-
+==
 You can find the latest changes in the `GitHub releases <https://github.com/uber/causalml/releases>`_
 
 Unreleased
@@ -16,6 +15,9 @@ Bug Fixes
   function, weighting residuals by the propensity score instead of the overall treated share.
   Under confounding the interval is wider and its coverage is close to nominal. With
   ``pretrain=True`` on rows other than those ``fit()`` saw, pass ``p``.
+* ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
+  half-sample draw back to the full sample size. The reported standard error was about half
+  the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
 
 0.18.0 (Oct 2026)
 -----------------

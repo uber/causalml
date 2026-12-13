@@ -155,6 +155,23 @@ class NearestNeighborMatch:
                 treatment and control group data.
         """
         assert isinstance(score_cols, list), "score_cols must be a list"
+        if (
+            isinstance(self.ratio, bool)
+            or not isinstance(self.ratio, (int, np.integer))
+            or self.ratio < 1
+        ):
+            raise ValueError(
+                f"ratio must be a positive integer, but was {self.ratio!r}"
+            )
+        if (
+            isinstance(self.caliper, bool)
+            or not isinstance(self.caliper, (int, float, np.integer, np.floating))
+            or not np.isfinite(self.caliper)
+            or self.caliper < 0
+        ):
+            raise ValueError(
+                f"caliper must be a non-negative finite float, but was {self.caliper!r}"
+            )
         treatment = data.loc[data[treatment_col] == 1, score_cols]
         control = data.loc[data[treatment_col] == 0, score_cols]
 
@@ -383,21 +400,21 @@ class MatchOptimizer:
             .index.values
         )
         if self.user_col is None:
-            num_users_per_group = (
-                matched.reset_index().groupby(self.treatment_col)["index"].count().min()
-            )
+            num_users_per_group = matched.groupby(self.treatment_col).size().min()
         else:
             num_users_per_group = (
                 matched.groupby(self.treatment_col)[self.user_col].count().min()
             )
-        deviations = [
-            np.abs(
-                self.original_stats[col]
-                / matched[matched[self.treatment_col] == 1][col].mean()
-                - 1
+        deviations = []
+        for col, trans in self.dev_cols_transformations.items():
+            original_stat = self.original_stats[col]
+            matched_stat = trans(matched[matched[self.treatment_col] == 1][col])
+            deviation = (
+                0.0
+                if original_stat == 0 and matched_stat == 0
+                else np.abs(np.divide(original_stat, matched_stat) - 1)
             )
-            for col in self.dev_cols_transformations.keys()
-        ]
+            deviations.append(deviation)
 
         score = num_cols_over_smd
         score += len(

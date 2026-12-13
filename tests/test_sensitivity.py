@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 import numpy as np
+import matplotlib.pyplot as plt
 from sklearn.linear_model import LinearRegression
 
 from causalml.dataset import synthetic_data
@@ -272,6 +273,56 @@ def test_SensitivitySelectionBias_summary_ate():
     assert np.allclose(summary["ATE"], baseline.values[0])
 
 
+@pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize(
+    "alpha, ate",
+    [
+        ([-1.0, 0.0, 1.0], [-3.0, -2.0, -1.0]),
+        ([-1.0, 0.0, 1.0], [1.0, 2.0, 3.0]),
+        ([-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]),
+        ([-4e-5, 0.0, 6e-5], [-4e-5, 0.0, 6e-5]),
+    ],
+    ids=["negative", "positive", "crossing-zero", "small-magnitude"],
+)
+def test_SensitivitySelectionBias_plot_limits_contain_data(plot_type, ci, alpha, ate):
+    alpha = np.asarray(alpha)
+    ate = np.asarray(ate)
+    sens_df = pd.DataFrame(
+        {
+            "alpha": alpha,
+            "rsqs": np.abs(alpha),
+            "New ATE": ate,
+            "New ATE LB": ate - 1e-6,
+            "New ATE UB": ate + 1e-6,
+        }
+    )
+    partial_rsqs_df = pd.DataFrame({"partial_rsqs": [0.01]})
+
+    SensitivitySelectionBias.plot(
+        sens_df,
+        partial_rsqs_df=partial_rsqs_df,
+        partial_rsqs=True,
+        type=plot_type,
+        ci=ci,
+    )
+    ax = plt.gca()
+    try:
+        x_data = sens_df["alpha"] if plot_type == "raw" else sens_df["rsqs"]
+        y_data = [sens_df["New ATE"]]
+        if ci:
+            y_data.extend([sens_df["New ATE LB"], sens_df["New ATE UB"]])
+        y_data = pd.concat(y_data)
+
+        assert ax.get_xlim()[0] <= x_data.min()
+        assert ax.get_xlim()[1] >= x_data.max()
+        assert ax.get_ylim()[0] <= y_data.min()
+        assert ax.get_ylim()[1] >= y_data.max()
+
+    finally:
+        plt.close(ax.figure)
+
+
 def test_one_sided():
     y, X, treatment, tau, b, e = synthetic_data(
         mode=1, n=100000, p=NUM_FEATURES, sigma=1.0
@@ -300,6 +351,27 @@ def test_one_sided_att():
     adj = one_sided_att(alpha, e, treatment)
 
     assert y.shape == adj.shape
+
+
+def test_att_confounding_functions_follow_their_definitions():
+    # Blackwell (2014): one-sided bias is q(t, x) = alpha * (2t - 1) and
+    # alignment bias is q(t, x) = alpha. For the ATT only the control units are
+    # adjusted, by q(0, x), so the two functions differ in sign.
+    alpha = 2.0
+    treatment = np.array([1, 1, 0, 0])
+    p = np.full(4, 0.5)
+
+    np.testing.assert_array_equal(
+        one_sided_att(alpha, p, treatment), [0, 0, -alpha, -alpha]
+    )
+    np.testing.assert_array_equal(
+        alignment_att(alpha, p, treatment), [0, 0, alpha, alpha]
+    )
+    # Same sign for the control units as the ATE version of one-sided bias.
+    assert np.all(
+        np.sign(one_sided_att(alpha, p, treatment)[treatment == 0])
+        == np.sign(one_sided(alpha, p, treatment)[treatment == 0])
+    )
 
 
 def test_alignment_att():
