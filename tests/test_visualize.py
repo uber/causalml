@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold, train_test_split
 from causalml.metrics.visualize import (
     auuc_score,
     get_cumlift,
+    get_tmleqini,
     plot_tmlegain,
     plot_tmleqini,
     qini_score,
@@ -194,6 +195,38 @@ def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch)
     labels = plt.gca().get_legend_handles_labels()[1]
     assert "model" in labels and "p" not in labels
     plt.close("all")
+
+
+def _tmle_frame(generate_regression_data):
+    y, X, treatment, tau, b, e = generate_regression_data()
+    df = pd.DataFrame({"y": y, "w": treatment, "p": e, "model": tau})
+    inference_cols = []
+    for i in range(X.shape[1]):
+        df[f"col_{i}"] = X[:, i]
+        inference_cols.append(f"col_{i}")
+    return df, inference_cols
+
+
+def test_get_tmleqini_ci_last_row_uses_the_ate_bounds(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+
+    qini = get_tmleqini(
+        df, inference_col=inference_cols, learner=LinearRegression(), ci=True
+    )
+
+    last = qini.iloc[-1]
+    assert last["model LB"] < last["model"] < last["model UB"]
+
+
+def test_get_tmleqini_normalize(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    kwargs = dict(inference_col=inference_cols, learner=LinearRegression(), ci=True)
+
+    qini = get_tmleqini(df, **kwargs)
+    normalized = get_tmleqini(df, normalize=True, **kwargs)
+
+    assert normalized["model"].iloc[-1] == pytest.approx(1.0)
+    pd.testing.assert_frame_equal(normalized, qini / np.abs(qini["model"].iloc[-1]))
 
 
 def _effect_ordered_data(n=2000):
