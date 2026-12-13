@@ -59,6 +59,51 @@ def test_compute_dr_pseudo_outcomes_shape(synthetic_data):
     assert np.isfinite(phi).all()
 
 
+def test_dr_score_keeps_repeated_users_out_of_training_folds():
+    class CheckHeldOutUsers(LinearRegression):
+        def fit(self, X, y):
+            self.training_users = set(X[:, 0])
+            return super().fit(X, y)
+
+        def predict(self, X):
+            assert self.training_users.isdisjoint(X[:, 0])
+            return super().predict(X)
+
+    users = np.tile(np.arange(24), 3)
+    treatment = users % 2
+    df = pd.DataFrame({"w": treatment, "y": treatment, "unit_effect": 1.0})
+    scores = dr_score(
+        df,
+        X=users[:, None],
+        p=np.full(len(df), 0.5),
+        learner=CheckHeldOutUsers(),
+        groups=users,
+        n_folds=3,
+        random_state=RANDOM_SEED,
+    )
+    assert scores["unit_effect"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    "groups, message",
+    [
+        ([0, 0, 0, 0], "at least n_folds groups"),
+        ([0, 0, 1, 1], "both treatment arms"),
+        ([0, 1, 2], "one non-missing ID per row"),
+    ],
+)
+def test_compute_dr_pseudo_outcomes_rejects_invalid_groups(groups, message):
+    with pytest.raises(ValueError, match=message):
+        compute_dr_pseudo_outcomes(
+            np.arange(4)[:, None],
+            treatment=[0, 0, 1, 1],
+            y=[0, 1, 2, 3],
+            p=np.full(4, 0.5),
+            groups=groups,
+            n_folds=2,
+        )
+
+
 def test_compute_dr_pseudo_outcomes_recovers_ate(synthetic_data):
     df, X = synthetic_data
     phi = compute_dr_pseudo_outcomes(
