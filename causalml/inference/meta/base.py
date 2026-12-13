@@ -50,6 +50,22 @@ def _fit_bootstrap_clone(learner_template, X, treatment, y, p, seed, bootstrap_s
     return learner_b
 
 
+class LearnerKwargsMixin:
+    """get_params/set_params for learners that pass **kwargs on to their base model."""
+
+    def get_params(self, deep=True):
+        return {**super().get_params(deep=False), **self.learner_kwargs}
+
+    def set_params(self, **params):
+        for k, v in params.items():
+            if k in self._get_param_names():
+                setattr(self, k, v)
+            else:
+                self.learner_kwargs[k] = v
+        self.learner = type(self.learner)(**self.learner_kwargs)
+        return self
+
+
 class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
     """Base class for all causalml meta-learners.
 
