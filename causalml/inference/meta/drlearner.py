@@ -13,7 +13,7 @@ except ValueError as exc:
 
     handle_xgboost_error(exc)
 
-from causalml.inference.meta.base import BaseLearner
+from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
     check_treatment_vector,
     check_p_conditions,
@@ -644,11 +644,12 @@ class BaseDRClassifier(BaseDRLearner):
             return te, yhat_cs, yhat_ts
 
 
-class XGBDRRegressor(BaseDRRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, *args, **kwargs):
+class XGBDRRegressor(LearnerKwargsMixin, BaseDRRegressor):
+    def __init__(self, ate_alpha=0.05, control_name=0, **kwargs):
         """Initialize a DR-learner with two XGBoost models."""
         super().__init__(
-            learner=XGBRegressor(*args, **kwargs),
+            learner=XGBRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
         )
+        self.learner_kwargs = kwargs

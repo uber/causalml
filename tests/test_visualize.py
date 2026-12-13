@@ -9,6 +9,7 @@ from causalml.metrics.visualize import (
     auuc_score,
     get_cumlift,
     plot_tmlegain,
+    plot_tmleqini,
     qini_score,
 )
 from causalml.inference.meta import LRSRegressor
