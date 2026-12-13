@@ -3,7 +3,7 @@ import logging
 import numpy as np
 from causalml.propensity import compute_propensity_score
 from causalml.inference._arg_order import shim_arg_order
-from sklearn.ensemble import GradientBoostingRegressor, GradientBoostingClassifier
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
 
@@ -23,7 +23,7 @@ class PolicyLearner:
     def __init__(
         self,
         outcome_learner=GradientBoostingRegressor(),
-        treatment_learner=GradientBoostingClassifier(),
+        treatment_learner=None,
         policy_learner=DecisionTreeClassifier(),
         clip_bounds=(1e-3, 1 - 1e-3),
         n_fold=5,
@@ -34,12 +34,16 @@ class PolicyLearner:
 
         Args:
             outcome_learner (optional): a regression model to estimate outcomes
+            treatment_learner (optional): a classification model to estimate propensity scores. Defaults to
+                ElasticNetPropensityModel
             policy_learner (optional): a classification model to estimate treatment assignment. It needs to take
                 `sample_weight` as an input argument for `fit()`
             clip_bounds (tuple, optional): lower and upper bounds for clipping propensity scores to avoid division by
                 zero in PolicyLearner.fit()
             n_fold (int, optional): the number of cross validation folds for outcome_learner
             random_state (int or RandomState, optional): a seed (int) or random number generator (RandomState)
+            calibration (bool, optional): whether to calibrate the default propensity model. Ignored when
+                treatment_learner is given
         """
         self.model_mu = outcome_learner
         self.model_w = treatment_learner
@@ -100,6 +104,7 @@ class PolicyLearner:
                 treatment=w_train,
                 X_pred=X_test,
                 treatment_pred=w_test,
+                p_model=self.model_w,
                 calibrate_p=self.calibration,
             )
 

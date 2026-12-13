@@ -79,3 +79,27 @@ def test_predict_proba_without_classes_returns_second_column():
     )
 
     np.testing.assert_array_equal(learner.predict_proba(X), np.full(6, 0.75))
+
+
+class FixedPropensityModel:
+    def fit(self, X, y):
+        return self
+
+    def predict_proba(self, X):
+        return np.tile([0.8, 0.2], (len(X), 1))
+
+
+def test_fit_uses_given_treatment_learner():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(100, 2))
+    treatment = np.array([0, 1] * 50)
+    y = rng.normal(size=100)
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        treatment_learner=FixedPropensityModel(),
+        random_state=RANDOM_SEED,
+    )
+
+    learner.fit(X, treatment=treatment, y=y)
+
+    np.testing.assert_allclose(learner._w_pred, 0.2)
