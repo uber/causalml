@@ -4,7 +4,7 @@ import numpy as np
 
 from causalml.inference.meta.utils import get_weighted_variance
 from causalml.inference.tree import CausalTreeRegressor
-from causalml.inference.tree.utils import timeit
+from causalml.inference.tree.utils import cat_continuous, timeit
 
 
 def test_weighted_variance():
@@ -64,3 +64,20 @@ def test_timeit_still_returns_the_wrapped_result():
         return a + b
 
     assert add(2, 3, secret="hidden") == 5
+
+
+def test_cat_continuous_high_granularity_uses_its_percentiles():
+    x = np.arange(1, 101)
+    res = cat_continuous(x, granularity="High")
+
+    # 20 cut-offs at p5, p10, ..., p95 and p99 give 21 bins, each labeled with
+    # the percentile whose value bounds it
+    assert len(set(res)) == 21
+    assert res[0] == "<= p5 (%s)" % np.percentile(x, 5)
+    assert res[5] == "<= p10 (%s)" % np.percentile(x, 10)
+    assert res[50] == "<= p55 (%s)" % np.percentile(x, 55)
+    assert res[98] == "<= p99 (%s)" % np.percentile(x, 99)
+    # only the values above p99 land in the top bin (it used to take every
+    # value above p45, labeled "> p90")
+    assert res[99] == "> p99 (%s)" % np.percentile(x, 99)
+    assert res.count(res[99]) == 1
