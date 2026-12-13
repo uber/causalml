@@ -1442,18 +1442,27 @@ def test_BaseDRLearner_estimate_ate_se_uses_propensity():
         X=X, treatment=treatment, y=y, p=e, seed=RANDOM_SEED
     )
 
-    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
-    se = _dr_influence_function_se(y, treatment, e, yhat_cs[1], yhat_ts[1])
+    # The out-of-fold outcome predictions from fit() enter the influence function.
+    yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
+    yhat_t = yhat_ts[1]
+    se = _dr_influence_function_se(y, treatment, e, yhat_c, yhat_t)
     z = norm.ppf(1 - learner.ate_alpha / 2)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
     np.testing.assert_allclose(ate - lb, z * se, rtol=1e-8)
 
     # Propensity scores fit() estimated are used when p is not given.
     ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, seed=0)
-    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
+    yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
+    yhat_t = yhat_ts[1]
     p_hat = learner.propensity[1]
-    se = _dr_influence_function_se(y, treatment, p_hat, yhat_cs[1], yhat_ts[1])
+    se = _dr_influence_function_se(y, treatment, p_hat, yhat_c, yhat_t)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
+
+    # pretrain=True on the same data gives the same interval.
+    ate_pre, lb_pre, ub_pre = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, pretrain=True
+    )
+    np.testing.assert_allclose(ub_pre - ate_pre, ub - ate, rtol=1e-8)
 
 
 def test_BaseDRLearner_estimate_ate_se_multiple_treatments():
@@ -1473,15 +1482,15 @@ def test_BaseDRLearner_estimate_ate_se_multiple_treatments():
     )
     assert ate.shape == lb.shape == ub.shape == (2,)
 
-    _, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
     z = norm.ppf(1 - learner.ate_alpha / 2)
+    yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
     for i, g in enumerate((1, 2)):
         mask = (treatment == g) | (treatment == 0)
         se = _dr_influence_function_se(
             y[mask],
             (treatment[mask] == g).astype(int),
             p[g][mask],
-            yhat_cs[g][mask],
+            yhat_c[mask],
             yhat_ts[g][mask],
         )
         np.testing.assert_allclose(ub[i] - ate[i], z * se, rtol=1e-8)
@@ -1502,6 +1511,33 @@ def test_BaseDRLearner_estimate_ate_se_matches_spread_across_samples():
 
     ratio = np.mean(ses) / np.std(estimates, ddof=1)
     assert 0.9 < ratio < 1.1
+
+
+def test_BaseDRLearner_estimate_ate_se_with_overfitting_outcome_model():
+    """With a random forest of single-sample leaves, the standard error from
+    predict() outcomes, partly in-sample, was about 0.7 of the spread of the
+    ATE estimate and the 95% interval covered the true ATE about 85% of the
+    time. With the out-of-fold outcome predictions from fit() they are about
+    0.9 and 90%."""
+    estimates, ses = [], []
+    for seed in range(100):
+        X, treatment, y, e = _confounded_data(seed, n=1000)
+        learner = BaseDRRegressor(
+            learner=RandomForestRegressor(
+                n_estimators=20, min_samples_leaf=1, n_jobs=1, random_state=seed
+            )
+        )
+        ate, lb, ub = learner.estimate_ate(
+            X=X, treatment=treatment, y=y, p=e, seed=seed
+        )
+        estimates.append(ate[0])
+        ses.append((ub[0] - lb[0]) / 2 / norm.ppf(0.975))
+
+    estimates, ses = np.array(estimates), np.array(ses)
+    ratio = ses.mean() / estimates.std(ddof=1)
+    coverage = np.mean(np.abs(estimates - 1) <= norm.ppf(0.975) * ses)
+    assert ratio > 0.78
+    assert coverage >= 0.88
 
 
 def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
