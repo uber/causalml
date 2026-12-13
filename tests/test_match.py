@@ -237,6 +237,24 @@ def test_match_optimizer(generate_unmatched_data):
     assert sum(matched[TREATMENT_COL] == 0) == sum(matched[TREATMENT_COL] != 0)
 
 
+@pytest.mark.parametrize("ratio", [0, -1, 1.5])
+def test_match_rejects_invalid_ratio(ratio):
+    df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.1, 0.2, 0.11, 0.21]})
+    with pytest.raises(ValueError, match="ratio must be a positive integer"):
+        NearestNeighborMatch(ratio=ratio).match(
+            data=df, treatment_col="w", score_cols=["score"]
+        )
+
+
+@pytest.mark.parametrize("caliper", [-0.1, np.nan, np.inf])
+def test_match_rejects_invalid_caliper(caliper):
+    df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.1, 0.2, 0.11, 0.21]})
+    with pytest.raises(ValueError, match="caliper must be a non-negative finite float"):
+        NearestNeighborMatch(caliper=caliper).match(
+            data=df, treatment_col="w", score_cols=["score"]
+        )
+
+
 def test_match_optimizer_uses_deviation_transformation_for_matched_data():
     optimizer = MatchOptimizer(
         treatment_col=TREATMENT_COL,
