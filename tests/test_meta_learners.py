@@ -1595,6 +1595,134 @@ def test_BaseDRLearner_estimate_ate_pretrain_after_refit_with_p():
     assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
 
 
+def _x_learner_and_data(kind, seed, n=1000, strength=1.5):
+    X, treatment, y, e = _confounded_data(seed, n=n, strength=strength)
+    if kind == "regressor":
+        learner = BaseXRegressor(learner=LinearRegression())
+    else:
+        learner = BaseXClassifier(
+            outcome_learner=LogisticRegression(), effect_learner=LinearRegression()
+        )
+        y = (y > np.median(y)).astype(int)
+    return learner, X, treatment, y, e
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
+    """After fit() with p there is no propensity model, so predict() and
+    estimate_ate(pretrain=True) without p raise a ValueError."""
+    learner, X, treatment, y, e = _x_learner_and_data(kind, RANDOM_SEED)
+    learner.fit(X=X, treatment=treatment, y=y, p=e)
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    te = learner.predict(X=X, p=e)
+    assert te.shape == (X.shape[0], 1) and np.all(np.isfinite(te))
+    ate, lb, ub = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=e, pretrain=True
+    )
+    assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_refit_with_p_discards_propensity(kind):
+    """A refit with explicit p discards the propensity models and scores of an
+    earlier fit without p, which were estimated on other data."""
+    learner, X_a, treatment_a, y_a, _ = _x_learner_and_data(
+        kind, RANDOM_SEED, strength=0.0
+    )
+    _, X_b, treatment_b, y_b, e_b = _x_learner_and_data(
+        kind, RANDOM_SEED + 1, strength=3.0
+    )
+    learner.fit(X=X_a, treatment=treatment_a, y=y_a)
+    assert learner.propensity_model is not None and learner.propensity
+
+    learner.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+    assert learner.propensity_model is None
+    assert learner.propensity == {}
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X_b)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(X=X_b, treatment=treatment_b, y=y_b, pretrain=True)
+
+    # same CATE as a fresh learner fit on the second data set
+    fresh, _, _, _, _ = _x_learner_and_data(kind, RANDOM_SEED)
+    fresh.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+    np.testing.assert_allclose(
+        learner.predict(X=X_b, p=e_b), fresh.predict(X=X_b, p=e_b)
+    )
+
+
+def test_BaseXLearner_refit_with_p_discards_propensity_multi_treatment():
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 1500
+    X = rng.normal(size=(n, 2))
+    treatment = rng.choice(["control", "t1", "t2"], size=n)
+    y = X[:, 0] + X[:, 1] + (treatment != "control") + rng.normal(size=n)
+    p = {"t1": np.full(n, 0.5), "t2": np.full(n, 0.5)}
+
+    learner = BaseXRegressor(learner=LinearRegression(), control_name="control")
+    learner.fit(X=X, treatment=treatment, y=y)
+    assert set(learner.propensity_model) == {"t1", "t2"}
+
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert learner.propensity_model is None
+    assert learner.propensity == {}
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X)
+
+    te = learner.predict(X=X, p=p)
+    assert te.shape == (n, 2) and np.all(np.isfinite(te))
+
+
+def test_BaseXLearner_bootstrap_keeps_propensity_of_fit():
+    """The bootstrap refits with p; fit_predict(return_ci=True) and
+    estimate_ate(bootstrap_ci=True) keep the propensity models of the main fit."""
+    X, treatment, y, _ = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseXRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+
+    learner.fit_predict(
+        X=X,
+        treatment=treatment,
+        y=y,
+        return_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    propensity_model = learner.propensity_model
+    propensity = learner.propensity[1].copy()
+    assert propensity_model is not None
+    te = learner.predict(X=X)
+    assert np.all(np.isfinite(te))
+
+    learner.estimate_ate(
+        X=X,
+        treatment=treatment,
+        y=y,
+        bootstrap_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    assert learner.propensity_model is not None
+    assert set(learner.propensity) == {1}
+    learner.predict(X=X)
+    learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    learner.fit_predict(
+        X=X,
+        treatment=treatment,
+        y=y,
+        return_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    np.testing.assert_allclose(learner.propensity[1], propensity)
+
+
 def test_BaseDRClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 
