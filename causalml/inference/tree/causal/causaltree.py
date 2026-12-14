@@ -3,6 +3,7 @@ from typing import Union
 
 import tqdm
 import numpy as np
+import pandas as pd
 from numpy import float32 as DTYPE
 
 from pathos.pools import ProcessPool as PPool
@@ -903,26 +904,19 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         check_is_fitted(self)
 
         self.is_leaves = get_tree_leaves_mask(self)
-        groups = np.unique(treatment)
-        groups_cnt = {
-            idx: {group: 0 for group in groups}
-            for idx in np.array(range(self.tree_.node_count))
-        }
-        node_indicators = self.tree_.decision_path(X.astype(np.float32))
-
-        for sample_id in range(X.shape[0]):
-            nodes_path = node_indicators.indices[
-                node_indicators.indptr[sample_id] : node_indicators.indptr[
-                    sample_id + 1
-                ]
-            ]
-
-            if self.groups_cnt_mode == "leaves":
-                groups_cnt[nodes_path[-1]][treatment[sample_id]] += 1
-            elif self.groups_cnt_mode == "nodes":
-                for node_id in nodes_path:
-                    groups_cnt[node_id][treatment[sample_id]] += 1
-        return groups_cnt
+        groups, ids = np.unique(np.ravel(treatment), return_inverse=True)
+        if len(ids) != X.shape[0] or pd.isna(groups).any():
+            raise ValueError("Expected one non-missing treatment per sample.")
+        path = self.tree_.decision_path(X.astype(DTYPE, copy=False))
+        n, k = self.tree_.node_count, len(groups)
+        if self.groups_cnt_mode == "leaves":
+            bins = ids * n + path.indices[path.indptr[1:] - 1]
+        elif self.groups_cnt_mode == "nodes":
+            bins = np.repeat(ids * n, np.diff(path.indptr)) + path.indices
+        else:
+            bins = []
+        counts = np.bincount(bins, minlength=n * k).reshape(k, n)
+        return {i: dict(zip(groups, counts[:, i].tolist())) for i in np.arange(n)}
 
     def _compute_node_pvalues(
         self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray
