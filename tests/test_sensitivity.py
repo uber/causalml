@@ -323,6 +323,22 @@ def test_SensitivitySelectionBias_plot_limits_contain_data(plot_type, ci, alpha,
         plt.close(ax.figure)
 
 
+@pytest.mark.parametrize("plot_type", ["unknown", None])
+def test_SensitivitySelectionBias_plot_rejects_unknown_type(plot_type):
+    sens_df = pd.DataFrame(
+        {
+            "alpha": [-1.0, 0.0, 1.0],
+            "rsqs": [0.2, 0.0, 0.3],
+            "New ATE": [1.0, 1.5, 2.0],
+            "New ATE LB": [0.8, 1.3, 1.8],
+            "New ATE UB": [1.2, 1.7, 2.2],
+        }
+    )
+
+    with pytest.raises(ValueError, match=rf"raw.*r.squared.*{plot_type!r}"):
+        SensitivitySelectionBias.plot(sens_df, type=plot_type)
+
+
 def test_one_sided():
     y, X, treatment, tau, b, e = synthetic_data(
         mode=1, n=100000, p=NUM_FEATURES, sigma=1.0

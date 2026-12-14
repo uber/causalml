@@ -589,11 +589,17 @@ class SensitivitySelectionBias(Sensitivity):
         """Plot the results of a sensitivity analysis against unmeasured
         Args:
             sens_df (pandas.DataFrame): a data frame output from causalsens
-            partial_rsqs_d (pandas.DataFrame) : a data frame output from causalsens including partial rsqure
+            partial_rsqs_df (pandas.DataFrame) : a data frame output from causalsens including partial rsqure
             type (str, optional): the type of plot to draw, 'raw' or 'r.squared' are supported
             ci (bool, optional): whether plot confidence intervals
             partial_rsqs (bool, optional): whether plot partial rsquare results
+
+        Raises:
+            ValueError: if type is not 'raw' or 'r.squared'
         """
+
+        if not isinstance(type, str) or type not in ("raw", "r.squared"):
+            raise ValueError(f"type must be either 'raw' or 'r.squared'; got {type!r}")
 
         if type == "raw" and not ci:
             fig, ax = plt.subplots()
