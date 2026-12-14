@@ -192,12 +192,13 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             )
         X_tr, X_est, y_tr, y_est = split[0], split[1], split[2], split[3]
         sw_tr = split[4] if sample_weight is not None else None
+        sw_est = split[5] if sample_weight is not None else None
 
         super().fit(X=X_tr, y=y_tr, sample_weight=sw_tr, check_input=check_input)
         # Prune first: `_honest_reestimate` only writes leaves, so a node promoted
         # to a leaf afterwards would keep the value it held as an internal node.
         self._maybe_prune()
-        self._honest_reestimate(X_est, y_est)
+        self._honest_reestimate(X_est, y_est, sample_weight=sw_est)
         # Per-group counts for plotting come from the structure (train) split.
         self._node_group_counts = self._compute_node_group_counts(X_tr, y_tr)
         return self
@@ -276,15 +277,20 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             rule=self.prune_rule,
         )
 
-    def _honest_reestimate(self, X_est: np.ndarray, y_est: np.ndarray) -> None:
+    def _honest_reestimate(
+        self,
+        X_est: np.ndarray,
+        y_est: np.ndarray,
+        sample_weight: Union[np.ndarray, None] = None,
+    ) -> None:
         """Overwrite each leaf's per-group P(Y=1|T=g) on the estimation split.
 
         Routes the estimation rows through the grown tree and, for every leaf,
-        recomputes each group's rate as the raw ``n_pos / n`` over the estimation
-        rows reaching that leaf (0.0 when a group is absent) -- matching legacy
-        ``fillTree`` / ``uplift_classification_results``. ``tree_.value`` shares
-        memory with the tree, so the assignment mutates the leaf estimates the
-        predictions read.
+        recomputes each group's rate as ``sum(w * y) / sum(w)`` over the estimation
+        rows reaching that leaf (0.0 when a group is absent); without weights this
+        is the raw ``n_pos / n`` of legacy ``fillTree`` /
+        ``uplift_classification_results``. ``tree_.value`` shares memory with the
+        tree, so the assignment mutates the leaf estimates the predictions read.
         """
         X_est = np.ascontiguousarray(X_est, dtype=DTYPE)
         leaf_ids = self.tree_.apply(X_est)
@@ -296,8 +302,12 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             col = y_est[:, g]
             valid = ~np.isnan(col)
             leaves = leaf_ids[valid]
-            n = np.bincount(leaves, minlength=n_nodes).astype(np.float64)
-            n_pos = np.bincount(leaves, weights=col[valid], minlength=n_nodes)
+            if sample_weight is None:
+                weights = np.ones(leaves.shape[0], dtype=np.float64)
+            else:
+                weights = np.asarray(sample_weight, dtype=np.float64)[valid]
+            n = np.bincount(leaves, weights=weights, minlength=n_nodes)
+            n_pos = np.bincount(leaves, weights=weights * col[valid], minlength=n_nodes)
             p = np.divide(n_pos, n, out=np.zeros_like(n), where=n > 0)
             value[is_leaf, g, 0] = p[is_leaf]
 
