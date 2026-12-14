@@ -139,6 +139,44 @@ def filter_index(obj, indices):
     return obj[indices]  # numpy
 
 
+def _pandas_treatment_column_name(columns):
+    """Pick a name for the treatment column added to a pandas feature matrix.
+
+    The name depends only on the existing column labels, so fit and predict
+    of the same feature matrix always agree on it, and it never clashes with
+    a feature column.
+
+    Args:
+        columns (pd.Index): column labels of the feature matrix.
+
+    Returns:
+        A string ("_w", prefixed with underscores until unused) when the
+        labels are strings, or an unused negative integer when none of them is
+        a string, so that scikit-learn never sees a mix of name types.
+    """
+    if len(columns) > 0 and not any(isinstance(c, str) for c in columns):
+        name = -1
+        while name in columns:
+            name -= 1
+        return name
+
+    name = "_w"
+    while name in columns:
+        name = "_" + name
+    return name
+
+
+def _prepend_pandas_column(values, X):
+    """Prepend a float column to a pandas DataFrame, keeping X's names and dtypes.
+
+    The values are assigned by position, so a non-default or duplicated index
+    of X cannot misalign them, and X itself is never modified.
+    """
+    out = X.copy()
+    out.insert(0, _pandas_treatment_column_name(X.columns), values)
+    return out
+
+
 def prepend_column(value, X):
     """Prepend a constant-value column to a feature matrix X.
 
@@ -158,11 +196,8 @@ def prepend_column(value, X):
     n = n_rows(X)
 
     if isinstance(X, pd.DataFrame):
-        # Reset to range-index column names to avoid type clashes, then restore.
-        # We prepend a treatment column then rename all columns to 0..n so
-        # downstream sklearn sees consistent integer names.
-        arr = np.hstack((np.full((n, 1), value), X.to_numpy()))
-        return pd.DataFrame(arr, index=X.index)
+        # Keep X's column names and dtypes (bool, category, ...) as they are.
+        return _prepend_pandas_column(np.full(n, value, dtype=float), X)
 
     if _POLARS_AVAILABLE and isinstance(X, pl.DataFrame):
         col = pl.Series("_w", np.full(n, value))
@@ -190,8 +225,9 @@ def concat_treatment_col(w, X):
     X = collect_if_lazy(X)
 
     if isinstance(X, pd.DataFrame):
-        arr = np.hstack((np.asarray(w).reshape(-1, 1), X.to_numpy()))
-        return pd.DataFrame(arr, index=X.index)
+        # Same column name and dtype as prepend_column(), so that fit and
+        # predict see identical feature names.
+        return _prepend_pandas_column(np.asarray(w, dtype=float), X)
 
     if _POLARS_AVAILABLE and isinstance(X, pl.DataFrame):
         col = pl.Series("_w", np.asarray(w))
