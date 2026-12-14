@@ -1290,3 +1290,20 @@ def test_causal_tree_estimate_ate_rejects_unseen_treatment_groups():
 
     with pytest.raises(ValueError, match="groups the model was not fit on"):
         model.estimate_ate(X=X, treatment=np.full(X.shape[0], 9), y=y, pretrain=True)
+
+
+@pytest.mark.parametrize("mode", ["nodes", "leaves"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_group_counts_match_decision_path(mode, missing):
+    X, treatment, y = _make_missing_effect_data(n=1000)
+    if not missing:
+        X = np.nan_to_num(X)
+    tree = CausalTreeRegressor(
+        groups_cnt=True, groups_cnt_mode=mode, max_depth=4, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+
+    path = tree.tree_.decision_path(X.astype(np.float32))
+    counts = path.T @ (treatment[:, None] == [0, 1])
+    if mode == "leaves":
+        counts[tree.tree_.children_left != -1] = 0
+    assert tree._groups_cnt == {i: dict(enumerate(row)) for i, row in enumerate(counts)}
