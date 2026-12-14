@@ -237,6 +237,57 @@ def test_match_optimizer(generate_unmatched_data):
     assert sum(matched[TREATMENT_COL] == 0) == sum(matched[TREATMENT_COL] != 0)
 
 
+def test_match_optimizer_resets_best_match_between_searches():
+    def make_data(dataset, index_start):
+        return pd.DataFrame(
+            {
+                TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+                SCORE_COL: [0.1, 0.2, 0.3, 0.1, 0.2, 0.3],
+                "dataset": [dataset] * 6,
+            },
+            index=range(index_start, index_start + 6),
+        )
+
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        ps_col=SCORE_COL,
+        matching_covariates=[SCORE_COL],
+        min_users_per_group=1,
+        smd_cols=[SCORE_COL],
+        dev_cols_transformations={SCORE_COL: np.mean},
+        max_iter_per_param=2,
+        verbose=False,
+    )
+
+    optimizer.search_best_match(make_data("first", 0))
+    second_matched = optimizer.search_best_match(make_data("second", 10))
+
+    assert second_matched["dataset"].unique().tolist() == ["second"]
+    assert second_matched.index.min() >= 10
+
+
+def test_match_optimizer_raises_clear_error_when_no_candidate_qualifies():
+    df = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            SCORE_COL: [0.1, 0.2, 0.3, 0.1, 0.2, 0.3],
+        }
+    )
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        ps_col=SCORE_COL,
+        matching_covariates=[SCORE_COL],
+        min_users_per_group=3,
+        smd_cols=[SCORE_COL],
+        dev_cols_transformations={SCORE_COL: np.mean},
+        max_iter_per_param=2,
+        verbose=False,
+    )
+
+    with pytest.raises(ValueError, match="min_users_per_group=3"):
+        optimizer.search_best_match(df)
+
+
 @pytest.mark.parametrize("ratio", [0, -1, 1.5])
 def test_match_rejects_invalid_ratio(ratio):
     df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.1, 0.2, 0.11, 0.21]})
