@@ -1,4 +1,5 @@
 from copy import deepcopy
+import hashlib
 import logging
 import numpy as np
 import pandas as pd
@@ -27,6 +28,14 @@ from causalml.metrics import regression_metrics, classification_metrics
 from causalml.propensity import compute_propensity_score
 
 logger = logging.getLogger("causalml")
+
+
+def _data_fingerprint(X, treatment):
+    """Digest of the feature values, treatment and row order of a data set."""
+    digest = hashlib.sha256()
+    digest.update(np.ascontiguousarray(to_numpy(X), dtype=float).tobytes())
+    digest.update("\x1f".join(map(str, treatment)).encode())
+    return digest.hexdigest()
 
 
 class BaseDRLearner(BaseLearner):
@@ -127,6 +136,11 @@ class BaseDRLearner(BaseLearner):
         # The estimator splits the data into 3 partitions for cross-fit on the propensity score estimation,
         # the outcome regression, and the treatment regression on the doubly robust estimates. The use of
         # the partitions is rotated so we do not lose on the sample size.
+        if seed is None:
+            seed = np.random.randint(np.iinfo(np.int32).max)
+        # Kept to recompute the out-of-fold outcome predictions in estimate_ate().
+        self._cv_seed = seed
+        self._fit_data = _data_fingerprint(X, treatment_np)
         cv = KFold(n_splits=3, shuffle=True, random_state=seed)
         split_indices = [index for _, index in cv.split(y_np)]
 
@@ -155,6 +169,11 @@ class BaseDRLearner(BaseLearner):
             self.propensity = {
                 group: np.zeros(y_np.shape[0]) for group in self.t_groups
             }
+            self._propensity_data = self._fit_data
+        else:
+            # Estimated propensities from an earlier fit belong to other data.
+            self.propensity = {}
+            self._propensity_data = None
 
         for ifold in range(3):
             treatment_idx = split_indices[ifold]
@@ -232,6 +251,24 @@ class BaseDRLearner(BaseLearner):
 
     def _predict_outcome(self, model, X):
         return model.predict(X)
+
+    def _out_of_fold_outcomes(self, X):
+        """Outcome predictions for the rows fit() saw, each from the fold models
+        that fit() used for its pseudo-outcome, which were fit without its fold."""
+        n = n_rows(X)
+        cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
+        split_indices = [index for _, index in cv.split(np.zeros(n))]
+        yhat_c = np.zeros(n)
+        yhat_ts = {group: np.zeros(n) for group in self.t_groups}
+        for ifold in range(3):
+            tau_idx = split_indices[(ifold + 2) % 3]
+            X_tau = filter_index(X, tau_idx)
+            yhat_c[tau_idx] = self._predict_outcome(self.models_mu_c[ifold], X_tau)
+            for group in self.t_groups:
+                yhat_ts[group][tau_idx] = self._predict_outcome(
+                    self.models_mu_t[group][ifold], X_tau
+                )
+        return yhat_c, yhat_ts
 
     def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None, seed=None):
         """Runs a single bootstrap with optional deterministic cross-fit seed.
@@ -437,7 +474,13 @@ class BaseDRLearner(BaseLearner):
             seed (int): random seed for cross-fitting
             pretrain (bool): whether a model has been fit, default False.
         Returns:
-            The mean and confidence interval (LB, UB) of the ATE estimate.
+            The mean and confidence interval (LB, UB) of the ATE estimate. Without
+            ``bootstrap_ci``, the standard error is the standard deviation of the
+            doubly robust influence function over the treated and control rows,
+            divided by the square root of their number. On the data ``fit()`` saw,
+            the outcome predictions in it are out-of-fold, as in the pseudo-outcomes.
+            It needs propensity scores for the rows of X: ``p``, or the ones
+            ``fit()`` estimated on the same X.
         """
         X = collect_if_lazy(X)
 
@@ -456,15 +499,36 @@ class BaseDRLearner(BaseLearner):
 
         treatment_np = to_numpy(treatment)
         y_np = to_numpy(y)
+        data = _data_fingerprint(X, treatment_np)
+
+        # predict() averages all fold models, so each of its outcome predictions
+        # is partly in-sample. On the data fit() saw, use out-of-fold ones.
+        if getattr(self, "_fit_data", None) == data:
+            yhat_c, yhat_ts = self._out_of_fold_outcomes(X)
+            yhat_cs = {group: yhat_c for group in self.t_groups}
 
         if p is None:
+            if getattr(self, "_propensity_data", None) != data:
+                raise ValueError(
+                    "No propensity scores for the rows of X. Pass p to "
+                    "estimate_ate() when X is not the data the model was fit on, "
+                    "or when the model was fit with p."
+                )
             p = self.propensity
         else:
             check_p_conditions(p, self.t_groups)
-        if isinstance(p, (np.ndarray, pd.Series)):
-            p = {self.t_groups[0]: to_numpy(p)}
-        elif isinstance(p, dict):
+        if isinstance(p, dict):
             p = {k: to_numpy(v) for k, v in p.items()}
+        else:
+            p = {self.t_groups[0]: to_numpy(p)}
+
+        for group in self.t_groups:
+            if group not in p or p[group].shape[0] != y_np.shape[0]:
+                raise ValueError(
+                    "No propensity scores for the rows of X. Pass p to "
+                    "estimate_ate() when X is not the data the model was fit on, "
+                    "or when the model was fit with p."
+                )
 
         ate = np.zeros(self.t_groups.shape[0])
         ate_lb = np.zeros(self.t_groups.shape[0])
@@ -476,20 +540,21 @@ class BaseDRLearner(BaseLearner):
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = treatment_np[mask]
             w = (treatment_filt == group).astype(int)
-            prob_treatment = float(sum(w)) / w.shape[0]
 
             yhat_c = yhat_cs[group][mask]
             yhat_t = yhat_ts[group][mask]
             y_filt = y_np[mask]
+            p_filt = p[group][mask]
 
-            se = np.sqrt(
-                (
-                    (y_filt[w == 0] - yhat_c[w == 0]).var() / (1 - prob_treatment)
-                    + (y_filt[w == 1] - yhat_t[w == 1]).var() / prob_treatment
-                    + (yhat_t - yhat_c).var()
-                )
-                / y_filt.shape[0]
+            # Influence function of the doubly robust (AIPW) ATE, weighted by
+            # the same propensity scores as the DR pseudo-outcomes in fit().
+            psi = (
+                yhat_t
+                - yhat_c
+                + w * (y_filt - yhat_t) / p_filt
+                - (1 - w) * (y_filt - yhat_c) / (1 - p_filt)
             )
+            se = psi.std() / np.sqrt(y_filt.shape[0])
 
             _ate_lb = _ate - se * norm.ppf(1 - self.ate_alpha / 2)
             _ate_ub = _ate + se * norm.ppf(1 - self.ate_alpha / 2)

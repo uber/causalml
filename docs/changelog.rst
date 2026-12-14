@@ -1,8 +1,7 @@
 .. :changelog:
 
 Changelog
-=========
-
+==
 You can find the latest changes in the `GitHub releases <https://github.com/uber/causalml/releases>`_
 
 Unreleased
@@ -12,6 +11,12 @@ Bug Fixes
 ~~~~~~~~~
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
+* ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
+  function, weighting residuals by the propensity score instead of the overall treated share,
+  with the out-of-fold outcome predictions from ``fit()`` on the data it saw. Under
+  confounding the interval is wider and its coverage is close to nominal, also with an
+  overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
+  pass ``p``.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
