@@ -25,6 +25,21 @@ logger = logging.getLogger("causalml")
 _SKLEARN_GE_110 = Version(sklearn_version).release[:2] >= (1, 10)
 
 
+def _validate_clip_bounds(clip_bounds):
+    try:
+        lower, upper = clip_bounds
+        lower, upper = float(lower), float(upper)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"clip_bounds must be a (lower, upper) pair with 0 < lower < upper < 1, but was {clip_bounds!r}"
+        ) from None
+    if not (np.isfinite(lower) and np.isfinite(upper) and 0 < lower < upper < 1):
+        raise ValueError(
+            f"clip_bounds must satisfy 0 < lower < upper < 1, but was {clip_bounds!r}"
+        )
+    return lower, upper
+
+
 class PropensityModel(BaseEstimator, metaclass=ABCMeta):
     def __init__(self, clip_bounds=(1e-3, 1 - 1e-3), calibrate=True, **model_kwargs):
         """
@@ -72,6 +87,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
         """
+        _validate_clip_bounds(self.clip_bounds)
         self.model.fit(X, y)
         if self.calibrate:
             # Fit a calibrator to the propensity scores with IsotonicRegression.
@@ -93,6 +109,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
         Returns:
             (numpy.ndarray): Propensity scores between 0 and 1.
         """
+        _validate_clip_bounds(self.clip_bounds)
         p = self.model.predict_proba(X)[:, 1]
         if self.calibrate:
             p = self.calibrator.transform(p)
@@ -195,6 +212,7 @@ class GradientBoostedPropensityModel(PropensityModel):
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
         """
+        _validate_clip_bounds(self.clip_bounds)
         if self.early_stop:
             # Same seed as the classifier (see _model), and stratified on
             # treatment so the validation set keeps both arms. stratify needs
@@ -252,6 +270,7 @@ def compute_propensity_score(
             - p (numpy.ndarray): propensity score
             - p_model (PropensityModel): either the original p_model or a trained ElasticNetPropensityModel
     """
+    clip_bounds = _validate_clip_bounds(clip_bounds)
     if treatment_pred is None:
         treatment_pred = treatment.copy() if hasattr(treatment, "copy") else treatment
 
