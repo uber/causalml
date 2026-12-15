@@ -74,6 +74,27 @@ def test_nearest_neighbor_match_by_group(generate_unmatched_data):
     assert sum(matched[TREATMENT_COL] == 0) == sum(matched[TREATMENT_COL] != 0)
 
 
+def test_nearest_neighbor_match_by_group_keeps_all_columns(generate_unmatched_data):
+    df, features = generate_unmatched_data()
+
+    psm = NearestNeighborMatch(replace=False, ratio=1, random_state=RANDOM_SEED)
+    matched = psm.match_by_group(
+        data=df,
+        treatment_col=TREATMENT_COL,
+        score_cols=[SCORE_COL],
+        groupby_col=GROUP_COL,
+    )
+
+    assert set(matched.columns) == set(df.columns)
+    assert matched.index.isin(df.index).all()
+    pd.testing.assert_frame_equal(matched, df.loc[matched.index])
+    # Matching within a group keeps the rows inside that group.
+    for group, group_df in df.groupby(GROUP_COL):
+        in_group = matched.loc[matched[GROUP_COL] == group]
+        assert in_group.index.isin(group_df.index).all()
+        assert sum(in_group[TREATMENT_COL] == 0) == sum(in_group[TREATMENT_COL] != 0)
+
+
 def test_nearest_neighbor_match_control_to_treatment(generate_unmatched_data):
     """
     Tests whether control to treatment matching is working. Does so
