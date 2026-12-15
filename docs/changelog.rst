@@ -20,6 +20,11 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``BaseXRegressor`` and ``BaseXClassifier`` fitted with ``p`` no longer keep the propensity
+  models and scores of an earlier fit without ``p``, which ``predict()`` and
+  ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
+  ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
+  ``AttributeError``.
 
 0.18.0 (Oct 2026)
 -----------------
