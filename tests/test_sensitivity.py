@@ -468,3 +468,25 @@ def test_SensitivityMSM_unsupported_learner():
         )
         with pytest.raises(NotImplementedError):
             sens.get_msm_bounds(gamma=[1.0, 2.0])
+
+
+def test_partial_rsqs_confounding():
+    sens_df = pd.DataFrame(
+        {"alpha": [-1.0, 0.0, 1.0], "rsqs": [0.5, 0.0, 0.5]},
+    )
+    bounds = SensitivitySelectionBias.partial_rsqs_confounding(sens_df, "x1", 0.5)
+    assert bounds == [-1.0, 1.0]
+
+
+def test_partial_rsqs_confounding_no_match_logs_message(caplog):
+    sens_df = pd.DataFrame(
+        {"alpha": [-1.0, 0.0, 1.0], "rsqs": [0.5, 0.0, 0.5]},
+    )
+    with caplog.at_level("INFO", logger="sensitivity"):
+        bounds = SensitivitySelectionBias.partial_rsqs_confounding(sens_df, "x1", 0.9)
+
+    assert bounds is None
+    # getMessage() raises TypeError if the log call has arguments without
+    # matching format placeholders.
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("Cannot find corresponding rsquare value" in m for m in messages)
