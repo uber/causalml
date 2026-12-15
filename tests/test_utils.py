@@ -1,10 +1,12 @@
 import inspect
 
 import numpy as np
+import pandas as pd
+import pytest
 
 from causalml.inference.meta.utils import get_weighted_variance
 from causalml.inference.tree import CausalTreeRegressor
-from causalml.inference.tree.utils import cat_continuous, timeit
+from causalml.inference.tree.utils import cat_continuous, cat_transform, timeit
 
 
 def test_weighted_variance():
@@ -81,3 +83,29 @@ def test_cat_continuous_high_granularity_uses_its_percentiles():
     # value above p45, labeled "> p90")
     assert res[99] == "> p99 (%s)" % np.percentile(x, 99)
     assert res.count(res[99]) == 1
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        [0, 1, 2, 3],
+        # the rows left after filtering or a train/test split
+        [10, 11, 12, 13],
+        [3, 2, 1, 0],
+        # repeated labels, e.g. after concatenating two frames
+        [7, 7, 8, 8],
+    ],
+)
+def test_cat_transform_keeps_dummies_on_their_own_rows(index):
+    df = pd.DataFrame(
+        {"channel": ["web", "app", "web", "app"], "y": [1, 0, 1, 1]}, index=index
+    )
+
+    encoded, features = cat_transform(df, "channel", ["channel"])
+
+    assert features == ["channel_app", "channel_web"]
+    assert encoded.index.tolist() == index
+    assert encoded["channel"].tolist() == ["web", "app", "web", "app"]
+    assert encoded["y"].tolist() == [1, 0, 1, 1]
+    assert encoded["channel_app"].astype(int).tolist() == [0, 1, 0, 1]
+    assert encoded["channel_web"].astype(int).tolist() == [1, 0, 1, 0]
