@@ -254,7 +254,7 @@ def load_data(data, features, transformations={}):
     Args:
         data (pandas.DataFrame): total input data
         features (list of str): column names to be used in the inference model
-        transformation (dict of (str, func)): transformations to be applied to features
+        transformations (dict of (str, func)): transformations to be applied to features
 
     Returns:
         X (numpy.ndarray): a feature matrix

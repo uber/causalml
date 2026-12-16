@@ -260,7 +260,7 @@ class FilterSelect:
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
             treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
-            feature_name (string): feature name, as one column in the data DataFrame
+            features (list of string): list of feature names, that are columns in the data DataFrame
             y_name (string): name of the outcome variable
             order (int): the order of feature to be evaluated with the treatment effect, order takes 3 values: 1,2,3.
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
@@ -481,7 +481,6 @@ class FilterSelect:
 
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
-            treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
             feature_name (string): feature name, as one column in the data DataFrame
             y_name (string): name of the outcome variable
             method (string, optional, default = 'KL'): taking one of the following values {'F', 'LR', 'KL', 'ED', 'Chi'}
@@ -581,7 +580,6 @@ class FilterSelect:
 
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
-            treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
             features (list of string): list of feature names, that are columns in the data DataFrame
             y_name (string): name of the outcome variable
             method (string, optional, default = 'KL'): taking one of the following values {'F', 'LR', 'KL', 'ED', 'Chi'}

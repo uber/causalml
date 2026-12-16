@@ -125,7 +125,7 @@ class Sensitivity:
 
         Args:
             df (pd.DataFrame): input data frame
-            inferenece_features (list of str): a list of columns that used in learner for inference
+            inference_features (list of str): a list of columns that used in learner for inference
             p_col (str): column name of propensity score
             treatment_col (str): column name of whether in treatment of control
             outcome_col (str): column name of outcome
@@ -216,16 +216,13 @@ class Sensitivity:
         """Return the sensitivity data by different method
 
         Args:
-            method (list of str): a list of sensitivity analysis method
+            methods (list of str): a list of sensitivity analysis method
             sample_size (float, optional): ratio for subset the original data
             confound (string, optional): the name of confouding function
             alpha_range (np.array, optional): a parameter to pass the confounding function
 
         Returns:
-            X (np.matrix): a feature matrix
-            p (np.array): a propensity score vector between 0 and 1
-            treatment (np.array): a treatment vector (1 if treated, otherwise 0)
-            y (np.array): an outcome vector
+            (pd.DataFrame): a summary dataframe with one row per sensitivity analysis method
         """
         if alpha_range is None:
             y = self.df[self.outcome_col]
@@ -324,7 +321,7 @@ class Sensitivity:
     def summary(self, method):
         """Summary report
         Args:
-            method_name (str): sensitivity analysis method
+            method (str): sensitivity analysis method
 
         Returns:
             (pd.DataFrame): a summary dataframe
@@ -357,12 +354,10 @@ class SensitivityPlaceboTreatment(Sensitivity):
         super().__init__(*args, **kwargs)
 
     def sensitivity_estimate(self):
-        """Summary report
-        Args:
-           return_ci (str): sensitivity analysis method
+        """Estimate the ATE and its confidence interval with a permuted treatment vector.
 
         Returns:
-            (pd.DataFrame): a summary dataframe
+            (tuple): the ATE, its lower bound and its upper bound
         """
         X = self.df[self.inference_features].values
         p = self.df[self.p_col].values
@@ -565,7 +560,7 @@ class SensitivitySelectionBias(Sensitivity):
     def summary(self, method="Selection Bias"):
         """Summary report for Selection Bias Method
         Args:
-            method_name (str): sensitivity analysis method
+            method (str): sensitivity analysis method
         Returns:
             (pd.DataFrame): a summary dataframe
         """
