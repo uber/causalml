@@ -95,6 +95,13 @@ def gini(y, p):
 
     y = np.asarray(y, dtype=float)
     p = np.asarray(p)
+    if y.size and np.all(y == y.flat[0]):
+        # A constant target has no variation to rank: every ordering
+        # gives the same Lorenz curve, so the normalized coefficient
+        # would read 1.0 (a perfect score) for any prediction, and
+        # NaN when the constant is zero. Like a constant prediction,
+        # it carries no ranking signal.
+        return 0.0
     n_samples = y.shape[0]
     l_ones = np.linspace(1 / n_samples, 1, n_samples)
 
