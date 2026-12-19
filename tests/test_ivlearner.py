@@ -378,6 +378,7 @@ def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
     bootstrap_pZ = learner.bootstrap.call_args.args[5]
     assert np.array_equal(bootstrap_pZ, learner.propensity_assign)
 
+
 def test_drivlearner_accepts_zero_unassigned_propensity():
     X, assignment, treatment, y, p = _driv_data(n=600)
 
