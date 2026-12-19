@@ -255,12 +255,13 @@ def check_treatment_vector(treatment, control_name=None):
         ), "Control group level {} not found in treatment vector.".format(control_name)
 
 
-def check_p_conditions(p, t_groups):
-    """Validate that propensity scores p lie strictly within (0, 1).
+def check_p_conditions(p, t_groups, allow_zero=False):
+    """Validate propensity scores.
 
     Args:
         p (np.ndarray, pd.Series, pl.Series, or dict): propensity scores.
         t_groups (np.ndarray): unique non-control treatment group labels.
+        allow_zero (bool): whether to allow zero propensity scores.
     """
     eps = np.finfo(float).eps
 
@@ -273,21 +274,25 @@ def check_p_conditions(p, t_groups):
         p, (*_allowed_tuple, dict)
     ), "p must be an np.ndarray, pd.Series, pl.Series (if polars is installed), or dict type"
 
+    def validate(p_np):
+        lower_bound_valid = (
+            ((p_np == 0) | (p_np > eps)).all() if allow_zero else (p_np > eps).all()
+        )
+        assert (
+            lower_bound_valid and (p_np < 1 - eps).all()
+        ), "The values of p should lie within the valid propensity interval."
+
     if isinstance(p, _allowed_tuple):
         p_np = to_numpy(p)
         assert (
             t_groups.shape[0] == 1
         ), "If p is passed as an array/Series, there must be only 1 unique non-control group in the treatment vector."
-        assert (0 + eps < p_np).all() and (
-            p_np < 1 - eps
-        ).all(), "The values of p should lie within the (0, 1) interval."
+        validate(p_np)
 
     if isinstance(p, dict):
         for t_name in t_groups:
             p_np = to_numpy(p[t_name])
-            assert (0 + eps < p_np).all() and (
-                p_np < 1 - eps
-            ).all(), "The values of p should lie within the (0, 1) interval."
+            validate(p_np)
 
 
 def check_explain_conditions(method, models, X=None, treatment=None, y=None):
