@@ -231,6 +231,48 @@ def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
     assert learner.bootstrap.call_args.args[5] is pZ
 
 
+def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    n = 6
+    X = np.zeros((n, 2))
+    assignment = np.array([0, 1, 0, 1, 0, 1])
+    treatment = np.array([0, 1, 0, 1, 0, 1])
+    y = np.arange(n, dtype=float)
+
+    p = (np.full(n, 0.2), np.full(n, 0.8))
+    learner.propensity_assign = np.full(n, 0.5)
+
+    learner.t_groups = np.array([1])
+    learner._classes = {1: 0}
+    learner.models_mu_c = {}
+    learner.models_mu_t = {}
+    learner.models_tau = {}
+
+    te = np.ones((n, 1))
+    yhat_cs = {1: np.zeros(n)}
+    yhat_ts = {1: np.ones(n)}
+
+    learner.fit_predict = Mock(return_value=(te, yhat_cs, yhat_ts))
+    learner.bootstrap = Mock(return_value=np.ones((n, 1)))
+
+    learner.estimate_ate(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        bootstrap_ci=True,
+        n_bootstraps=1,
+        bootstrap_size=n,
+    )
+
+    bootstrap_pZ = learner.bootstrap.call_args.args[5]
+    assert np.array_equal(bootstrap_pZ, learner.propensity_assign)
+
 def test_drivlearner_accepts_zero_unassigned_propensity():
     X, assignment, treatment, y, p = _driv_data(n=600)
 

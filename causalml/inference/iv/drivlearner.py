@@ -517,6 +517,8 @@ class BaseDRIVLearner(SerializableLearner):
                 seed=seed,
                 calibrate=calibrate,
             )
+        if pZ is None:
+            pZ = self.propensity_assign
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
 
         if p is None:
