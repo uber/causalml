@@ -263,7 +263,7 @@ def load_data(data, features, transformations={}):
     df = data[features].copy()
 
     bool_cols = [col for col in df.columns if df[col].dtype == bool]
-    df.loc[:, bool_cols] = df[bool_cols].astype(int)
+    df[bool_cols] = df[bool_cols].astype(int)
 
     for col, transformation in transformations.items():
         logger.info("Applying {} to {}".format(transformation.__name__, col))
