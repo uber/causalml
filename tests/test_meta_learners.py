@@ -2561,6 +2561,19 @@ def test_bit_identical_estimate_ate_s():
     np.testing.assert_array_equal(ub1, ub2)
 
 
+def test_r_learner_estimate_ate_pretrain_without_treatment():
+    y, X, treatment, _, _, _ = synthetic_data(mode=1, n=N_SAMPLE, p=8, sigma=0.1)
+
+    learner = BaseRRegressor(learner=LinearRegression())
+    learner.fit(X, y=y, treatment=treatment)
+
+    with pytest.raises(
+        ValueError,
+        match="treatment must be provided when pretrain=True",
+    ):
+        learner.estimate_ate(X=X, pretrain=True)
+
+
 def test_t_regressor_return_ci_bit_identical():
     """TLearner stored bootstrap ensemble is reproducible with fixed random_state."""
     kw = dict(store_bootstraps=True, n_bootstraps=10, random_state=7)
