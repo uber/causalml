@@ -935,6 +935,32 @@ def test_TMLELearner_multi_treatment(cv):
         np.testing.assert_allclose(ate[i], ate_group[0])
 
 
+def test_TMLELearner_segment_uses_all_rows():
+    """Rows with the highest predicted outcomes are part of their segment."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 4000
+    X = rng.normal(size=(n, 2))
+    treatment = rng.integers(0, 2, n)
+    segment = (X[:, 0] > 0).astype(int)
+    y = segment * (2 + 4 * treatment) + treatment + 0.5 * rng.normal(size=n)
+    p = np.full(n, 0.5)
+
+    # A small tree predicts the same highest outcome for many rows.
+    learner = TMLELearner(learner=DecisionTreeRegressor(max_depth=2))
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+    ate_one, lb_one, ub_one = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=np.zeros(n, dtype=int)
+    )
+    np.testing.assert_allclose(ate_one[:, 0], ate)
+    np.testing.assert_allclose(lb_one[:, 0], lb)
+    np.testing.assert_allclose(ub_one[:, 0], ub)
+
+    ate_seg, _, _ = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=segment
+    )
+    np.testing.assert_allclose(ate_seg, [[1.0, 5.0]], atol=0.1)
+
+
 def test_BaseSClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 

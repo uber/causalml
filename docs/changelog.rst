@@ -20,6 +20,9 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
+  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
+  ``get_tmleqini``.
 
 0.18.0 (Oct 2026)
 -----------------
