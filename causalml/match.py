@@ -205,7 +205,10 @@ class NearestNeighborMatch:
             indices = indices.T.flatten()
             match_from_scaled = pd.concat([match_from_scaled] * self.ratio, axis=0)
 
-            cond = (distances / np.sqrt(len(score_cols))) < sdcal
+            if sdcal == 0:
+                cond = distances == 0
+            else:
+                cond = (distances / np.sqrt(len(score_cols))) < sdcal
             # Capture the full (from, to) pair mapping before deduplicating the
             # from-side, so ``matched_indexes_`` (set below) can expose every
             # matched pair -- not just the unique from-indices.
