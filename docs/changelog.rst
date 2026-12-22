@@ -44,6 +44,8 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
+  treatments as controls. The confidence interval was too narrow (#1157).
 
 0.18.0 (Oct 2026)
 -----------------
