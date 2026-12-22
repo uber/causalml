@@ -3,6 +3,7 @@ from copy import deepcopy
 
 import numpy as np
 import pandas as pd
+from causalml.inference.meta.drlearner import _data_fingerprint
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import (
     check_treatment_vector,
@@ -133,6 +134,11 @@ class BaseDRIVLearner(SerializableLearner):
         # the outcome regression, and the treatment regression on the doubly robust estimates. The use of
         # the partitions is rotated so we do not lose on the sample size.  We do not cross-fit the assignment
         # score estimation as the assignment process is usually simple.
+        if seed is None:
+            seed = np.random.randint(np.iinfo(np.int32).max)
+        # Kept to recompute the out-of-fold outcome predictions in estimate_ate().
+        self._cv_seed = seed
+        self._fit_data = _data_fingerprint(X, treatment)
         cv = KFold(n_splits=3, shuffle=True, random_state=seed)
         split_indices = [index for _, index in cv.split(y)]
 
@@ -267,20 +273,34 @@ class BaseDRIVLearner(SerializableLearner):
                 pZ_filt = pZ_tau[mask]
                 mu_t = self.models_mu_t[group][ifold].predict(X_filt)
                 mu_c = self.models_mu_c[group][ifold].predict(X_filt)
-                dr = (
+                # Effects of the assignment on the outcome and on the treatment,
+                # each corrected with the residuals of the unit's own arm.
+                dr_y = (
                     z_filt * (y_filt - mu_t) / pZ_filt
                     - (1 - z_filt) * (y_filt - mu_c) / (1 - pZ_filt)
                     + mu_t
                     - mu_c
                 )
-                weight = (
+                dr_w = (
                     z_filt * (w_filt - p_1_filt) / pZ_filt
                     - (1 - z_filt) * (w_filt - p_0_filt) / (1 - pZ_filt)
                     + p_1_filt
                     - p_0_filt
                 )
-                dr /= weight
-                self.models_tau[group][ifold].fit(X_filt, dr, sample_weight=weight**2)
+                # dr_w contains the unit's own treatment, which is confounded with
+                # the outcome, so it must not be a regressor or a weight. Only the
+                # share of compliers, a function of X, can take that role.
+                # Estimated shares can cross, so keep them positive; the squared
+                # weight makes the affected rows negligible.
+                compliance = np.maximum(p_1_filt - p_0_filt, 1e-3)
+                weight = compliance**2
+                tau_init = np.average(dr_y, weights=compliance) / np.average(
+                    dr_w, weights=compliance
+                )
+                pseudo_outcome = tau_init + (dr_y - tau_init * dr_w) / compliance
+                self.models_tau[group][ifold].fit(
+                    X_filt, pseudo_outcome, sample_weight=weight
+                )
 
     def predict(self, X, treatment=None, y=None, return_components=False, verbose=True):
         """Predict treatment effects.
@@ -415,6 +435,7 @@ class BaseDRIVLearner(SerializableLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            fit_data_global = (self._cv_seed, self._fit_data)
             te_bootstraps = np.zeros(
                 shape=(X.shape[0], self.t_groups.shape[0], n_bootstraps)
             )
@@ -437,6 +458,7 @@ class BaseDRIVLearner(SerializableLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self._cv_seed, self._fit_data = fit_data_global
 
             return (te, te_lower, te_upper)
 
@@ -509,6 +531,11 @@ class BaseDRIVLearner(SerializableLearner):
             )
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
 
+        # predict() averages all fold models, so each of its outcome predictions
+        # is partly in-sample. On the data fit() saw, use out-of-fold ones.
+        if getattr(self, "_fit_data", None) == _data_fingerprint(X, treatment):
+            yhat_cs, yhat_ts = self._out_of_fold_outcomes(X)
+
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
@@ -549,7 +576,8 @@ class BaseDRIVLearner(SerializableLearner):
             y_filt_1, y_filt_0 = y[mask_1], y[mask_0]
             yhat_0 = yhat_cs[group][mask_0]
             yhat_1 = yhat_ts[group][mask_1]
-            treatment_filt_1, treatment_filt_0 = treatment[mask_1], treatment[mask_0]
+            treatment_filt_1 = (treatment[mask_1] == group).astype(int)
+            treatment_filt_0 = (treatment[mask_0] == group).astype(int)
             prob_treatment_1, prob_treatment_0 = (
                 p[1][group][mask_1],
                 p[0][group][mask_0],
@@ -582,7 +610,9 @@ class BaseDRIVLearner(SerializableLearner):
             # SE formula is based on the lower bound formula (9) from Frölich, Markus. 2006.
             # "Nonparametric IV estimation of local average treatment effects wth covariates."
             # Journal of Econometrics.
-            se = np.sqrt((part_1 / w + part_0 / (1 - w)) + part_2) / Gamma
+            se = (
+                np.sqrt(((part_1 / w + part_0 / (1 - w)) + part_2) / mask.sum()) / Gamma
+            )
 
             _ate_lb = _ate - se * norm.ppf(1 - self.ate_alpha / 2)
             _ate_ub = _ate + se * norm.ppf(1 - self.ate_alpha / 2)
@@ -599,6 +629,7 @@ class BaseDRIVLearner(SerializableLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            fit_data_global = (self._cv_seed, self._fit_data)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -622,7 +653,27 @@ class BaseDRIVLearner(SerializableLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self._cv_seed, self._fit_data = fit_data_global
             return ate, ate_lower, ate_upper
+
+    def _out_of_fold_outcomes(self, X):
+        """Outcome predictions for the rows fit() saw, each from the fold models
+        that fit() used for its pseudo-outcome, which were fit without its fold."""
+        n = X.shape[0]
+        cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
+        split_indices = [index for _, index in cv.split(np.zeros(n))]
+        yhat_cs = {group: np.zeros(n) for group in self.t_groups}
+        yhat_ts = {group: np.zeros(n) for group in self.t_groups}
+        for ifold in range(3):
+            tau_idx = split_indices[(ifold + 2) % 3]
+            for group in self.t_groups:
+                yhat_cs[group][tau_idx] = np.ravel(
+                    self.models_mu_c[group][ifold].predict(X[tau_idx])
+                )
+                yhat_ts[group][tau_idx] = np.ravel(
+                    self.models_mu_t[group][ifold].predict(X[tau_idx])
+                )
+        return yhat_cs, yhat_ts
 
     def bootstrap(self, X, assignment, treatment, y, p, pZ, size=10000, seed=None):
         """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population."""

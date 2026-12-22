@@ -44,6 +44,10 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
+  weighted by a term that contains the unit's own treatment, so with hidden confounding the
+  estimates matched the plain difference between treated and untreated units. Estimates change.
+  The ATE standard error is also divided by the square root of the sample size.
 
 0.18.0 (Oct 2026)
 -----------------

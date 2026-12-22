@@ -1,7 +1,9 @@
 import pandas as pd
 import pytest
 import numpy as np
+from scipy.stats import norm
 from sklearn.linear_model import LinearRegression
+from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
 
 from causalml.inference.iv import BaseDRIVLearner
@@ -12,7 +14,7 @@ from .const import RANDOM_SEED, ERROR_THRESHOLD
 
 def test_drivlearner():
     np.random.seed(RANDOM_SEED)
-    n = 1000
+    n = 4000
     p = 8
     sigma = 1.0
 
@@ -139,3 +141,86 @@ def test_drivlearner_estimate_ate_pretrain():
         ).estimate_ate(
             X=X, assignment=assignment, treatment=treatment, y=y, p=p, pretrain=True
         )
+
+
+def _confounded_iv_data(seed, n=1500):
+    """A true effect of 1; `u` drives both the treatment and the outcome."""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 2))
+    u = rng.uniform(size=n)
+    assignment = rng.integers(0, 2, size=n)
+    # 20% always-takers, 60% compliers, 20% never-takers
+    treatment = np.where(u < 0.2, 1, np.where(u < 0.8, assignment, 0))
+    y = X[:, 0] + treatment + 4 * (u - 0.5) + rng.normal(size=n)
+    return X, assignment, treatment, y, (np.full(n, 0.2), np.full(n, 0.8))
+
+
+def _driv_learner(learner=LinearRegression(), **kwargs):
+    return BaseDRIVLearner(
+        learner=learner,
+        treatment_effect_learner=LinearRegression(),
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "learner", [LinearRegression(), DecisionTreeRegressor(random_state=0)]
+)
+def test_drivlearner_ate_with_hidden_confounding(learner):
+    estimates = []
+    for seed in range(30):
+        X, assignment, treatment, y, p = _confounded_iv_data(seed)
+        np.random.seed(seed)
+        estimates.append(
+            _driv_learner(learner).estimate_ate(
+                X=X, assignment=assignment, treatment=treatment, y=y, p=p
+            )
+        )
+    ate, lb, ub = np.array(estimates)[:, :, 0].T
+
+    assert ate.mean() == pytest.approx(1, abs=0.1)
+    # the standard error matches the spread of the estimates across datasets
+    se = (ub - lb) / (2 * norm.ppf(0.975))
+    assert se.mean() == pytest.approx(ate.std(), rel=0.35)
+
+
+def test_drivlearner_estimates_propensity_with_hidden_confounding():
+    X, assignment, treatment, y, _ = _confounded_iv_data(RANDOM_SEED, n=5000)
+    np.random.seed(RANDOM_SEED)
+    ate, lb, ub = _driv_learner().estimate_ate(
+        X=X, assignment=assignment, treatment=treatment, y=y
+    )
+    assert ate[0] == pytest.approx(1, abs=0.3)
+    assert lb[0] < 1 < ub[0]
+
+
+def test_drivlearner_ate_with_string_treatment():
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED)
+    results = []
+    for control_name, labels in [
+        (0, treatment),
+        ("c", np.array(["c", "t"])[treatment]),
+    ]:
+        np.random.seed(RANDOM_SEED)
+        results.append(
+            _driv_learner(control_name=control_name).estimate_ate(
+                X=X, assignment=assignment, treatment=labels, y=y, p=p
+            )
+        )
+    np.testing.assert_allclose(results[0], results[1])
+
+
+def test_drivlearner_pretrain_interval_unchanged_by_bootstrap():
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=600)
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
+    learner = _driv_learner(DecisionTreeRegressor(random_state=0))
+    before = learner.estimate_ate(**data)
+    learner.estimate_ate(
+        **data,
+        pZ=np.full(len(y), 0.5),
+        pretrain=True,
+        bootstrap_ci=True,
+        n_bootstraps=2,
+        bootstrap_size=600,
+    )
+    np.testing.assert_allclose(learner.estimate_ate(**data, pretrain=True), before)
