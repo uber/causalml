@@ -299,12 +299,16 @@ class NearestNeighborMatch:
             (pandas.DataFrame): The subset of data consisting of matched
                 treatment and control group data.
         """
-        matched = data.groupby(groupby_col).apply(
-            lambda x: self.match(
-                data=x, treatment_col=treatment_col, score_cols=score_cols
-            )
-        )
-        return matched.reset_index(level=0, drop=True)
+        # Iterate over the groups instead of using groupby().apply(): recent
+        # pandas versions leave the grouping column out of the frame that apply
+        # passes in, which would drop groupby_col from the matched data.
+        matched = [
+            self.match(data=group, treatment_col=treatment_col, score_cols=score_cols)
+            for _, group in data.groupby(groupby_col)
+        ]
+        if not matched:
+            return data.iloc[0:0]
+        return pd.concat(matched)
 
 
 class MatchOptimizer:
