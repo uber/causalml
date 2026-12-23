@@ -47,6 +47,18 @@ class TestFarma(unittest.TestCase):
         s = fit(balanced(shift=0.0), seed=23)
         np.testing.assert_allclose([s.nde, s.nie, s.te], [4, 0, 4], atol=1e-12)
 
+    def test_batched_keeps_weak_independent_direction(self):
+        X, y, a, M = balanced()
+        # The second singular value is resolvable by SVD, but its square
+        # is below the roundoff level of the scatter matrix.
+        weak = np.empty(len(a))
+        weak[np.random.default_rng(23).permutation(len(a))] = np.tile([-1, 1, 1, -1], 8)
+        X = np.column_stack((X[:, 0], X[:, 0] + 1e-9 * weak))
+        for batch in (None, 1, 7, 64):
+            with self.subTest(batch=batch):
+                s = fit((X, y, a, M), seed=23, k=2, batch=batch)
+                np.testing.assert_allclose([s.theta00, s.theta10, s.theta11], [1, 5, 9])
+
     def test_batched_matches_svd_with_noisy_proxies(self):
         rng = np.random.default_rng(121)
         a = rng.integers(0, 2, size=301)
@@ -115,6 +127,15 @@ class TestFarma(unittest.TestCase):
         for batch in (None, 7):
             with self.assertRaisesRegex(ValueError, "numerical rank"):
                 fit(balanced(), seed=23, k=2, batch=batch)
+
+    def test_rank_cutoff_uses_original_training_size(self):
+        # The singular value ratio is above 2 * eps but below 64 * eps.
+        # Reducing the training matrix to a 2x2 R must not change the cutoff.
+        block = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1e-15], [0.0, -1e-15]]
+        panel = np.tile(block, (17, 1))
+        for batch in (None, 7):
+            with self.assertRaisesRegex(ValueError, "numerical rank"):
+                _project(panel, np.arange(64), np.arange(64, 68), 2, "X", batch)
 
     def test_bad_batch_size_or_seed(self):
         for bad in (False, 0, 1.5, -1):

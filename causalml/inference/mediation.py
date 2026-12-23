@@ -56,23 +56,25 @@ def _finite(values, name):
         raise ValueError(f"{name} must contain only finite values.")
 
 
+def _svd_directions(data, rank, name, rtol):
+    _, s, vt = np.linalg.svd(data, full_matrices=False)
+    if s[rank - 1] <= rtol * s[0]:
+        raise ValueError(f"Insufficient numerical rank in the {name} training fold.")
+    return vt[:rank].T
+
+
 def _directions(panel, train, rank, name, batch_size):
+    width = panel.shape[1]
+    rtol = np.finfo(float).eps * max(len(train), width)
     # Center only for learning directions. Projecting centered evaluation
     # rows would change the intercepts used for the mediation contrasts.
     if batch_size is None:
         data = panel[train].astype(float, copy=False)
         data -= data.mean(axis=0)
-        _, s, vt = np.linalg.svd(data, full_matrices=False)
-        tol = np.finfo(float).eps * max(data.shape) * s[0]
-        if s[rank - 1] <= tol:
-            raise ValueError(
-                f"Insufficient numerical rank in the {name} training fold."
-            )
-        return vt[:rank].T
+        return _svd_directions(data, rank, name, rtol)
 
     # Merge centered cross-products for tall panels. Memory for the scatter
     # matrix grows quadratically in the number of columns.
-    width = panel.shape[1]
     scatter = np.zeros((width, width))
     mean = np.zeros(width)
     for start in range(0, len(train), batch_size):
@@ -85,10 +87,17 @@ def _directions(panel, train, rank, name, batch_size):
         scatter += start * weight * np.outer(delta, delta)
         mean += weight * delta
     values, vectors = np.linalg.eigh(scatter)
-    tol = np.finfo(float).eps * max(width, len(train)) * values[-1]
-    if values[-rank] <= tol:
-        raise ValueError(f"Insufficient numerical rank in the {name} training fold.")
-    return vectors[:, -rank:]
+    if values[-rank] > rtol * values[-1]:
+        return vectors[:, -rank:]
+
+    # Scatter eigenvalues are squared singular values. Near roundoff they
+    # cannot distinguish weak directions from rank deficiency. Block QR
+    # preserves singular values and right singular vectors in a small R.
+    r = np.empty((0, width))
+    for start in range(0, len(train), batch_size):
+        rows = panel[train[start : start + batch_size]].astype(float, copy=False)
+        r = np.linalg.qr(np.vstack((r, rows - mean)), mode="r")
+    return _svd_directions(r, rank, name, rtol)
 
 
 def _project(panel, train, evaluate, rank, name, batch_size):
@@ -149,6 +158,8 @@ def estimate_farma(
             learning and applying projections. This uses covariance
             eigendecomposition for tall, well-conditioned panels, retaining
             a square matrix per panel and the low-dimensional scores.
+            If the requested rank is numerically uncertain, a second pass
+            over the training rows uses block QR followed by SVD.
             Defaults to direct SVD, preferable for wide or ill-conditioned
             panels.
 
