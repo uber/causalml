@@ -3132,3 +3132,25 @@ def test_rlearner_propensity_is_out_of_fold(learner):
     learner.fit(X=X, treatment=treatment, y=y, verbose=False)
 
     assert abs(np.corrcoef(learner.propensity[1], treatment)[0, 1]) < 0.2
+
+
+def test_get_importance_permutation_accepts_any_estimator():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(300, 3))
+    treatment = rng.binomial(1, 0.5, size=300)
+    tau = 2 * X[:, 0]
+    y = tau * treatment
+    learner = BaseTRegressor(LinearRegression()).fit(X=X, treatment=treatment, y=y)
+
+    # LinearRegression has no feature_importances_
+    kwargs = dict(X=X, tau=tau, model_tau_feature=LinearRegression())
+    importance = learner.get_importance(
+        method="permutation", random_state=RANDOM_SEED, **kwargs
+    )[1]
+    assert importance.index[0] == "Feature_000"
+    assert importance.iloc[0] > 1
+    np.testing.assert_allclose(importance.iloc[1:], 0, atol=1e-8)
+
+    # method="auto" still needs them
+    with pytest.raises(AssertionError, match="feature_importances_"):
+        learner.get_importance(method="auto", **kwargs)
