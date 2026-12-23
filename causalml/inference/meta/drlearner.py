@@ -2,7 +2,6 @@ from copy import deepcopy
 import hashlib
 import logging
 import numpy as np
-import pandas as pd
 from scipy.stats import norm
 from sklearn.model_selection import KFold
 from tqdm import tqdm
@@ -209,10 +208,10 @@ class BaseDRLearner(BaseLearner):
                     self.propensity[group][tau_idx] = cur_p[group]
             else:
                 cur_p = dict()
-                if isinstance(p, (np.ndarray, pd.Series)):
-                    cur_p = {self.t_groups[0]: to_numpy(p)[tau_idx]}
-                else:
+                if isinstance(p, dict):
                     cur_p = {g: to_numpy(prop)[tau_idx] for g, prop in p.items()}
+                else:
+                    cur_p = {self.t_groups[0]: to_numpy(p)[tau_idx]}
                 check_p_conditions(cur_p, self.t_groups)
 
             logger.info("Generate outcome regressions")
@@ -391,10 +390,10 @@ class BaseDRLearner(BaseLearner):
             p = self.propensity
 
         check_p_conditions(p, self.t_groups)
-        if isinstance(p, (np.ndarray, pd.Series)):
-            p = {self.t_groups[0]: to_numpy(p)}
-        elif isinstance(p, dict):
+        if isinstance(p, dict):
             p = {k: to_numpy(v) for k, v in p.items()}
+        else:
+            p = {self.t_groups[0]: to_numpy(p)}
 
         te = self.predict(
             X, treatment=treatment, y=y, return_components=return_components
