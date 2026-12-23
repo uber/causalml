@@ -30,7 +30,7 @@ Bug Fixes
   models and scores of an earlier fit without ``p``, which ``predict()`` and
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
   ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
-  ``AttributeError``.
+  ``AttributeError`` (#1129).
 
 0.18.0 (Oct 2026)
 -----------------
