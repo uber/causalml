@@ -157,13 +157,13 @@ cdef class CausalMSE(CausalRegressionCriterion):
         cdef float64_t tr_var
         cdef float64_t ct_var = self.state.node.outcome_var(CONTROL_GROUP_IDX)
         cdef float64_t tr_count
-        cdef float64_t ct_count = self.state.node.count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t ct_count = self.state.node.w_count_1d[CONTROL_GROUP_IDX]
         cdef float64_t honest_scale = 1. + self.train_to_est_ratio
 
         for tr_group_idx in range(1, self.n_outputs):
             node_tau = self.state.node.effect(tr_group_idx)
             tr_var = self.state.node.outcome_var(tr_group_idx)
-            tr_count = self.state.node.count_1d[tr_group_idx]
+            tr_count = self.state.node.w_count_1d[tr_group_idx]
 
             if tr_count > 0 and ct_count > 0:
                 impurity += honest_scale * (tr_var / tr_count + ct_var / ct_count) - node_tau * node_tau
@@ -183,11 +183,11 @@ cdef class CausalMSE(CausalRegressionCriterion):
         cdef float64_t right_tr_var
         cdef float64_t right_ct_var = self.state.right.outcome_var(CONTROL_GROUP_IDX)
         cdef float64_t right_tr_count
-        cdef float64_t right_ct_count = self.state.right.count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t right_ct_count = self.state.right.w_count_1d[CONTROL_GROUP_IDX]
         cdef float64_t left_tr_var
         cdef float64_t left_ct_var = self.state.left.outcome_var(CONTROL_GROUP_IDX)
         cdef float64_t left_tr_count
-        cdef float64_t left_ct_count = self.state.left.count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t left_ct_count = self.state.left.w_count_1d[CONTROL_GROUP_IDX]
         cdef float64_t right_tau
         cdef float64_t left_tau
         cdef float64_t honest_scale = 1. + self.train_to_est_ratio
@@ -198,11 +198,11 @@ cdef class CausalMSE(CausalRegressionCriterion):
         for tr_group_idx in range(1, self.n_outputs):
             right_tau = self.state.right.effect(tr_group_idx)
             right_tr_var = self.state.right.outcome_var(tr_group_idx)
-            right_tr_count = self.state.right.count_1d[tr_group_idx]
+            right_tr_count = self.state.right.w_count_1d[tr_group_idx]
 
             left_tau = self.state.left.effect(tr_group_idx)
             left_tr_var = self.state.left.outcome_var(tr_group_idx)
-            left_tr_count = self.state.left.count_1d[tr_group_idx]
+            left_tr_count = self.state.left.w_count_1d[tr_group_idx]
 
             if right_tr_count > 0 and right_ct_count > 0:
                 impurity_right[0] += honest_scale * (right_tr_var / right_tr_count + right_ct_var / right_ct_count) - right_tau * right_tau
@@ -228,13 +228,13 @@ cdef class TTest(CausalRegressionCriterion):
         cdef float64_t tr_var
         cdef float64_t ct_var = self.state.node.outcome_var(CONTROL_GROUP_IDX)
         cdef float64_t tr_count
-        cdef float64_t ct_count = self.state.node.count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t ct_count = self.state.node.w_count_1d[CONTROL_GROUP_IDX]
         cdef float64_t denom
 
         for tr_group_idx in range(1, self.n_outputs):
             node_tau = self.state.node.effect(tr_group_idx)
             tr_var = self.state.node.outcome_var(tr_group_idx)
-            tr_count = self.state.node.count_1d[tr_group_idx]
+            tr_count = self.state.node.w_count_1d[tr_group_idx]
             # T statistic of difference between treatment and control means
             denom = sqrt(( (tr_var / tr_count) + (ct_var / ct_count)))
             if denom > 0:
@@ -263,8 +263,8 @@ cdef class TTest(CausalRegressionCriterion):
         cdef float64_t right_ct_var = self.state.right.outcome_var(CONTROL_GROUP_IDX)
 
         cdef float64_t left_tr_count, right_tr_count
-        cdef float64_t left_ct_count = self.state.left.count_1d[CONTROL_GROUP_IDX]
-        cdef float64_t right_ct_count = self.state.right.count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t left_ct_count = self.state.left.w_count_1d[CONTROL_GROUP_IDX]
+        cdef float64_t right_ct_count = self.state.right.w_count_1d[CONTROL_GROUP_IDX]
 
         cdef float64_t denom_left, denom_right
         cdef float64_t pooled_var_t
@@ -277,11 +277,11 @@ cdef class TTest(CausalRegressionCriterion):
         for tr_group_idx in range(1, self.n_outputs):
             right_tau = self.state.right.effect(tr_group_idx)
             right_tr_var = self.state.right.outcome_var(tr_group_idx)
-            right_tr_count = self.state.right.count_1d[tr_group_idx]
+            right_tr_count = self.state.right.w_count_1d[tr_group_idx]
 
             left_tau = self.state.left.effect(tr_group_idx)
             left_tr_var = self.state.left.outcome_var(tr_group_idx)
-            left_tr_count = self.state.left.count_1d[tr_group_idx]
+            left_tr_count = self.state.left.w_count_1d[tr_group_idx]
 
             denom_left = 0.0
             denom_right = 0.0

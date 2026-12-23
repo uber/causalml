@@ -1121,3 +1121,89 @@ def test_uplift_tree_fit_accepts_the_valid_fractions():
     UpliftTreeClassifier(**common, prune_fraction=0.3, honesty=True).fit(
         X=X, treatment=treatment, y=y
     )
+
+
+def _group_outcome_matrix(tree, treatment, y):
+    """(samples x groups) outcomes, NaN outside each row's own group (as ``fill``)."""
+    y_2dim = np.full((y.shape[0], tree.n_outputs_), np.nan)
+    for group, group_index in tree._group2index.items():
+        y_2dim[:, group_index] = np.where(treatment == group, y, np.nan)
+    return y_2dim
+
+
+@pytest.mark.parametrize("criterion", KERNEL_UPLIFT_CRITERIA)
+def test_kernel_uplift_root_value_is_weighted_rate(criterion):
+    """The root's per-group P(Y=1|T=g) is sum(w*y) / sum(w).
+
+    The group counts used to grow by 1 per row while the outcome sums grew by
+    ``w * y``, so uniform weights of 2 doubled every rate (to above 1).
+    """
+    X, treatment, y = _make_binary_feature_data(
+        treatment_names=("treatment1", "treatment2")
+    )
+    sample_weight = np.random.RandomState(0).uniform(0.2, 5.0, size=y.shape[0])
+    tree = _KernelUpliftTreeClassifier(
+        criterion=criterion,
+        control_name=CONTROL_NAME,
+        max_depth=2,
+        honesty=False,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
+
+    expected = np.zeros(tree.n_outputs_)
+    for group, group_index in tree._group2index.items():
+        mask = treatment == group
+        expected[group_index] = np.average(y[mask], weights=sample_weight[mask])
+    np.testing.assert_allclose(tree.tree_.value[0].ravel(), expected)
+
+
+@pytest.mark.parametrize("criterion", KERNEL_UPLIFT_CRITERIA)
+def test_kernel_uplift_integer_weights_match_repeated_rows(criterion):
+    """Integer sample weights grow the same uplift tree as repeating the rows."""
+    X, treatment, y = _make_binary_feature_data(n_samples=1500)
+    repeats = np.random.RandomState(0).randint(1, 4, size=y.shape[0])
+    rows = np.repeat(np.arange(y.shape[0]), repeats)
+    common = dict(
+        criterion=criterion,
+        control_name=CONTROL_NAME,
+        max_depth=3,
+        min_samples_leaf=1,
+        min_samples_treatment=0,
+        n_reg=100,
+        honesty=False,
+        random_state=RANDOM_SEED,
+    )
+    weighted = _KernelUpliftTreeClassifier(**common).fit(
+        X=X, treatment=treatment, y=y, sample_weight=repeats.astype(float)
+    )
+    repeated = _KernelUpliftTreeClassifier(**common).fit(
+        X=X[rows], treatment=treatment[rows], y=y[rows]
+    )
+
+    np.testing.assert_allclose(
+        weighted.predict_proba_by_group(X), repeated.predict_proba_by_group(X)
+    )
+
+
+def test_kernel_uplift_honest_reestimate_uses_sample_weight():
+    """Honest leaf rates are weighted means over the estimation rows."""
+    X, treatment, y = _make_binary_feature_data()
+    tree = _KernelUpliftTreeClassifier(
+        criterion="KL",
+        control_name=CONTROL_NAME,
+        max_depth=2,
+        honesty=False,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+    sample_weight = np.where(y == 1, 4.0, 1.0)
+    y_2dim = _group_outcome_matrix(tree, treatment, y.astype(np.float64))
+
+    tree._honest_reestimate(X, y_2dim, sample_weight=sample_weight)
+
+    leaf_ids = tree.tree_.apply(np.ascontiguousarray(X, dtype=np.float32))
+    for leaf in np.unique(leaf_ids):
+        for group, group_index in tree._group2index.items():
+            mask = (leaf_ids == leaf) & (treatment == group)
+            if mask.any():
+                expected = np.average(y[mask], weights=sample_weight[mask])
+                assert tree.tree_.value[leaf, group_index, 0] == pytest.approx(expected)

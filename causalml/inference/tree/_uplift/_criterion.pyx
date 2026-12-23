@@ -181,16 +181,16 @@ cdef class UpliftClassificationCriterion(CausalRegressionCriterion):
         overrides this method and uses it.
         """
         cdef int32_t i
-        cdef float64_t n_c = self.state.node.count_1d[0]
-        cdef float64_t n_c_gt = self.state.right.count_1d[0]
+        cdef float64_t n_c = self.state.node.w_count_1d[0]
+        cdef float64_t n_c_gt = self.state.right.w_count_1d[0]
         cdef float64_t sum_n_t = 0.0
         cdef float64_t sum_n_t_gt = 0.0
         cdef float64_t n_t_i, pt_a, pc_a, pt_a_i
         cdef float64_t norm_res = 0.0
 
         for i in range(1, self.n_outputs):
-            sum_n_t += self.state.node.count_1d[i]
-            sum_n_t_gt += self.state.right.count_1d[i]
+            sum_n_t += self.state.node.w_count_1d[i]
+            sum_n_t_gt += self.state.right.w_count_1d[i]
 
         pt_a = sum_n_t_gt / (sum_n_t + 0.1)
         pc_a = n_c_gt / (n_c + 0.1)
@@ -203,8 +203,8 @@ cdef class UpliftClassificationCriterion(CausalRegressionCriterion):
         )
         # Parts 2 & 3
         for i in range(1, self.n_outputs):
-            n_t_i = self.state.node.count_1d[i]
-            pt_a_i = self.state.right.count_1d[i] / (n_t_i + 0.1)
+            n_t_i = self.state.node.w_count_1d[i]
+            pt_a_i = self.state.right.w_count_1d[i] / (n_t_i + 0.1)
             norm_res += (
                 (1.0 - NORM_ALPHA)
                 * _entropy_h(n_t_i / (n_t_i + n_c), n_c / (n_t_i + n_c))
@@ -235,11 +235,13 @@ cdef class UpliftClassificationCriterion(CausalRegressionCriterion):
         cdef float64_t n, n_pos
 
         for g in range(self.n_outputs):
-            n = node.count_1d[g]
+            # ``n`` is the group's weight total (``n_pos`` is a weighted sum); the
+            # ``min_samples_treatment`` gate counts rows, as the split gate does.
+            n = node.w_count_1d[g]
             n_pos = node.y_sum_1d[g]
             if not has_target:
                 dest[g] = n_pos / n if n > 0 else 0.0
-            elif n > self.min_samples_treatment:
+            elif node.count_1d[g] > self.min_samples_treatment:
                 dest[g] = (n_pos + target_p[g] * self.n_reg) / (n + self.n_reg)
             else:
                 dest[g] = target_p[g]
@@ -424,7 +426,7 @@ cdef class ITCriterion(UpliftClassificationCriterion):
 
     Two-class only. The gain is the squared t-statistic of the difference in
     treatment effect between the two children, using each regularized per-group
-    rate's Bernoulli variance ``p*(1-p)`` and the raw group counts. Legacy never
+    rate's Bernoulli variance ``p*(1-p)`` and the group sizes (weight totals). Legacy never
     normalizes IT.
     """
 
@@ -440,10 +442,10 @@ cdef class ITCriterion(UpliftClassificationCriterion):
         cdef float64_t y_r_0 = s_right[0]
         cdef float64_t y_l_1 = s_left[1]
         cdef float64_t y_r_1 = s_right[1]
-        cdef float64_t n_3 = self.state.left.count_1d[0]
-        cdef float64_t n_4 = self.state.right.count_1d[0]
-        cdef float64_t n_1 = self.state.left.count_1d[1]
-        cdef float64_t n_2 = self.state.right.count_1d[1]
+        cdef float64_t n_3 = self.state.left.w_count_1d[0]
+        cdef float64_t n_4 = self.state.right.w_count_1d[0]
+        cdef float64_t n_1 = self.state.left.w_count_1d[1]
+        cdef float64_t n_2 = self.state.right.w_count_1d[1]
         # Bernoulli sample variances.
         cdef float64_t s_1 = y_l_1 * (1.0 - y_l_1)
         cdef float64_t s_2 = y_r_1 * (1.0 - y_r_1)
@@ -471,7 +473,7 @@ cdef class CITCriterion(UpliftClassificationCriterion):
 
     Two-class only. The gain is the likelihood-ratio test statistic comparing the
     split model to the parent, using each regularized per-group rate's Bernoulli
-    SSE ``n*p*(1-p)`` and the raw group counts. Legacy never normalizes CIT.
+    SSE ``n*p*(1-p)`` and the group sizes (weight totals). Legacy never normalizes CIT.
     """
 
     cdef float64_t _split_gain(
@@ -481,10 +483,10 @@ cdef class CITCriterion(UpliftClassificationCriterion):
         float64_t* s_right,
         float64_t p,
     ) noexcept nogil:
-        cdef float64_t n_l_t_0 = self.state.left.count_1d[0]
-        cdef float64_t n_r_t_0 = self.state.right.count_1d[0]
-        cdef float64_t n_l_t_1 = self.state.left.count_1d[1]
-        cdef float64_t n_r_t_1 = self.state.right.count_1d[1]
+        cdef float64_t n_l_t_0 = self.state.left.w_count_1d[0]
+        cdef float64_t n_r_t_0 = self.state.right.w_count_1d[0]
+        cdef float64_t n_l_t_1 = self.state.left.w_count_1d[1]
+        cdef float64_t n_r_t_1 = self.state.right.w_count_1d[1]
         cdef float64_t n_l_t = n_l_t_1 + n_l_t_0
         cdef float64_t n_r_t = n_r_t_1 + n_r_t_0
         cdef float64_t n_t = n_l_t + n_r_t
@@ -563,16 +565,16 @@ cdef class IDDPCriterion(UpliftClassificationCriterion):
         _norm_factor`).
         """
         cdef int32_t i
-        cdef float64_t n_c = self.state.node.count_1d[0]
-        cdef float64_t n_c_gt = self.state.right.count_1d[0]
+        cdef float64_t n_c = self.state.node.w_count_1d[0]
+        cdef float64_t n_c_gt = self.state.right.w_count_1d[0]
         cdef float64_t sum_n_t = 0.0
         cdef float64_t sum_n_t_gt = 0.0
         cdef float64_t pt_a, pc_a, current_divergence
         cdef float64_t norm_res = 0.0
 
         for i in range(1, self.n_outputs):
-            sum_n_t += self.state.node.count_1d[i]
-            sum_n_t_gt += self.state.right.count_1d[i]
+            sum_n_t += self.state.node.w_count_1d[i]
+            sum_n_t_gt += self.state.right.w_count_1d[i]
 
         pt_a = sum_n_t_gt / (sum_n_t + 0.1)
         pc_a = n_c_gt / (n_c + 0.1)
