@@ -36,6 +36,10 @@ Bug Fixes
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
   ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
   ``AttributeError`` (#1129).
+* Uplift trees and forests compute ``feature_importances_`` from the gains of the splits
+  again, so the values change. In 0.18.0 they came from placeholder node impurities, which
+  gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
+  ``CIT`` and ``IDDP`` (#1171).
 
 0.18.0 (Oct 2026)
 -----------------

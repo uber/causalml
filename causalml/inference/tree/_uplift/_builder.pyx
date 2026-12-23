@@ -65,11 +65,26 @@ cdef inline void _record_node_summary(
     reg_map[node_id] = scratch
 
 
+cdef inline void _record_split_gain(
+    vector[float64_t]& split_gains,
+    Splitter splitter,
+) noexcept nogil:
+    """Append the gain of the node's best split, for the feature importances.
+
+    The splitter leaves the criterion at the split it selected. The value of a
+    leaf has no meaning. Nodes are added in the order of their ids.
+    """
+    split_gains.push_back(
+        (<UpliftClassificationCriterion> splitter.criterion).impurity_improvement(
+            0.0, 0.0, 0.0))
+
+
 cdef class DepthFirstUpliftTreeBuilder(GroupDepthFirstTreeBuilder):
     """Build an uplift tree depth-first (with parent-summary threading)."""
 
     cdef map[intp_t, vector[float64_t]] reg_map
     cdef vector[float64_t] _node_summary
+    cdef vector[float64_t] _split_gains
 
     def __cinit__(self, Splitter splitter, intp_t min_samples_split,
                   intp_t min_samples_leaf, float64_t min_weight_leaf,
@@ -83,6 +98,7 @@ cdef class DepthFirstUpliftTreeBuilder(GroupDepthFirstTreeBuilder):
 
     cdef void _before_build(self, Tree tree) noexcept nogil:
         self.reg_map.clear()
+        self._split_gains.clear()
         self._node_summary.resize(tree.n_outputs, 0.0)
 
     cdef void _before_node_split(self, Splitter splitter, intp_t parent) noexcept nogil:
@@ -90,6 +106,12 @@ cdef class DepthFirstUpliftTreeBuilder(GroupDepthFirstTreeBuilder):
 
     cdef void _after_node_value(self, Splitter splitter, intp_t node_id) noexcept nogil:
         _record_node_summary(self.reg_map, self._node_summary, splitter, node_id)
+        _record_split_gain(self._split_gains, splitter)
+
+    @property
+    def split_gains(self):
+        """The split gain of each node (meaningless for leaves)."""
+        return self._split_gains
 
 
 cdef class BestFirstUpliftTreeBuilder(GroupBestFirstTreeBuilder):
@@ -100,6 +122,7 @@ cdef class BestFirstUpliftTreeBuilder(GroupBestFirstTreeBuilder):
 
     cdef map[intp_t, vector[float64_t]] reg_map
     cdef vector[float64_t] _node_summary
+    cdef vector[float64_t] _split_gains
 
     def __cinit__(self, Splitter splitter, intp_t min_samples_split,
                   intp_t min_samples_leaf,  min_weight_leaf,
@@ -115,6 +138,7 @@ cdef class BestFirstUpliftTreeBuilder(GroupBestFirstTreeBuilder):
 
     cdef void _before_build(self, Tree tree) noexcept nogil:
         self.reg_map.clear()
+        self._split_gains.clear()
         self._node_summary.resize(tree.n_outputs, 0.0)
 
     cdef void _before_node_split(self, Splitter splitter, intp_t parent) noexcept nogil:
@@ -122,3 +146,9 @@ cdef class BestFirstUpliftTreeBuilder(GroupBestFirstTreeBuilder):
 
     cdef void _after_node_value(self, Splitter splitter, intp_t node_id) noexcept nogil:
         _record_node_summary(self.reg_map, self._node_summary, splitter, node_id)
+        _record_split_gain(self._split_gains, splitter)
+
+    @property
+    def split_gains(self):
+        """The split gain of each node (meaningless for leaves)."""
+        return self._split_gains

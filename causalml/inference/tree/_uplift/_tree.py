@@ -17,7 +17,11 @@ from typing import Union
 import numpy as np
 from scipy.sparse import issparse
 from sklearn.utils import check_random_state
-from sklearn.utils.validation import _check_sample_weight, validate_data
+from sklearn.utils.validation import (
+    _check_sample_weight,
+    check_is_fitted,
+    validate_data,
+)
 
 from .._tree._classes import DTYPE, DOUBLE
 from .._tree._classes import SPARSE_SPLITTERS, DENSE_SPLITTERS
@@ -85,6 +89,34 @@ class BaseUpliftDecisionTree(BaseDecisionTree):
         # through; the random and sparse splitters do not.
         tags.input_tags.allow_nan = self.splitter == "best"
         return tags
+
+    @property
+    def feature_importances_(self) -> np.ndarray:
+        """Normalized feature importances (sum to 1, or all 0 without a split).
+
+        The importance of a feature is the total gain of the splits on it, each
+        weighted by the samples that reach the node. The kernel computes
+        importances from the node impurities instead, which do not work here: the
+        impurity of the root is a constant placeholder and the other nodes hold a
+        divergence, which grows with better splits, or 0 for the criteria that
+        only define a gain.
+        """
+        check_is_fitted(self)
+        tree = self.tree_
+        gains = getattr(self, "_node_split_gains", None)
+        if gains is None:  # fitted and saved before the gains were stored
+            importances = np.abs(tree.compute_feature_importances())
+        else:
+            is_split = tree.children_left != -1
+            importances = np.bincount(
+                tree.feature[is_split],
+                weights=(tree.weighted_n_node_samples * np.maximum(gains, 0.0))[
+                    is_split
+                ],
+                minlength=tree.n_features,
+            )
+        total = importances.sum()
+        return importances / total if total > 0 else importances
 
     def fit(
         self,
@@ -289,6 +321,7 @@ class BaseUpliftDecisionTree(BaseDecisionTree):
             )
         # First column of y is always the control group.
         builder.build(self.tree_, X, y, sample_weight, missing_values_in_feature_mask)
+        self._node_split_gains = np.asarray(builder.split_gains, dtype=np.float64)
 
         self._prune_tree()
 
