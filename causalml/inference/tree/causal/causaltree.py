@@ -7,6 +7,7 @@ import pandas as pd
 from numpy import float32 as DTYPE
 
 from pathos.pools import ProcessPool as PPool
+from scipy.sparse import issparse
 from scipy.stats import norm, ttest_ind
 from sklearn.base import RegressorMixin
 from sklearn.model_selection import StratifiedKFold, train_test_split
@@ -911,7 +912,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         n, k = self.tree_.node_count, len(groups)
         if self.groups_cnt_mode not in ("leaves", "nodes"):
             return {i: dict.fromkeys(groups, 0) for i in range(n)}
-        Xf = X.astype(DTYPE, copy=False)
+        Xf = X.astype(DTYPE, copy=False) if issparse(X) else np.asarray(X, dtype=DTYPE)
         if isinstance(Xf, np.ndarray) and Xf.size and np.isnan(Xf.max()):
             path = self.tree_.decision_path(Xf)
             leaves = path.indices[path.indptr[1:] - 1]

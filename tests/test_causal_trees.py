@@ -1392,4 +1392,6 @@ def test_group_counts_match_decision_path(mode, missing):
     counts = path.T @ (treatment[:, None] == [0, 1])
     if mode == "leaves":
         counts[tree.tree_.children_left != -1] = 0
-    assert tree._groups_cnt == {i: dict(enumerate(row)) for i, row in enumerate(counts)}
+    expected = {i: dict(enumerate(row)) for i, row in enumerate(counts)}
+    assert tree._groups_cnt == expected
+    assert tree._count_groups_distribution(pd.DataFrame(X), treatment) == expected
