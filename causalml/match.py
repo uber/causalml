@@ -193,8 +193,12 @@ class NearestNeighborMatch:
             # SD is the same as caliper because we use a StandardScaler above
             sdcal = self.caliper
 
+            # At zero caliper only equality matters. Manhattan distance avoids
+            # cancellation that can round small Euclidean distances to zero.
             matching_model = NearestNeighbors(
-                n_neighbors=self.ratio, n_jobs=self.n_jobs
+                n_neighbors=self.ratio,
+                n_jobs=self.n_jobs,
+                metric="manhattan" if sdcal == 0 else "minkowski",
             )
             matching_model.fit(match_to_scaled)
             distances, indices = matching_model.kneighbors(match_from_scaled)
