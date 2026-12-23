@@ -64,7 +64,7 @@ class BaseXLearner(BaseLearner):
         self.control_name = control_name
         self.random_state = random_state
         # Sentinel so estimate_ate(pretrain=True) raises a clean ValueError
-        # ("no propensity score, please call fit() first") instead of
+        # ("No propensity score is available ...") instead of
         # AttributeError when called before fit().
         self.propensity = {}
 
@@ -103,6 +103,9 @@ class BaseXLearner(BaseLearner):
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+            # Propensity models and scores from an earlier fit belong to other data.
+            self.propensity_model = None
+            self.propensity = {}
 
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 
@@ -192,7 +195,7 @@ class BaseXLearner(BaseLearner):
             y (np.array, pd.Series, or pl.Series, optional): an outcome vector
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
-                float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                float (0,1); if None will use the propensity models trained in fit() with p=None.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (bool, optional): whether to output progress logs
         Returns:
@@ -201,6 +204,10 @@ class BaseXLearner(BaseLearner):
         X = collect_if_lazy(X)
 
         if p is None:
+            if getattr(self, "propensity_model", None) is None:
+                raise ValueError(
+                    "No propensity model is available. Please provide `p` or fit the learner with p=None."
+                )
             logger.info("Generating propensity score")
             p = {
                 group: self.propensity_model[group].predict(X)
@@ -299,6 +306,8 @@ class BaseXLearner(BaseLearner):
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_c_global = deepcopy(self.models_tau_c)
             models_tau_t_global = deepcopy(self.models_tau_t)
+            propensity_global = self.propensity
+            propensity_model_global = getattr(self, "propensity_model", None)
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -322,6 +331,8 @@ class BaseXLearner(BaseLearner):
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau_c = deepcopy(models_tau_c_global)
             self.models_tau_t = deepcopy(models_tau_t_global)
+            self.propensity = propensity_global
+            self.propensity_model = propensity_model_global
 
             return (te, te_lower, te_upper)
 
@@ -357,7 +368,9 @@ class BaseXLearner(BaseLearner):
         if pretrain:
             if p is None:
                 if not self.propensity:
-                    raise ValueError("no propensity score, please call fit() first")
+                    raise ValueError(
+                        "No propensity score is available. Please provide `p` or fit the learner with p=None."
+                    )
                 te, dhat_cs, dhat_ts = self.predict(
                     X, treatment, y, p=self.propensity, return_components=True
                 )
@@ -420,6 +433,8 @@ class BaseXLearner(BaseLearner):
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_c_global = deepcopy(self.models_tau_c)
             models_tau_t_global = deepcopy(self.models_tau_t)
+            propensity_global = self.propensity
+            propensity_model_global = getattr(self, "propensity_model", None)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -444,6 +459,8 @@ class BaseXLearner(BaseLearner):
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau_c = deepcopy(models_tau_c_global)
             self.models_tau_t = deepcopy(models_tau_t_global)
+            self.propensity = propensity_global
+            self.propensity_model = propensity_model_global
             return ate, ate_lower, ate_upper
 
 
@@ -569,6 +586,9 @@ class BaseXClassifier(BaseXLearner):
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+            # Propensity models and scores from an earlier fit belong to other data.
+            self.propensity_model = None
+            self.propensity = {}
 
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 
@@ -642,7 +662,7 @@ class BaseXClassifier(BaseXLearner):
             y (np.array, pd.Series, or pl.Series, optional): an outcome vector
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
-                float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                float (0,1); if None will use the propensity models trained in fit() with p=None.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (bool, optional): whether to output progress logs
         Returns:
@@ -651,6 +671,10 @@ class BaseXClassifier(BaseXLearner):
         X = collect_if_lazy(X)
 
         if p is None:
+            if getattr(self, "propensity_model", None) is None:
+                raise ValueError(
+                    "No propensity model is available. Please provide `p` or fit the learner with p=None."
+                )
             logger.info("Generating propensity score")
             p = {
                 group: self.propensity_model[group].predict(X)
