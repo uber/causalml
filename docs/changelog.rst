@@ -7,6 +7,11 @@ You can find the latest changes in the `GitHub releases <https://github.com/uber
 Unreleased
 ----------
 
+New Features
+~~~~~~~~~~~~
+* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
+  joint indirect effect estimates from high-dimensional proxy panels (#1141).
+
 Bug Fixes
 ~~~~~~~~~
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
