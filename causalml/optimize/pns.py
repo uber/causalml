@@ -19,7 +19,11 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
     Raises
     ------
     ValueError
-        If ``type`` is not one of ``PNS``, ``PN``, or ``PS``.
+        If ``type`` is not one of ``PNS``, ``PN``, or ``PS``; if the
+        observational data are empty; if an experimental treatment arm
+        required for the requested probability type is empty; or if the
+        observational conditioning cell required for ``PN`` or ``PS`` is
+        empty.
 
     Notes
     -----
@@ -39,6 +43,17 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
 
     if type not in ("PNS", "PN", "PS"):
         raise ValueError(f'type must be one of "PNS", "PN", or "PS"; got {type!r}')
+
+    if data_obs.empty:
+        raise ValueError(f"data_obs must be non-empty for type {type!r}")
+
+    required_treatment_values = {"PNS": (1, 0), "PN": (0,), "PS": (1,)}[type]
+    for treatment_value in required_treatment_values:
+        if not (data_exp[T] == treatment_value).any():
+            raise ValueError(
+                f"experimental treatment arm {T}={treatment_value} is empty "
+                f"for type {type!r}"
+            )
 
     # Probabilities calculated from observational data
     Y1 = data_obs[Y].mean()
@@ -70,10 +85,18 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
         ub_args = [Y1doT1, Y0doT0, T1Y1 + T0Y0, Y1doT1 - Y1doT0 + T1Y0 + T0Y1]
 
     elif type == "PN":
+        if T1Y1 == 0:
+            raise ValueError(
+                f"observational cell {T}=1, {Y}=1 is empty for type {type!r}"
+            )
         lb_args = [0, (Y1 - Y1doT0) / T1Y1]
         ub_args = [1, (Y0doT0 - T0Y0) / T1Y1]
 
     elif type == "PS":
+        if T0Y0 == 0:
+            raise ValueError(
+                f"observational cell {T}=0, {Y}=0 is empty for type {type!r}"
+            )
         lb_args = [0, (Y1doT1 - Y1) / T0Y0]
         ub_args = [1, (Y1doT1 - T1Y1) / T0Y0]
 

@@ -1290,3 +1290,89 @@ def test_causal_tree_estimate_ate_rejects_unseen_treatment_groups():
 
     with pytest.raises(ValueError, match="groups the model was not fit on"):
         model.estimate_ate(X=X, treatment=np.full(X.shape[0], 9), y=y, pretrain=True)
+
+
+def _weighted_rct_data(n=2000, seed=RANDOM_SEED):
+    """Randomized trial with a heterogeneous effect, for the sample_weight tests."""
+    rng = np.random.RandomState(seed)
+    X = rng.uniform(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, size=n)
+    tau = 1.0 + X[:, 0]
+    y = 2.0 * X[:, 1] + tau * treatment + rng.normal(size=n)
+    return X, treatment, y
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_node_value_is_weighted_group_mean(criterion):
+    """A node's per-group outcome is the weighted mean sum(w*y) / sum(w).
+
+    The group statistics used to add ``w * y`` to the outcome sums but ``1`` to the
+    group counts, so a node's mean was sum(w*y) / n and scaled with the weights.
+    """
+    X, treatment, y = _weighted_rct_data()
+    sample_weight = np.random.RandomState(0).uniform(0.1, 5.0, size=y.shape[0])
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        control_name=0,
+        honesty=False,
+        max_depth=2,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
+
+    expected = [
+        np.average(y[treatment == g], weights=sample_weight[treatment == g])
+        for g in (0, 1)
+    ]
+    np.testing.assert_allclose(tree.tree_.value[0].ravel(), expected)
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_integer_weights_match_repeated_rows(criterion):
+    """Integer sample weights grow the same tree as repeating the rows.
+
+    This is the equivalence the forest's bootstrap relies on: it draws the
+    bootstrap sample as integer weights rather than by copying rows.
+    """
+    X, treatment, y = _weighted_rct_data(n=600)
+    repeats = np.random.RandomState(0).randint(1, 4, size=y.shape[0])
+    rows = np.repeat(np.arange(y.shape[0]), repeats)
+    common = dict(
+        criterion=criterion,
+        control_name=0,
+        honesty=False,
+        max_depth=3,
+        min_samples_split=2,
+        min_samples_leaf=1,
+        min_group_samples=1,
+        random_state=RANDOM_SEED,
+    )
+    weighted = CausalTreeRegressor(**common).fit(
+        X=X, treatment=treatment, y=y, sample_weight=repeats.astype(float)
+    )
+    repeated = CausalTreeRegressor(**common).fit(
+        X=X[rows], treatment=treatment[rows], y=y[rows]
+    )
+
+    np.testing.assert_allclose(weighted.predict(X), repeated.predict(X))
+
+
+def test_causal_forest_without_honesty_recovers_constant_effect():
+    """With honesty=False the forest's bootstrap weights must not bias the effect.
+
+    Out-of-bag rows (weight 0) used to be counted in every group's size, which
+    pushed the mean predicted effect to about 1.6 for a true effect of 1.0.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 2000
+    X = rng.uniform(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, size=n)
+    y = X[:, 0] + 1.0 * treatment + rng.normal(scale=0.5, size=n)
+
+    forest = CausalRandomForestRegressor(
+        control_name=0,
+        honesty=False,
+        n_estimators=50,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    assert abs(forest.predict(X).mean() - 1.0) < 0.15
