@@ -9,6 +9,11 @@ Unreleased
 
 Bug Fixes
 ~~~~~~~~~
+* S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
+  ``X`` when adding the treatment column, instead of converting every column to ``object``
+  and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
+  XGBoost no longer fail on such a DataFrame. The treatment column is named ``_w`` (as with
+  Polars), or the next unused negative integer if the column labels are not strings (#1125).
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
 * ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
