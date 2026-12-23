@@ -21,10 +21,12 @@ cdef class NodeState:
 
         if self.count_1d.size() == 0:
             self.count_1d.resize(n_outputs, 0.)
+            self.w_count_1d.resize(n_outputs, 0.)
             self.y_sum_1d.resize(n_outputs, 0.)
             self.y_sq_sum_1d.resize(n_outputs, 0.)
         else:
             self.count_1d.assign(n_outputs, 0.)
+            self.w_count_1d.assign(n_outputs, 0.)
             self.y_sum_1d.assign(n_outputs, 0.)
             self.y_sq_sum_1d.assign(n_outputs, 0.)
 
@@ -53,6 +55,7 @@ cdef class NodeState:
 
         for k in range(self.count_1d.size()):
             self.count_1d[k] = state.count_1d[k]
+            self.w_count_1d[k] = state.w_count_1d[k]
             self.y_sum_1d[k] = state.y_sum_1d[k]
             self.y_sq_sum_1d[k] = state.y_sq_sum_1d[k]
         self.update_counters()
@@ -65,13 +68,15 @@ cdef class NodeState:
 
         for k in range(self.count_1d.size()):
             self.count_1d[k] = a.count_1d[k] - b.count_1d[k]
+            self.w_count_1d[k] = a.w_count_1d[k] - b.w_count_1d[k]
             self.y_sum_1d[k] = a.y_sum_1d[k] - b.y_sum_1d[k]
             self.y_sq_sum_1d[k] = a.y_sq_sum_1d[k] - b.y_sq_sum_1d[k]
         self.update_counters()
         return 0
 
-    cdef int32_t increment_count(self, int32_t group_idx, float64_t value) except -1 nogil:
-        self.count_1d[group_idx] += value
+    cdef int32_t increment_count(self, int32_t group_idx, float64_t count, float64_t weight) except -1 nogil:
+        self.count_1d[group_idx] += count
+        self.w_count_1d[group_idx] += weight
         self.update_counters()
         return 0
 
@@ -83,21 +88,23 @@ cdef class NodeState:
         self.y_sq_sum_1d[group_idx] += value
         return 0
 
+    # The sums hold weighted outcomes (w * y and w * y**2), so the means and
+    # variances divide by the group's weight total, not by its row count.
     cdef float64_t outcome_mean(self, int32_t group_idx) noexcept nogil:
-        return self.y_sum_1d[group_idx] / self.count_1d[group_idx]
+        return self.y_sum_1d[group_idx] / self.w_count_1d[group_idx]
 
     cdef float64_t outcome_var(self, int32_t group_idx) noexcept nogil:
         cdef float64_t var
-        var = (self.y_sq_sum_1d[group_idx] / self.count_1d[group_idx] -
+        var = (self.y_sq_sum_1d[group_idx] / self.w_count_1d[group_idx] -
                 (self.y_sum_1d[group_idx] * self.y_sum_1d[group_idx]) / (
-                            self.count_1d[group_idx] * self.count_1d[group_idx]))
+                            self.w_count_1d[group_idx] * self.w_count_1d[group_idx]))
         # Clamp tiny negative variance to 0 instead of returning -1
         var = max(var, 0.0)
         return var
 
     cdef float64_t effect(self, int32_t treatment_idx) noexcept nogil:
-        return (self.y_sum_1d[treatment_idx] / self.count_1d[treatment_idx] -
-                self.y_sum_1d[self.control_idx] / self.count_1d[self.control_idx])
+        return (self.y_sum_1d[treatment_idx] / self.w_count_1d[treatment_idx] -
+                self.y_sum_1d[self.control_idx] / self.w_count_1d[self.control_idx])
 
 
 cdef class NodeSplitState:
@@ -180,6 +187,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         cdef intp_t p
         cdef intp_t k
         cdef float64_t w = 1.0
+        cdef float64_t present
         cdef float64_t y_ik
         cdef float64_t w_y_ik
 
@@ -192,6 +200,8 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
 
             if sample_weight is not None:
                 w = sample_weight[i]
+            # A zero-weight row (e.g. out of the forest's bootstrap) is not in the node.
+            present = 1. if w > 0. else 0.
 
             # k is the number of groups
             for k in range(self.n_outputs):
@@ -204,7 +214,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
                     self.weighted_n_node_samples += w
 
                     # Add groups statistics into node state
-                    self.state.node.increment_count(k, 1.)
+                    self.state.node.increment_count(k, present, w)
                     self.state.node.increment_y_sum(k, w_y_ik)
                     self.state.node.increment_y_sq_sum(k, w_y_ik * y_ik)
 
@@ -228,6 +238,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         """
         cdef intp_t i, p, k
         cdef float64_t w = 1.0
+        cdef float64_t present
         cdef float64_t y_ik, w_y_ik
 
         self.n_missing = n_missing
@@ -244,13 +255,14 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
 
             if self.sample_weight is not None:
                 w = self.sample_weight[i]
+            present = 1. if w > 0. else 0.
 
             for k in range(self.n_outputs):
                 y_ik = self.y[i, k]
                 if not isnan(y_ik):
                     w_y_ik = w * y_ik
                     self.sum_missing[k] += w_y_ik
-                    self.state.missing.increment_count(k, 1.)
+                    self.state.missing.increment_count(k, present, w)
                     self.state.missing.increment_y_sum(k, w_y_ik)
                     self.state.missing.increment_y_sq_sum(k, w_y_ik * y_ik)
                     self.weighted_n_missing += w
@@ -333,6 +345,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         cdef float64_t y_ik
         cdef float64_t w_y_ik
         cdef float64_t w = 1.0
+        cdef float64_t present
 
         """
         Update statistics up to new_pos
@@ -348,13 +361,14 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
 
                 if sample_weight is not None:
                     w = sample_weight[i]
+                present = 1. if w > 0. else 0.
 
                 for k in range(self.n_outputs):
                     y_ik = self.y[i, k]
                     if not isnan(y_ik):
                         w_y_ik = w * y_ik
                         self.sum_left[k] += w_y_ik
-                        self.state.left.increment_count(k, 1.)
+                        self.state.left.increment_count(k, present, w)
                         self.state.left.increment_y_sum(k, w_y_ik)
                         self.state.left.increment_y_sq_sum(k, w_y_ik * y_ik)
 
@@ -367,13 +381,14 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
 
                 if sample_weight is not None:
                     w = sample_weight[i]
+                present = 1. if w > 0. else 0.
 
                 for k in range(self.n_outputs):
                     y_ik = self.y[i, k]
                     if not isnan(y_ik):
                         w_y_ik = w * y_ik
                         self.sum_left[k] -= w_y_ik
-                        self.state.left.increment_count(k, -1.)
+                        self.state.left.increment_count(k, -present, -w)
                         self.state.left.increment_y_sum(k, -w_y_ik)
                         self.state.left.increment_y_sq_sum(k, -w_y_ik * y_ik)
 
@@ -381,6 +396,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
 
         for k in range(self.n_outputs):
             self.state.right.count_1d[k] = self.state.node.count_1d[k] - self.state.left.count_1d[k]
+            self.state.right.w_count_1d[k] = self.state.node.w_count_1d[k] - self.state.left.w_count_1d[k]
             self.state.right.y_sum_1d[k] = self.state.node.y_sum_1d[k] - self.state.left.y_sum_1d[k]
             self.state.right.y_sq_sum_1d[k] = self.state.node.y_sq_sum_1d[k] - self.state.left.y_sq_sum_1d[k]
 
@@ -412,7 +428,7 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         for k in range(groups_total):
             if k == node.control_idx:
                 continue
-            fabs_diff_sum += fabs(node.count_1d[k] - node.count_1d[CONTROL_GROUP_IDX])
+            fabs_diff_sum += fabs(node.w_count_1d[k] - node.w_count_1d[CONTROL_GROUP_IDX])
 
         return self.groups_penalty * (fabs_diff_sum / <float64_t> num_treatments)
 

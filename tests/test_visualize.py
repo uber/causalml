@@ -229,6 +229,24 @@ def test_get_tmleqini_normalize(generate_regression_data):
     pd.testing.assert_frame_equal(normalized, qini / np.abs(qini["model"].iloc[-1]))
 
 
+def test_qini_score_tmle_applies_normalize(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    kwargs = dict(inference_col=inference_cols, learner=LinearRegression())
+
+    raw = qini_score(df, tmle=True, normalize=False, **kwargs)
+    normalized = qini_score(df, tmle=True, normalize=True, **kwargs)
+
+    # The normalized Qini curve is the raw one divided by its end point, so the
+    # two scores differ by exactly that factor.
+    scale = np.abs(get_tmleqini(df, **kwargs)["model"].iloc[-1])
+    assert scale != pytest.approx(1.0)
+    assert normalized["model"] == pytest.approx(raw["model"] / scale)
+    # normalize defaults to True, as it does without tmle
+    assert qini_score(df, tmle=True, **kwargs)["model"] == pytest.approx(
+        normalized["model"]
+    )
+
+
 def _effect_ordered_data(n=2000):
     # Rows are stored with the largest treatment effect first, so any result
     # that depends on the row order of tied scores is visibly wrong.

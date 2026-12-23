@@ -461,6 +461,9 @@ class MatchOptimizer:
         self.check_table_one(tableone, df_matched, score_cols, pihat_threshold, caliper)
 
     def search_best_match(self, df):
+        self.best_score = 1e7
+        self.best_params = {}
+        self.best_matched = None
         self.df = df
 
         self.original_stats = {}
@@ -476,6 +479,12 @@ class MatchOptimizer:
         caliper = self.caliper_range[-1]
         for pihat_threshold in self.max_pihat_range:
             self.match_and_check(score_cols, pihat_threshold, caliper)
+
+        if self.best_matched is None:
+            raise ValueError(
+                "No matching result exceeded "
+                f"min_users_per_group={self.min_users_per_group} users per group."
+            )
 
         # search best score_cols
         if self.verbose:
