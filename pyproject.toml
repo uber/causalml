@@ -56,7 +56,8 @@ torch = [
     "pyro-ppl"
 ]
 jax = [
-    "jax>=0.4.1",
+    # flax <= 0.12.12 cannot be imported with jax 0.12.2 (google/flax#5709)
+    "jax>=0.4.1,!=0.12.2",
     "flax>=0.11.0",
     "optax>=0.1.4",
     "orbax-checkpoint>=0.10.0",
