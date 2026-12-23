@@ -213,3 +213,21 @@ def test_filter_kl_bin_where_everyone_converted():
     # for the feature to report
     assert imp["score"].values[0] == 0
     assert imp["rank"].values[0] == 1
+
+
+@pytest.mark.parametrize("method", ["kl", "bogus"])
+def test_get_importance_rejects_unknown_method(generate_classification_data, method):
+    df, X_names = generate_classification_data()
+
+    with pytest.raises(ValueError, match="method must be one of"):
+        FilterSelect().get_importance(
+            df, X_names, CONVERSION, method, treatment_group="treatment1"
+        )
+
+
+@pytest.mark.parametrize("method", ["F", "LR", "bogus"])
+def test_filter_d_rejects_non_divergence_method(generate_classification_data, method):
+    df, X_names = generate_classification_data()
+
+    with pytest.raises(ValueError, match="method must be one of"):
+        FilterSelect().filter_D(df, X_names, CONVERSION, method=method)
