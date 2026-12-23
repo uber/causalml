@@ -411,6 +411,9 @@ class BaseDRLearner(BaseLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            propensity_global = self.propensity
+            propensity_data_global = self._propensity_data
+            fit_data_global, cv_seed_global = self._fit_data, self._cv_seed
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -444,6 +447,9 @@ class BaseDRLearner(BaseLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.propensity = propensity_global
+            self._propensity_data = propensity_data_global
+            self._fit_data, self._cv_seed = fit_data_global, cv_seed_global
 
             return (te, te_lower, te_upper)
 
@@ -571,6 +577,9 @@ class BaseDRLearner(BaseLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            propensity_global = self.propensity
+            propensity_data_global = self._propensity_data
+            fit_data_global, cv_seed_global = self._fit_data, self._cv_seed
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -605,6 +614,9 @@ class BaseDRLearner(BaseLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.propensity = propensity_global
+            self._propensity_data = propensity_data_global
+            self._fit_data, self._cv_seed = fit_data_global, cv_seed_global
             return ate, ate_lower, ate_upper
 
 
