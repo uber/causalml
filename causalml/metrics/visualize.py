@@ -943,7 +943,12 @@ def qini_score(
                 "interval, or use plot_tmleqini(ci=True) for the TMLE path."
             )
         qini = get_tmleqini(
-            df, outcome_col=outcome_col, treatment_col=treatment_col, *args, **kwarg
+            df,
+            outcome_col=outcome_col,
+            treatment_col=treatment_col,
+            normalize=normalize,
+            *args,
+            **kwarg,
         )
 
     random_area = np.linspace(qini.iloc[0, 0], qini.iloc[-1, 0], qini.shape[0]).sum()
