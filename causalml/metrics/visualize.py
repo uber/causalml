@@ -345,6 +345,7 @@ def get_tmlegain(
     n_segment=5,
     cv=None,
     ci=False,
+    normalize=False,
 ):
     """Get TMLE based average uplifts of model estimates of segments.
 
@@ -358,6 +359,7 @@ def get_tmlegain(
         n_segment (int, optional): number of segment that TMLE will estimated for each
         cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object
         ci (bool, optional): whether return confidence intervals for ATE or not
+        normalize (bool, optional): whether to normalize the y-axis to 1 or not
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates based of TMLE
     """
@@ -441,6 +443,10 @@ def get_tmlegain(
         lift = pd.concat([lift, lift_lb, lift_ub], axis=1)
 
     lift.index = lift.index / n_segment
+
+    if normalize:
+        # One scale for every column, so the LB/UB bands stay around their curve.
+        lift = lift / np.abs(ate_all[0])
 
     return lift
 
@@ -852,7 +858,12 @@ def auuc_score(
                 "interval, or use plot_tmlegain(ci=True) for the TMLE path."
             )
         cumgain = get_tmlegain(
-            df, outcome_col=outcome_col, treatment_col=treatment_col, *args, **kwarg
+            df,
+            outcome_col=outcome_col,
+            treatment_col=treatment_col,
+            normalize=normalize,
+            *args,
+            **kwarg,
         )
     point = cumgain.sum() / cumgain.shape[0]
 
