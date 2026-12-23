@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +14,7 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from scipy.stats import norm
 from xgboost import XGBRegressor
 from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier, LGBMRegressor
 from sklearn.ensemble import RandomForestRegressor
 
 from causalml.dataset import synthetic_data
@@ -44,6 +47,7 @@ from causalml.inference.meta import BaseDRRegressor
 from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
+from causalml.inference.meta.utils import concat_treatment_col, prepend_column
 from causalml.metrics import ape, auuc_score
 
 from .const import RANDOM_SEED, N_SAMPLE, ERROR_THRESHOLD, CONTROL_NAME, CONVERSION
@@ -1299,6 +1303,261 @@ def test_pandas_input(generate_regression_data):
         assert False
 
 
+def _mixed_dtype_data(n=600, n_treatments=2, seed=RANDOM_SEED):
+    """A DataFrame with float, bool and category columns, plus treatment and outcome."""
+    rng = np.random.RandomState(seed)
+    X = pd.DataFrame(
+        {
+            "age": rng.normal(40, 10, n),
+            "is_member": rng.randint(0, 2, n).astype(bool),
+            "city": pd.Categorical(rng.choice(["a", "b", "c"], n)),
+        }
+    )
+    treatment = rng.randint(0, n_treatments, n)
+    y = (
+        0.05 * X["age"].to_numpy()
+        + treatment * (1.0 + X["is_member"].to_numpy())
+        + rng.normal(scale=0.5, size=n)
+    )
+    return X, treatment, y
+
+
+def test_concat_treatment_col_and_prepend_column_keep_pandas_dtypes():
+    X, treatment, _ = _mixed_dtype_data()
+    X_before = X.copy()
+
+    X_fit = concat_treatment_col(treatment, X)
+    X_c = prepend_column(0.0, X)
+    X_t = prepend_column(1.0, X)
+
+    for X_new in (X_fit, X_c, X_t):
+        assert isinstance(X_new, pd.DataFrame)
+        assert list(X_new.columns) == ["_w"] + list(X.columns)
+        assert X_new.dtypes.iloc[0] == np.float64
+        pd.testing.assert_series_equal(X_new.dtypes.iloc[1:], X.dtypes)
+        pd.testing.assert_index_equal(X_new.index, X.index)
+        pd.testing.assert_frame_equal(X_new[X.columns], X)
+
+    # fit and predict must agree on the names and dtypes seen by the learner
+    pd.testing.assert_series_equal(X_fit.dtypes, X_c.dtypes)
+    np.testing.assert_array_equal(X_fit["_w"].to_numpy(), treatment)
+    assert (X_c["_w"] == 0).all() and (X_t["_w"] == 1).all()
+
+    # the input is never modified, not even by changing the returned frame
+    X_c.iloc[0, 1] = -1.0
+    X_c["age"] = 0.0
+    pd.testing.assert_frame_equal(X, X_before)
+
+
+def test_concat_treatment_col_pandas_non_default_index():
+    X, treatment, _ = _mixed_dtype_data(n=50)
+    X.index = ["row{}".format(i) for i in np.random.RandomState(0).permutation(50)]
+
+    X_new = concat_treatment_col(treatment, X)
+    pd.testing.assert_index_equal(X_new.index, X.index)
+    np.testing.assert_array_equal(X_new["_w"].to_numpy(), treatment)
+
+    # a duplicated index must not misalign or fail either
+    X.index = np.repeat(np.arange(25), 2)
+    X_new = concat_treatment_col(treatment, X)
+    np.testing.assert_array_equal(X_new["_w"].to_numpy(), treatment)
+    pd.testing.assert_frame_equal(X_new[X.columns], X)
+
+
+def test_pandas_treatment_column_name_avoids_collisions():
+    X, treatment, _ = _mixed_dtype_data(n=20)
+
+    X_clash = X.rename(columns={"age": "_w"})
+    X_new = concat_treatment_col(treatment, X_clash)
+    assert list(X_new.columns) == ["__w", "_w", "is_member", "city"]
+    np.testing.assert_array_equal(X_new["__w"].to_numpy(), treatment)
+    pd.testing.assert_frame_equal(X_new[X_clash.columns], X_clash)
+    # the name is the same in predict
+    assert list(prepend_column(1.0, X_clash).columns) == list(X_new.columns)
+
+    # integer column labels (e.g. pd.DataFrame(ndarray)) stay all-integer
+    X_int = pd.DataFrame(np.random.RandomState(0).normal(size=(20, 3)))
+    X_new = concat_treatment_col(treatment, X_int)
+    assert list(X_new.columns) == [-1, 0, 1, 2]
+    assert list(prepend_column(0.0, X_int).columns) == [-1, 0, 1, 2]
+
+
+def test_concat_treatment_col_and_prepend_column_numpy_unchanged():
+    X = np.random.RandomState(0).normal(size=(10, 3))
+    w = np.array([0, 1] * 5)
+
+    X_fit = concat_treatment_col(w, X)
+    assert isinstance(X_fit, np.ndarray)
+    np.testing.assert_array_equal(X_fit[:, 0], w)
+    np.testing.assert_array_equal(X_fit[:, 1:], X)
+
+    X_t = prepend_column(1.0, X)
+    assert isinstance(X_t, np.ndarray)
+    np.testing.assert_array_equal(X_t[:, 0], np.ones(10))
+    np.testing.assert_array_equal(X_t[:, 1:], X)
+
+
+def test_concat_treatment_col_and_prepend_column_polars_unchanged():
+    pl = pytest.importorskip("polars")
+    X = pl.DataFrame({"age": [1.0, 2.0, 3.0], "is_member": [True, False, True]})
+
+    X_fit = concat_treatment_col(np.array([0, 1, 0]), X)
+    assert X_fit.columns == ["_w", "age", "is_member"]
+    assert X_fit.schema["is_member"] == pl.Boolean
+
+    X_t = prepend_column(1.0, X)
+    assert X_t.columns == ["_w", "age", "is_member"]
+    assert X_t.schema["is_member"] == pl.Boolean
+    assert X_t["_w"].to_list() == [1.0, 1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "make_learner",
+    [
+        lambda: LGBMRegressor(n_estimators=20, verbose=-1, random_state=RANDOM_SEED),
+        lambda: XGBRegressor(
+            n_estimators=20, enable_categorical=True, random_state=RANDOM_SEED
+        ),
+    ],
+    ids=["lightgbm", "xgboost"],
+)
+def test_BaseSRegressor_pandas_mixed_dtypes(make_learner):
+    X, treatment, y = _mixed_dtype_data()
+
+    with warnings.catch_warnings():
+        # a feature-name mismatch between fit and predict warns in scikit-learn
+        warnings.simplefilter("error", UserWarning)
+
+        learner = BaseSRegressor(learner=make_learner())
+        cate = learner.fit_predict(X=X, treatment=treatment, y=y)
+        assert cate.shape == (X.shape[0], 1)
+        assert np.isfinite(cate).all()
+
+        # the base learner sees the original names and dtypes, plus the treatment
+        model = learner.models[1]
+        names = getattr(model, "feature_names_in_", None)
+        if names is None:
+            names = model.get_booster().feature_names
+        assert list(names) == ["_w", "age", "is_member", "city"]
+
+        ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y)
+        assert lb[0] < ate[0] < ub[0]
+        assert 0.5 < ate[0] < 2.0  # true ATE is 1.5
+
+        # pretrain path and return_components
+        te, yhat_cs, yhat_ts = learner.predict(X, return_components=True)
+        np.testing.assert_allclose(te[:, 0], yhat_ts[1] - yhat_cs[1])
+        ate_pre, _, _ = learner.estimate_ate(
+            X=X, treatment=treatment, y=y, pretrain=True
+        )
+        np.testing.assert_allclose(ate_pre, ate)
+
+        # bootstrap paths
+        _, lb_b, ub_b = learner.fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            return_ci=True,
+            n_bootstraps=3,
+            bootstrap_size=300,
+        )
+        assert (lb_b <= ub_b).all()
+        ate_b, lb_ate, ub_ate = learner.estimate_ate(
+            X=X,
+            treatment=treatment,
+            y=y,
+            bootstrap_ci=True,
+            n_bootstraps=3,
+            bootstrap_size=300,
+        )
+        assert lb_ate[0] <= ub_ate[0]
+
+    # close to the T-learner, which already accepts the same DataFrame
+    cate_t = BaseTRegressor(learner=make_learner()).fit_predict(
+        X=X, treatment=treatment, y=y
+    )
+    assert np.abs(cate.mean() - cate_t.mean()) < 0.5
+
+
+def test_BaseSRegressor_pandas_matches_numpy_for_numeric_features(
+    generate_regression_data,
+):
+    y, X, treatment, tau, b, e = generate_regression_data()
+    X_df = pd.DataFrame(X).add_prefix("x")
+
+    cate_np = BaseSRegressor(learner=LinearRegression()).fit_predict(
+        X=X, treatment=treatment, y=y
+    )
+    cate_df = BaseSRegressor(learner=LinearRegression()).fit_predict(
+        X=X_df, treatment=treatment, y=y
+    )
+    np.testing.assert_allclose(cate_df, cate_np)
+
+
+def test_BaseSRegressor_pandas_non_default_index():
+    X, treatment, y = _mixed_dtype_data()
+
+    def fit_predict(X_in, treatment_in, y_in):
+        learner = BaseSRegressor(
+            learner=LGBMRegressor(
+                n_estimators=20, verbose=-1, random_state=RANDOM_SEED, n_jobs=1
+            )
+        )
+        return learner.fit_predict(X=X_in, treatment=treatment_in, y=y_in)
+
+    cate = fit_predict(X, pd.Series(treatment), pd.Series(y))
+
+    # the same rows under a shuffled, non-default index
+    index = np.random.RandomState(0).permutation(len(X)) + 1000
+    X_idx = X.set_axis(index, axis=0)
+    cate_idx = fit_predict(
+        X_idx, pd.Series(treatment, index=index), pd.Series(y, index=index)
+    )
+    np.testing.assert_allclose(cate_idx, cate)
+
+
+def test_BaseSClassifier_pandas_mixed_dtypes():
+    X, treatment, y = _mixed_dtype_data()
+    y = (y > np.median(y)).astype(int)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        learner = BaseSClassifier(
+            learner=LGBMClassifier(
+                n_estimators=20, verbose=-1, random_state=RANDOM_SEED
+            )
+        )
+        cate = learner.fit_predict(X=X, treatment=treatment, y=y)
+        assert cate.shape == (X.shape[0], 1)
+        assert np.isfinite(cate).all()
+
+        ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y)
+        assert lb[0] < ate[0] < ub[0]
+
+    learner = BaseSClassifier(
+        learner=XGBClassifier(
+            n_estimators=20, enable_categorical=True, random_state=RANDOM_SEED
+        )
+    )
+    cate = learner.fit_predict(X=X, treatment=treatment, y=y)
+    assert np.isfinite(cate).all()
+
+
+def test_BaseSRegressor_pandas_mixed_dtypes_multi_treatment():
+    X, treatment, y = _mixed_dtype_data(n_treatments=3)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        learner = BaseSRegressor(
+            learner=LGBMRegressor(n_estimators=20, verbose=-1, random_state=RANDOM_SEED)
+        )
+        cate = learner.fit_predict(X=X, treatment=treatment, y=y)
+        assert cate.shape == (X.shape[0], 2)
+        assert np.isfinite(cate).all()
+        ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y)
+        assert ate.shape == (2,)
+
+
 def test_BaseDRLearner(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
@@ -1619,6 +1878,134 @@ def test_BaseDRLearner_estimate_ate_pretrain_after_refit_with_p():
         X=X, treatment=treatment, y=y, p=e, pretrain=True
     )
     assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
+def _x_learner_and_data(kind, seed, n=1000, strength=1.5):
+    X, treatment, y, e = _confounded_data(seed, n=n, strength=strength)
+    if kind == "regressor":
+        learner = BaseXRegressor(learner=LinearRegression())
+    else:
+        learner = BaseXClassifier(
+            outcome_learner=LogisticRegression(), effect_learner=LinearRegression()
+        )
+        y = (y > np.median(y)).astype(int)
+    return learner, X, treatment, y, e
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
+    """After fit() with p there is no propensity model, so predict() and
+    estimate_ate(pretrain=True) without p raise a ValueError."""
+    learner, X, treatment, y, e = _x_learner_and_data(kind, RANDOM_SEED)
+    learner.fit(X=X, treatment=treatment, y=y, p=e)
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    te = learner.predict(X=X, p=e)
+    assert te.shape == (X.shape[0], 1) and np.all(np.isfinite(te))
+    ate, lb, ub = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=e, pretrain=True
+    )
+    assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_refit_with_p_discards_propensity(kind):
+    """A refit with explicit p discards the propensity models and scores of an
+    earlier fit without p, which were estimated on other data."""
+    learner, X_a, treatment_a, y_a, _ = _x_learner_and_data(
+        kind, RANDOM_SEED, strength=0.0
+    )
+    _, X_b, treatment_b, y_b, e_b = _x_learner_and_data(
+        kind, RANDOM_SEED + 1, strength=3.0
+    )
+    learner.fit(X=X_a, treatment=treatment_a, y=y_a)
+    assert learner.propensity_model is not None and learner.propensity
+
+    learner.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+    assert learner.propensity_model is None
+    assert learner.propensity == {}
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X_b)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(X=X_b, treatment=treatment_b, y=y_b, pretrain=True)
+
+    # same CATE as a fresh learner fit on the second data set
+    fresh, _, _, _, _ = _x_learner_and_data(kind, RANDOM_SEED)
+    fresh.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+    np.testing.assert_allclose(
+        learner.predict(X=X_b, p=e_b), fresh.predict(X=X_b, p=e_b)
+    )
+
+
+def test_BaseXLearner_refit_with_p_discards_propensity_multi_treatment():
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 1500
+    X = rng.normal(size=(n, 2))
+    treatment = rng.choice(["control", "t1", "t2"], size=n)
+    y = X[:, 0] + X[:, 1] + (treatment != "control") + rng.normal(size=n)
+    p = {"t1": np.full(n, 0.5), "t2": np.full(n, 0.5)}
+
+    learner = BaseXRegressor(learner=LinearRegression(), control_name="control")
+    learner.fit(X=X, treatment=treatment, y=y)
+    assert set(learner.propensity_model) == {"t1", "t2"}
+
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert learner.propensity_model is None
+    assert learner.propensity == {}
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X)
+
+    te = learner.predict(X=X, p=p)
+    assert te.shape == (n, 2) and np.all(np.isfinite(te))
+
+
+def test_BaseXLearner_bootstrap_keeps_propensity_of_fit():
+    """The bootstrap refits with p; fit_predict(return_ci=True) and
+    estimate_ate(bootstrap_ci=True) keep the propensity models of the main fit."""
+    X, treatment, y, _ = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseXRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+
+    learner.fit_predict(
+        X=X,
+        treatment=treatment,
+        y=y,
+        return_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    propensity_model = learner.propensity_model
+    propensity = learner.propensity[1].copy()
+    assert propensity_model is not None
+    te = learner.predict(X=X)
+    assert np.all(np.isfinite(te))
+
+    learner.estimate_ate(
+        X=X,
+        treatment=treatment,
+        y=y,
+        bootstrap_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    assert learner.propensity_model is not None
+    assert set(learner.propensity) == {1}
+    learner.predict(X=X)
+    learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    learner.fit_predict(
+        X=X,
+        treatment=treatment,
+        y=y,
+        return_ci=True,
+        n_bootstraps=3,
+        bootstrap_size=300,
+    )
+    np.testing.assert_allclose(learner.propensity[1], propensity)
 
 
 def test_BaseDRClassifier(generate_classification_data):

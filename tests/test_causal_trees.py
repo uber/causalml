@@ -1376,3 +1376,22 @@ def test_causal_forest_without_honesty_recovers_constant_effect():
     ).fit(X=X, treatment=treatment, y=y)
 
     assert abs(forest.predict(X).mean() - 1.0) < 0.15
+
+
+@pytest.mark.parametrize("mode", ["nodes", "leaves"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_group_counts_match_decision_path(mode, missing):
+    X, treatment, y = _make_missing_effect_data(n=1000)
+    if not missing:
+        X = np.nan_to_num(X)
+    tree = CausalTreeRegressor(
+        groups_cnt=True, groups_cnt_mode=mode, max_depth=4, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+
+    path = tree.tree_.decision_path(X.astype(np.float32))
+    counts = path.T @ (treatment[:, None] == [0, 1])
+    if mode == "leaves":
+        counts[tree.tree_.children_left != -1] = 0
+    expected = {i: dict(enumerate(row)) for i, row in enumerate(counts)}
+    assert tree._groups_cnt == expected
+    assert tree._count_groups_distribution(pd.DataFrame(X), treatment) == expected

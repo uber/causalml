@@ -9,6 +9,11 @@ Unreleased
 
 Bug Fixes
 ~~~~~~~~~
+* S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
+  ``X`` when adding the treatment column, instead of converting every column to ``object``
+  and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
+  XGBoost no longer fail on such a DataFrame. The treatment column is named ``_w`` (as with
+  Polars), or the next unused negative integer if the column labels are not strings (#1125).
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
 * ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
@@ -17,6 +22,9 @@ Bug Fixes
   confounding the interval is wider and its coverage is close to nominal, also with an
   overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
   pass ``p``.
+* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
+  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
+  ``get_tmleqini`` (#1149).
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
@@ -26,9 +34,11 @@ Bug Fixes
   their bootstrap as weights, so their predictions change, also without ``sample_weight``:
   with ``honesty=False`` the effect was biased by about 1/0.632. Honest uplift trees weight
   the re-estimated leaves too (#1130).
-* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
-  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
-  ``get_tmleqini`` (#1149).
+* ``BaseXRegressor`` and ``BaseXClassifier`` fitted with ``p`` no longer keep the propensity
+  models and scores of an earlier fit without ``p``, which ``predict()`` and
+  ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
+  ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
+  ``AttributeError`` (#1129).
 
 0.18.0 (Oct 2026)
 -----------------

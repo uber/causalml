@@ -14,6 +14,9 @@ import statsmodels.api as sm
 from scipy import stats
 from sklearn.impute import SimpleImputer
 
+_DIVERGENCE_METHODS = ("KL", "ED", "Chi")
+_ALL_METHODS = ("F", "LR") + _DIVERGENCE_METHODS
+
 
 def _check_binary_outcome(y, y_name="y"):
     """Validate that an outcome column is binary (values in ``{0, 1}``).
@@ -511,6 +514,10 @@ class FilterSelect:
             evaluationFunction = self._evaluate_ED
         elif method == "Chi":
             evaluationFunction = self._evaluate_Chi
+        else:
+            raise ValueError(
+                "method must be one of {}, got {!r}".format(_DIVERGENCE_METHODS, method)
+            )
 
         totalSize = len(data.index)
 
@@ -604,6 +611,12 @@ class FilterSelect:
                 a data frame containing the feature importance statistics
         """
 
+        if method not in _DIVERGENCE_METHODS:
+            raise ValueError(
+                "method must be one of {}, got {!r}. Use filter_F or filter_LR for "
+                "the F and LR methods.".format(_DIVERGENCE_METHODS, method)
+            )
+
         _check_binary_outcome(data[y_name], y_name)
 
         all_result = pd.DataFrame()
@@ -671,6 +684,11 @@ class FilterSelect:
             all_result : pd.DataFrame
                 a data frame with following columns: ['method', 'feature', 'rank', 'score', 'p_value', 'misc']
         """
+
+        if method not in _ALL_METHODS:
+            raise ValueError(
+                "method must be one of {}, got {!r}".format(_ALL_METHODS, method)
+            )
 
         if method == "F":
             data = data[
