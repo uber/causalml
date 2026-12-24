@@ -272,6 +272,27 @@ class TestCausalRandomForestCase(CausalTreeBase):
             n_treatments + (n_treatments + 1),
         )
 
+    def test_string_treatment_labels(
+        self, generate_regression_data, n_estimators: int, n_treatments: int
+    ):
+        data = self.prepare_multi_treatment_data(generate_regression_data, n_treatments)
+        X_train, X_test, y_train, _, treatment_train, _ = self.split_data(data)
+        names = np.array(["control", *(f"t{i + 1}" for i in range(n_treatments))])
+
+        preds = []
+        for control_name, treatment in (
+            (0, treatment_train),
+            ("control", names[treatment_train]),
+        ):
+            crforest = CausalRandomForestRegressor(
+                control_name=control_name,
+                n_estimators=n_estimators,
+                random_state=RANDOM_SEED,
+            )
+            crforest.fit(X=X_train, treatment=treatment, y=y_train)
+            preds.append(crforest.predict(X_test, with_outcomes=True))
+        np.testing.assert_array_equal(preds[0], preds[1])
+
     def test_unbiased_sampling_error(
         self, generate_regression_data, n_estimators: int, n_treatments: int
     ):

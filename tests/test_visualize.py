@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold, train_test_split
 from causalml.metrics.visualize import (
     auuc_score,
     get_cumlift,
+    get_tmlegain,
     get_tmleqini,
     plot,
     plot_tmlegain,
@@ -292,3 +293,31 @@ def test_plot_tmle_ci_labels_each_model(generate_regression_data, kind):
     # One entry per model in column order, as without ci, then the chance level.
     labels = [text.get_text() for text in ax.get_legend().get_texts()]
     assert labels == ["model_b", "model_a", "Random"]
+def test_auuc_score_tmle_applies_normalize(generate_regression_data):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    kwargs = dict(inference_col=inference_cols, learner=LinearRegression())
+
+    raw = auuc_score(df, tmle=True, normalize=False, **kwargs)
+    normalized = auuc_score(df, tmle=True, normalize=True, **kwargs)
+
+    # The normalized gain curve is the raw one divided by its end point.
+    scale = np.abs(get_tmlegain(df, **kwargs)["model"].iloc[-1])
+    assert scale != pytest.approx(1.0)
+    assert normalized["model"] == pytest.approx(raw["model"] / scale)
+    # normalize defaults to True, as it does without tmle
+    assert auuc_score(df, tmle=True, **kwargs)["model"] == pytest.approx(
+        normalized["model"]
+    )
+
+
+def test_get_tmlegain_normalize_keeps_the_bounds_on_one_scale(
+    generate_regression_data,
+):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    kwargs = dict(inference_col=inference_cols, learner=LinearRegression(), ci=True)
+
+    gain = get_tmlegain(df, **kwargs)
+    normalized = get_tmlegain(df, normalize=True, **kwargs)
+
+    assert np.abs(normalized["model"].iloc[-1]) == pytest.approx(1.0)
+    pd.testing.assert_frame_equal(normalized, gain / np.abs(gain["model"].iloc[-1]))
