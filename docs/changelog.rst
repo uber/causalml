@@ -25,6 +25,9 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
+  ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
+  conversion in its ATE comparison.
 * Causal and uplift trees divide their weighted outcome sums by the group's weight total
   instead of its row count, so ``sample_weight`` no longer scales the leaf values and split
   scores, and integer weights grow the same tree as repeating the rows. Causal forests draw
