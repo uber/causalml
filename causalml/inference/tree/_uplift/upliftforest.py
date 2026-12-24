@@ -8,7 +8,8 @@ scaffolding, mirroring ``CausalRandomForestRegressor``) and the public
 
 Like the legacy forest it bootstraps by resampling rows (so a tree can miss a
 treatment group entirely -- the #569 sparse-group case handled by
-``_align_tree_predict``), keeps the ``joblib_prefer`` knob, and predicts the
+``_align_tree_predict``), except that honest trees get every row once (see
+``_parallel_build_tree``). It keeps the ``joblib_prefer`` knob and predicts the
 per-treatment delta columns (``full_output`` returns the full frame). Early
 stopping on a validation set -- a legacy tree feature -- is not supported here
 because the kernel tree does not implement it.
@@ -53,18 +54,27 @@ def _align_tree_predict(tree, X, forest_classes, class_to_forest_idx):
 
 
 def _parallel_build_tree(tree, X, treatment, y, control_name, sample_weight):
-    """Fit one tree on a row-resampled bootstrap of ``(X, treatment, y)``.
+    """Fit one tree on a bootstrap of ``(X, treatment, y)``, or on all rows if honest.
 
-    Mirrors the legacy forest's bootstrap: draw ``len(X)`` rows with replacement
-    from the tree's own ``random_state`` (so a bootstrap can miss treatment
-    groups), then fit the kernel tree on that subset. A bootstrap that lands on
-    the control group alone (or drops the control group) carries no
-    treatment-effect signal and cannot grow an uplift tree, so it is dropped by
-    returning ``None`` -- only possible under extreme group imbalance (the #569
-    case). The legacy forest instead kept such trees as no-ops.
+    Without honesty this mirrors the legacy forest's bootstrap: draw ``len(X)`` rows
+    with replacement from the tree's own ``random_state`` (so a bootstrap can miss
+    treatment groups), then fit the kernel tree on that subset.
+
+    An honest tree (``honesty=True``, or IDDP, which forces it) gets every row once
+    instead: it splits its rows into a structure and an estimation half, and copies
+    of a row could land in both. Its own ``random_state`` seeds that split, so the
+    halves differ between trees.
+
+    Rows from the control group alone (or without it) carry no treatment-effect
+    signal and cannot grow an uplift tree, so the tree is dropped by returning
+    ``None`` -- only possible under extreme group imbalance (the #569 case). The
+    legacy forest instead kept such trees as no-ops.
     """
-    rng = check_random_state(tree.random_state)
-    idx = rng.choice(len(X), len(X))
+    if tree.honesty or tree.criterion == "IDDP":
+        # Not shuffled: the split would reuse the seed and repeat the permutation.
+        idx = np.arange(len(X))
+    else:
+        idx = check_random_state(tree.random_state).choice(len(X), len(X))
     t_sub = treatment[idx]
     groups = set(t_sub)
     if control_name not in groups or len(groups) < 2:
@@ -150,7 +160,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
                 "min_weight_fraction_leaf",
                 "random_state",
             ),
-            bootstrap=True,
+            bootstrap=True,  # not read; honest trees are not bootstrapped
             n_jobs=n_jobs,
             random_state=random_state,
         )

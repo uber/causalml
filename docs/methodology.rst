@@ -475,6 +475,9 @@ On ``CausalRandomForestRegressor``, honesty composes with the bootstrap: each
 tree's bootstrap counts weight both the structure fit and the leaf
 re-estimation. This is not the subsample-without-replacement scheme of
 generalized random forests :cite:`athey2019generalized`.
+An honest ``UpliftRandomForestClassifier`` (``honesty=True``, or the IDDP
+criterion, which forces it) does not bootstrap: each tree splits all rows into its
+own two halves.
 
 Pruning
 ~~~~~~~

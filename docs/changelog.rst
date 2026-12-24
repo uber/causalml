@@ -44,6 +44,11 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
+  fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
+  land in both halves of the honest split, so about 40% of the estimation rows also took
+  part in choosing the splits, which could bias uplift estimates. The predictions of these
+  forests change (#1173).
 
 0.18.0 (Oct 2026)
 -----------------

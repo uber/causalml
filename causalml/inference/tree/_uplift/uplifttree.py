@@ -308,7 +308,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
                 weights = np.asarray(sample_weight, dtype=np.float64)[valid]
             n = np.bincount(leaves, weights=weights, minlength=n_nodes)
             n_pos = np.bincount(leaves, weights=weights * col[valid], minlength=n_nodes)
-            p = np.divide(n_pos, n, out=np.zeros_like(n), where=n > 0)
+            # Not zeros_like(n): bincount returns integers when no row is valid.
+            p = np.divide(n_pos, n, out=np.zeros(n_nodes), where=n > 0)
             value[is_leaf, g, 0] = p[is_leaf]
 
     def _compute_node_group_counts(self, X_enc: np.ndarray, y_2dim: np.ndarray):
