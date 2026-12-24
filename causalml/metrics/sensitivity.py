@@ -3,6 +3,9 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from importlib import import_module
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import make_pipeline
 
 from causalml.inference._arg_order import shim_arg_order
 
@@ -512,6 +515,19 @@ class SensitivitySelectionBias(Sensitivity):
 
         self.alpha_range.sort()
 
+    @staticmethod
+    def _outcome_residual(X, treatment, y):
+        """Residual of a linear outcome model of y on the treatment and X.
+
+        Both R-squared measures of causalsens() are relative to the variance of
+        the outcome left unexplained by the treatment and the covariates, so they
+        need an outcome model. The learner predicts treatment effects instead.
+        """
+        X_full = np.column_stack((treatment, X))
+        # Impute because the learner may accept missing values.
+        model = make_pipeline(SimpleImputer(), LinearRegression())
+        return y - model.fit(X_full, y).predict(X_full)
+
     def causalsens(self):
         alpha_range = self.alpha_range
         confound = self.confound
@@ -521,21 +537,18 @@ class SensitivitySelectionBias(Sensitivity):
         treatment = df[self.treatment_col].values
         y = df[self.outcome_col].values
 
-        preds = self.get_prediction(X=X, p=p, treatment=treatment, y=y)
-
         sens_df = pd.DataFrame()
 
         sens = []
         for a in alpha_range:
             adj = confound(a, p, treatment)
             preds_adj = y - adj
-            s_preds = self.get_prediction(X=X, p=p, treatment=treatment, y=preds_adj)
             ate, ate_lb, ate_ub = self.get_ate_ci(
                 X=X, p=p, treatment=treatment, y=preds_adj
             )
 
-            s_preds_residul = preds_adj - s_preds
-            rsqs = a**2 * np.var(treatment) / np.var(s_preds_residul)
+            residual = self._outcome_residual(X, treatment, preds_adj)
+            rsqs = a**2 * np.var(treatment) / np.var(residual)
 
             sens.append([a, rsqs, ate, ate_lb, ate_ub])
 
@@ -543,13 +556,12 @@ class SensitivitySelectionBias(Sensitivity):
             sens, columns=["alpha", "rsqs", "New ATE", "New ATE LB", "New ATE UB"]
         )
 
-        rss = np.sum(np.square(y - preds))
+        rss = np.sum(np.square(self._outcome_residual(X, treatment, y)))
         partial_rsqs = []
         for feature in self.sensitivity_features:
             df_new = df.copy()
             X_new = df_new[self.inference_features].drop(feature, axis=1).copy()
-            y_new_preds = self.get_prediction(X=X_new, p=p, treatment=treatment, y=y)
-            rss_new = np.sum(np.square(y - y_new_preds))
+            rss_new = np.sum(np.square(self._outcome_residual(X_new, treatment, y)))
             partial_rsqs.append(((rss_new - rss) / rss))
 
         partial_rsqs_df = pd.DataFrame([self.sensitivity_features, partial_rsqs]).T
