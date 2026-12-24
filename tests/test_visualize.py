@@ -293,6 +293,8 @@ def test_plot_tmle_ci_labels_each_model(generate_regression_data, kind):
     # One entry per model in column order, as without ci, then the chance level.
     labels = [text.get_text() for text in ax.get_legend().get_texts()]
     assert labels == ["model_b", "model_a", "Random"]
+
+
 def test_auuc_score_tmle_applies_normalize(generate_regression_data):
     df, inference_cols = _tmle_frame(generate_regression_data)
     kwargs = dict(inference_col=inference_cols, learner=LinearRegression())
