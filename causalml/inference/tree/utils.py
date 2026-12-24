@@ -62,15 +62,15 @@ def cat_group(dfx, kpix, n_group=10):
 
     Returns
     -------
-    The transformed categorical feature value list.
+    The transformed categorical feature value list. The input dataframe is not modified.
     """
-    if dfx[kpix].nunique() > n_group:
+    values = dfx[kpix]
+    if values.nunique() > n_group:
         # get the top categories
-        top = dfx[kpix].isin(dfx[kpix].value_counts().index[:n_group])
-        dfx.loc[~top, kpix] = "Other"
-        return dfx[kpix].values
-    else:
-        return dfx[kpix].values
+        top = values.isin(values.value_counts().index[:n_group])
+        # a pandas category column cannot take "Other" unless it is a category
+        values = values.astype(object).where(top, "Other")
+    return values.values
 
 
 def cat_transform(dfx, kpix, kpi1):

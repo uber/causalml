@@ -107,3 +107,12 @@ def test_gini_perfect_and_untied_predictions_unchanged():
     y = rng.normal(size=500)
     p = y + rng.normal(size=500)
     assert isclose(gini(y, p), 0.6518378939231072)
+
+
+def test_gini_constant_target_scores_zero():
+    # a constant target has nothing to rank; it must not read as a
+    # perfect score (or NaN when the constant is zero)
+    p = np.array([0.1, 0.9, 0.3, 0.7])
+    assert isclose(gini(np.ones(4), p), 0.0)
+    assert isclose(gini(np.zeros(4), p), 0.0)
+    assert isclose(gini(np.full(4, -2.0), p), 0.0)

@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
 
 from causalml.dataset import synthetic_data
@@ -273,6 +274,41 @@ def test_SensitivitySelectionBias_summary_ate():
     assert np.allclose(summary["ATE"], baseline.values[0])
 
 
+def test_SensitivitySelectionBias_alpha_range_without_zero():
+    # summary() used to read the baseline ATE off the alpha == 0 row, so an
+    # alpha_range without 0 raised IndexError.
+    np.random.seed(RANDOM_SEED)
+
+    y, X, treatment, tau, b, e = synthetic_data(
+        mode=1, n=1000, p=NUM_FEATURES, sigma=1.0
+    )
+
+    INFERENCE_FEATURES = ["feature_" + str(i) for i in range(NUM_FEATURES)]
+    df = pd.DataFrame(X, columns=INFERENCE_FEATURES)
+    df[TREATMENT_COL] = treatment
+    df[OUTCOME_COL] = y
+    df[SCORE_COL] = e
+
+    learner = BaseXLearner(LinearRegression())
+    expected_ate = learner.estimate_ate(X=X, treatment=treatment, y=y, p=e)[0][0]
+    args = (df, INFERENCE_FEATURES, SCORE_COL, TREATMENT_COL, OUTCOME_COL, learner)
+
+    summary = SensitivitySelectionBias(
+        *args, alpha_range=np.array([0.5, 1.0])
+    ).summary()
+
+    # Only the requested alphas are reported, each next to the unadjusted ATE.
+    assert len(summary) == 2
+    assert np.allclose(summary["ATE"], expected_ate)
+    assert not np.isclose(summary["New ATE"], expected_ate).any()
+
+    # sensitivity_analysis() forwards alpha_range to the same code.
+    analysis = Sensitivity(*args).sensitivity_analysis(
+        methods=["Selection Bias"], alpha_range=np.array([0.5, 1.0])
+    )
+    assert np.allclose(analysis["ATE"], expected_ate)
+
+
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
 @pytest.mark.parametrize("ci", [False, True])
 @pytest.mark.parametrize(
@@ -468,3 +504,92 @@ def test_SensitivityMSM_unsupported_learner():
         )
         with pytest.raises(NotImplementedError):
             sens.get_msm_bounds(gamma=[1.0, 2.0])
+
+
+def test_partial_rsqs_confounding():
+    sens_df = pd.DataFrame(
+        {"alpha": [-1.0, 0.0, 1.0], "rsqs": [0.5, 0.0, 0.5]},
+    )
+    bounds = SensitivitySelectionBias.partial_rsqs_confounding(sens_df, "x1", 0.5)
+    assert bounds == [-1.0, 1.0]
+
+
+def test_partial_rsqs_confounding_no_match_logs_message(caplog):
+    sens_df = pd.DataFrame(
+        {"alpha": [-1.0, 0.0, 1.0], "rsqs": [0.5, 0.0, 0.5]},
+    )
+    with caplog.at_level("INFO", logger="sensitivity"):
+        bounds = SensitivitySelectionBias.partial_rsqs_confounding(sens_df, "x1", 0.9)
+
+    assert bounds is None
+    # getMessage() raises TypeError if the log call has arguments without
+    # matching format placeholders.
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("Cannot find corresponding rsquare value" in m for m in messages)
+
+
+def _selection_bias_with_known_variances(shift=0.0, learner=None):
+    # y has a residual variance of 1 given the treatment and the features. The
+    # features explain a variance of 9, 1 and 0 of y.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(20000, 3))
+    treatment = rng.binomial(1, 0.5, size=len(X))
+    y = shift + 3 * X[:, 0] + X[:, 1] + 2 * treatment + rng.normal(size=len(X))
+
+    features = ["x0", "x1", "x2"]
+    df = pd.DataFrame(X, columns=features).assign(w=treatment, y=y, p=0.5)
+    return SensitivitySelectionBias(
+        df,
+        features,
+        p_col="p",
+        treatment_col="w",
+        outcome_col="y",
+        learner=learner or BaseTLearner(LinearRegression()),
+        alpha_range=np.array([0.0, 1.0]),
+    ).causalsens()
+
+
+@pytest.mark.parametrize("learner_class", [BaseTLearner, BaseXLearner])
+def test_SensitivitySelectionBias_rsqs_use_the_outcome_residual(learner_class):
+    sens_df, partial_rsqs_df = _selection_bias_with_known_variances(
+        learner=learner_class(LinearRegression())
+    )
+
+    # alpha^2 * var(treatment) / residual variance = 0.25 at alpha = 1
+    np.testing.assert_allclose(sens_df["rsqs"], [0.0, 0.25], atol=0.02)
+    np.testing.assert_allclose(
+        partial_rsqs_df["partial_rsqs"].astype(float), [9, 1, 0], atol=0.4
+    )
+
+
+def test_SensitivitySelectionBias_partial_rsqs_ignore_the_outcome_level():
+    _, partial_rsqs_df = _selection_bias_with_known_variances()
+    _, shifted_df = _selection_bias_with_known_variances(shift=100.0)
+
+    np.testing.assert_allclose(
+        shifted_df["partial_rsqs"].astype(float),
+        partial_rsqs_df["partial_rsqs"].astype(float),
+        atol=1e-8,
+    )
+
+
+def test_SensitivitySelectionBias_accepts_missing_feature_values():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(500, 2))
+    treatment = rng.binomial(1, 0.5, size=len(X))
+    y = X[:, 0] + treatment + rng.normal(size=len(X))
+    X[:20, 0] = np.nan
+    df = pd.DataFrame(X, columns=["x0", "x1"]).assign(w=treatment, y=y, p=0.5)
+
+    sens_df, partial_rsqs_df = SensitivitySelectionBias(
+        df,
+        ["x0", "x1"],
+        p_col="p",
+        treatment_col="w",
+        outcome_col="y",
+        learner=BaseTLearner(HistGradientBoostingRegressor(max_iter=5)),
+        alpha_range=np.array([0.0, 1.0]),
+    ).causalsens()
+
+    assert sens_df["rsqs"].notna().all()
+    assert partial_rsqs_df["partial_rsqs"].notna().all()

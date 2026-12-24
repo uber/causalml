@@ -1,10 +1,12 @@
 import inspect
 
 import numpy as np
+import pandas as pd
+import pytest
 
 from causalml.inference.meta.utils import get_weighted_variance
 from causalml.inference.tree import CausalTreeRegressor
-from causalml.inference.tree.utils import cat_continuous, cv_fold_index, timeit
+from causalml.inference.tree.utils import cat_continuous, cat_group, cv_fold_index, timeit
 
 
 def test_weighted_variance():
@@ -99,3 +101,21 @@ def test_cv_fold_index_partitions_samples_and_is_reproducible():
     assert sorted(np.concatenate(folds)) == list(range(n))
     assert np.array_equal(folds[2], cv_fold_index(n=n, i=2, k=k))
     assert not np.array_equal(folds[2], cv_fold_index(n=n, i=2, k=k, random_seed=1))
+
+
+@pytest.mark.parametrize("as_category", [False, True])
+def test_cat_group_keeps_top_categories_and_leaves_input_unchanged(as_category):
+    values = ["a"] * 5 + ["b"] * 4 + ["c"] * 3 + ["d"] * 2 + ["e"]
+    dfx = pd.DataFrame({"x": pd.Categorical(values) if as_category else values})
+    original = dfx.copy()
+
+    grouped = cat_group(dfx, "x", n_group=3)
+
+    assert list(grouped) == ["a"] * 5 + ["b"] * 4 + ["c"] * 3 + ["Other"] * 3
+    pd.testing.assert_frame_equal(dfx, original)
+
+
+def test_cat_group_returns_values_when_within_n_group():
+    dfx = pd.DataFrame({"x": ["a", "b", "a", "c"]})
+
+    assert list(cat_group(dfx, "x", n_group=3)) == ["a", "b", "a", "c"]

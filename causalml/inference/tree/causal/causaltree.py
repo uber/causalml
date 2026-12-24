@@ -3,9 +3,11 @@ from typing import Union
 
 import tqdm
 import numpy as np
+import pandas as pd
 from numpy import float32 as DTYPE
 
 from pathos.pools import ProcessPool as PPool
+from scipy.sparse import issparse
 from scipy.stats import norm, ttest_ind
 from sklearn.base import RegressorMixin
 from sklearn.model_selection import StratifiedKFold, train_test_split
@@ -17,7 +19,7 @@ from causalml.inference.serialization import SerializableLearner
 
 from ._tree import BaseCausalDecisionTree
 from .._tree._tree import Tree, _build_pruned_tree_ccp, ccp_pruning_path
-from ..utils import _check_fraction, get_tree_leaves_mask, timeit
+from ..utils import _check_fraction, timeit
 
 logger = logging.getLogger("causalml")
 
@@ -902,27 +904,26 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         """
         check_is_fitted(self)
 
-        self.is_leaves = get_tree_leaves_mask(self)
-        groups = np.unique(treatment)
-        groups_cnt = {
-            idx: {group: 0 for group in groups}
-            for idx in np.array(range(self.tree_.node_count))
-        }
-        node_indicators = self.tree_.decision_path(X.astype(np.float32))
-
-        for sample_id in range(X.shape[0]):
-            nodes_path = node_indicators.indices[
-                node_indicators.indptr[sample_id] : node_indicators.indptr[
-                    sample_id + 1
-                ]
-            ]
-
-            if self.groups_cnt_mode == "leaves":
-                groups_cnt[nodes_path[-1]][treatment[sample_id]] += 1
-            elif self.groups_cnt_mode == "nodes":
-                for node_id in nodes_path:
-                    groups_cnt[node_id][treatment[sample_id]] += 1
-        return groups_cnt
+        left = self.tree_.children_left
+        self.is_leaves = left == -1
+        ids, groups = pd.factorize(np.ravel(treatment), sort=True)
+        if len(ids) != X.shape[0] or (ids < 0).any():
+            raise ValueError("Expected one non-missing treatment per sample.")
+        n, k = self.tree_.node_count, len(groups)
+        if self.groups_cnt_mode not in ("leaves", "nodes"):
+            return {i: dict.fromkeys(groups, 0) for i in range(n)}
+        Xf = X.astype(DTYPE, copy=False) if issparse(X) else np.asarray(X, dtype=DTYPE)
+        if isinstance(Xf, np.ndarray) and Xf.size and np.isnan(Xf.max()):
+            path = self.tree_.decision_path(Xf)
+            leaves = path.indices[path.indptr[1:] - 1]
+        else:
+            leaves = self.tree_.apply(Xf)
+        counts = np.bincount(leaves * k + ids, minlength=n * k).reshape(n, k)
+        if self.groups_cnt_mode == "nodes":
+            right = self.tree_.children_right
+            for i in np.flatnonzero(left != -1)[::-1]:
+                counts[i] = counts[left[i]] + counts[right[i]]
+        return {i: dict(zip(groups, row.tolist())) for i, row in enumerate(counts)}
 
     def _compute_node_pvalues(
         self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray

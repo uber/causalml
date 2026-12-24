@@ -26,7 +26,8 @@ from ._criterion cimport RegressionCriterion
 cdef int32_t CONTROL_GROUP_IDX
 
 cdef class NodeState:
-    cdef public vector[float64_t] count_1d      
+    cdef public vector[float64_t] count_1d
+    cdef public vector[float64_t] w_count_1d
     cdef public vector[float64_t] y_sum_1d
     cdef public vector[float64_t] y_sq_sum_1d
     cdef public int32_t control_idx
@@ -38,7 +39,11 @@ cdef class NodeState:
     """
     NodeState cython class tracks statistics of a control group and multiple test groups 
     
-    count_1d:       vector[float64_t],    the number of observations for a particular group
+    count_1d:       vector[float64_t],    the number of observations with a positive weight in a
+                                          particular group (used for the minimum-size rules)
+    w_count_1d:     vector[float64_t],    the sum of sample weights for a particular group (the
+                                          denominator of every group mean, variance and size
+                                          that enters a split score or a leaf value)
     y_sum_1d:       vector[float64_t],    the sum of y-s for a particular group
     y_sq_sum_1d:    vector[float64_t],    the sum of squared y-s for a particular group
     control_idx:    int32_t,              control group index
@@ -52,7 +57,7 @@ cdef class NodeState:
     cdef int32_t update_counters(self) except -1 nogil
     cdef int32_t copy_from_state(self, NodeState state) except -1 nogil
     cdef int32_t set_difference(self, NodeState a, NodeState b) except -1 nogil
-    cdef int32_t increment_count(self, int32_t group_idx, float64_t value) except -1 nogil
+    cdef int32_t increment_count(self, int32_t group_idx, float64_t count, float64_t weight) except -1 nogil
     cdef int32_t increment_y_sum(self, int32_t group_idx, float64_t value) except -1 nogil
     cdef int32_t increment_y_sq_sum(self, int32_t group_idx, float64_t value) except -1 nogil
     cdef float64_t outcome_mean(self, int32_t group_idx) noexcept nogil

@@ -14,6 +14,9 @@ import statsmodels.api as sm
 from scipy import stats
 from sklearn.impute import SimpleImputer
 
+_DIVERGENCE_METHODS = ("KL", "ED", "Chi")
+_ALL_METHODS = ("F", "LR") + _DIVERGENCE_METHODS
+
 
 def _check_binary_outcome(y, y_name="y"):
     """Validate that an outcome column is binary (values in ``{0, 1}``).
@@ -260,7 +263,7 @@ class FilterSelect:
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
             treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
-            feature_name (string): feature name, as one column in the data DataFrame
+            features (list of string): list of feature names, that are columns in the data DataFrame
             y_name (string): name of the outcome variable
             order (int): the order of feature to be evaluated with the treatment effect, order takes 3 values: 1,2,3.
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
@@ -481,7 +484,6 @@ class FilterSelect:
 
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
-            treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
             feature_name (string): feature name, as one column in the data DataFrame
             y_name (string): name of the outcome variable
             method (string, optional, default = 'KL'): taking one of the following values {'F', 'LR', 'KL', 'ED', 'Chi'}
@@ -511,6 +513,10 @@ class FilterSelect:
             evaluationFunction = self._evaluate_ED
         elif method == "Chi":
             evaluationFunction = self._evaluate_Chi
+        else:
+            raise ValueError(
+                "method must be one of {}, got {!r}".format(_DIVERGENCE_METHODS, method)
+            )
 
         totalSize = len(data.index)
 
@@ -581,7 +587,6 @@ class FilterSelect:
 
         Args:
             data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
-            treatment_indicator (string): the column name for binary indicator of treatment (1) or control (0)
             features (list of string): list of feature names, that are columns in the data DataFrame
             y_name (string): name of the outcome variable
             method (string, optional, default = 'KL'): taking one of the following values {'F', 'LR', 'KL', 'ED', 'Chi'}
@@ -603,6 +608,12 @@ class FilterSelect:
             all_result : pd.DataFrame
                 a data frame containing the feature importance statistics
         """
+
+        if method not in _DIVERGENCE_METHODS:
+            raise ValueError(
+                "method must be one of {}, got {!r}. Use filter_F or filter_LR for "
+                "the F and LR methods.".format(_DIVERGENCE_METHODS, method)
+            )
 
         _check_binary_outcome(data[y_name], y_name)
 
@@ -671,6 +682,11 @@ class FilterSelect:
             all_result : pd.DataFrame
                 a data frame with following columns: ['method', 'feature', 'rank', 'score', 'p_value', 'misc']
         """
+
+        if method not in _ALL_METHODS:
+            raise ValueError(
+                "method must be one of {}, got {!r}".format(_ALL_METHODS, method)
+            )
 
         if method == "F":
             data = data[

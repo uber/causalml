@@ -434,7 +434,7 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
                     "Sum of y is not strictly positive which "
                     "is necessary for Poisson regression."
                 )
-        groups = np.unique(treatment).astype(int).size
+        groups = np.unique(treatment).size
         self.n_outputs_ = groups - 1
         self.max_outputs_ = self.n_outputs_ + groups
         if _SKLEARN_GE_19:
