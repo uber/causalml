@@ -1867,6 +1867,21 @@ def _x_learner_and_data(kind, seed, n=1000, strength=1.5):
 
 
 @pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_pretrain_uses_propensities_for_evaluation_rows(kind):
+    learner, X, treatment, y, _ = _x_learner_and_data(kind, RANDOM_SEED)
+    # Use different effect models so the propensity affects their weighted average.
+    learner.control_effect_learner = DecisionTreeRegressor(max_depth=1, random_state=42)
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    for rows in (slice(None, None, -1), slice(None, None, 2)):
+        args = dict(X=X[rows], treatment=treatment[rows], y=y[rows], pretrain=True)
+        expected = learner.estimate_ate(**args, p=learner.propensity[1][rows])
+        actual = learner.estimate_ate(**args)
+        np.testing.assert_allclose(actual, expected)
+        np.testing.assert_allclose(actual[0], learner.predict(X[rows]).mean(axis=0))
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
 def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
     """After fit() with p there is no propensity model, so predict() and
     estimate_ate(pretrain=True) without p raise a ValueError."""
