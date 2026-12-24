@@ -482,3 +482,22 @@ def test_match_optimizer_named_index_matches_unnamed_index():
     named_matched = MatchOptimizer(**optimizer_kwargs).search_best_match(named_df)
 
     pd.testing.assert_frame_equal(named_matched, unnamed_matched, check_names=False)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_zero_caliper_keeps_only_exact_matches(replace):
+    df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.5, 0.8, 0.5, 0.9]})
+    matcher = NearestNeighborMatch(replace=replace, caliper=0)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    assert matched.index.tolist() == [0, 2]
+    assert matcher.matched_indexes_.values.tolist() == [[0, 2]]
+
+
+def test_zero_caliper_rejects_near_match_with_replacement():
+    df = pd.DataFrame({"w": [1, 0, 0], "score": [0.5, 0.5 + 1e-9, 0.9]})
+    matcher = NearestNeighborMatch(replace=True, caliper=0)
+
+    assert matcher.match(df, "w", ["score"]).empty
+    assert matcher.matched_indexes_.empty
