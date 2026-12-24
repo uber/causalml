@@ -84,7 +84,8 @@ class Explainer:
         Checks for multiple conditions:
             - method is valid
             - X, tau, and classes are specified
-            - model_tau has feature_importances_ after fitting
+            - model_tau has feature_importances_ after fitting, unless method is permutation, which works with any
+              estimator
         """
         assert self.method in VALID_METHODS, "Current supported methods: {}".format(
             ", ".join(VALID_METHODS)
@@ -93,6 +94,9 @@ class Explainer:
         assert all(
             obj is not None for obj in (self.X, self.tau, self.classes)
         ), "X, tau, and classes must be provided."
+
+        if self.method == "permutation":
+            return
 
         model_test = deepcopy(self.model_tau)
         model_test.fit(

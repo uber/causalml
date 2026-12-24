@@ -345,12 +345,13 @@ def get_tmlegain(
     n_segment=5,
     cv=None,
     ci=False,
+    normalize=False,
 ):
     """Get TMLE based average uplifts of model estimates of segments.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
-        inferenece_col (list of str): a list of columns that used in learner for inference
+        inference_col (list of str): a list of columns that used in learner for inference
         learner (optional): a model used by TMLE to estimate the outcome
         outcome_col (str, optional): the column name for the actual outcome
         treatment_col (str, optional): the column name for the treatment indicator (0 or 1)
@@ -358,6 +359,7 @@ def get_tmlegain(
         n_segment (int, optional): number of segment that TMLE will estimated for each
         cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object
         ci (bool, optional): whether return confidence intervals for ATE or not
+        normalize (bool, optional): whether to normalize the y-axis to 1 or not
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates based of TMLE
     """
@@ -442,6 +444,10 @@ def get_tmlegain(
 
     lift.index = lift.index / n_segment
 
+    if normalize:
+        # One scale for every column, so the LB/UB bands stay around their curve.
+        lift = lift / np.abs(ate_all[0])
+
     return lift
 
 
@@ -461,7 +467,7 @@ def get_tmleqini(
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
-        inferenece_col (list of str): a list of columns that used in learner for inference
+        inference_col (list of str): a list of columns that used in learner for inference
         learner(optional): a model used by TMLE to estimate the outcome
         outcome_col (str, optional): the column name for the actual outcome
         treatment_col (str, optional): the column name for the treatment indicator (0 or 1)
@@ -680,7 +686,6 @@ def plot_qini(
         normalize (bool, optional): whether to normalize the y-axis to 1 or not
         random_seed (int, optional): deprecated
         n (int, optional): the number of samples to be used for plotting
-        ci (bool, optional): whether return confidence intervals for ATE or not
     """
 
     ax = plot(
@@ -715,7 +720,7 @@ def plot_tmlegain(
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
-        inferenece_col (list of str): a list of columns that used in learner for inference
+        inference_col (list of str): a list of columns that used in learner for inference
         learner (optional): a model used by TMLE to estimate the outcome
         outcome_col (str, optional): the column name for the actual outcome
         treatment_col (str, optional): the column name for the treatment indicator (0 or 1)
@@ -757,7 +762,7 @@ def plot_tmleqini(
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
-        inferenece_col (list of str): a list of columns that used in learner for inference
+        inference_col (list of str): a list of columns that used in learner for inference
         learner (optional): a model used by TMLE to estimate the outcome
         outcome_col (str, optional): the column name for the actual outcome
         treatment_col (str, optional): the column name for the treatment indicator (0 or 1)
@@ -852,7 +857,12 @@ def auuc_score(
                 "interval, or use plot_tmlegain(ci=True) for the TMLE path."
             )
         cumgain = get_tmlegain(
-            df, outcome_col=outcome_col, treatment_col=treatment_col, *args, **kwarg
+            df,
+            outcome_col=outcome_col,
+            treatment_col=treatment_col,
+            normalize=normalize,
+            *args,
+            **kwarg,
         )
     point = cumgain.sum() / cumgain.shape[0]
 
