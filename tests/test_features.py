@@ -43,6 +43,18 @@ def test_load_data_all_numeric_features():
     np.testing.assert_array_equal(features, df.values)
 
 
+def test_load_data_converts_boolean_columns():
+    # Writing integers into a bool column through .loc raises on pandas 3.
+    df = pd.DataFrame(
+        {"num": [1.5, 2.0, 3.0], "flag": [True, False, True], "cat": ["x", "y", "x"]}
+    )
+
+    features = load_data(df, ["num", "flag", "cat"])
+
+    np.testing.assert_array_equal(features[:, :2], [[1.5, 1], [2.0, 0], [3.0, 1]])
+    assert df["flag"].dtype == bool
+
+
 def test_load_data_categorical_column_that_encodes_to_nothing():
     # A single-valued categorical column maps entirely to label 0, which
     # _transform_col drops, so the encoder produces nothing and used to assert.
