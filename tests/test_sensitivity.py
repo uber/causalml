@@ -274,6 +274,41 @@ def test_SensitivitySelectionBias_summary_ate():
     assert np.allclose(summary["ATE"], baseline.values[0])
 
 
+def test_SensitivitySelectionBias_alpha_range_without_zero():
+    # summary() used to read the baseline ATE off the alpha == 0 row, so an
+    # alpha_range without 0 raised IndexError.
+    np.random.seed(RANDOM_SEED)
+
+    y, X, treatment, tau, b, e = synthetic_data(
+        mode=1, n=1000, p=NUM_FEATURES, sigma=1.0
+    )
+
+    INFERENCE_FEATURES = ["feature_" + str(i) for i in range(NUM_FEATURES)]
+    df = pd.DataFrame(X, columns=INFERENCE_FEATURES)
+    df[TREATMENT_COL] = treatment
+    df[OUTCOME_COL] = y
+    df[SCORE_COL] = e
+
+    learner = BaseXLearner(LinearRegression())
+    expected_ate = learner.estimate_ate(X=X, treatment=treatment, y=y, p=e)[0][0]
+    args = (df, INFERENCE_FEATURES, SCORE_COL, TREATMENT_COL, OUTCOME_COL, learner)
+
+    summary = SensitivitySelectionBias(
+        *args, alpha_range=np.array([0.5, 1.0])
+    ).summary()
+
+    # Only the requested alphas are reported, each next to the unadjusted ATE.
+    assert len(summary) == 2
+    assert np.allclose(summary["ATE"], expected_ate)
+    assert not np.isclose(summary["New ATE"], expected_ate).any()
+
+    # sensitivity_analysis() forwards alpha_range to the same code.
+    analysis = Sensitivity(*args).sensitivity_analysis(
+        methods=["Selection Bias"], alpha_range=np.array([0.5, 1.0])
+    )
+    assert np.allclose(analysis["ATE"], expected_ate)
+
+
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
 @pytest.mark.parametrize("ci", [False, True])
 @pytest.mark.parametrize(

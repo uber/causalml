@@ -586,9 +586,19 @@ class SensitivitySelectionBias(Sensitivity):
         sensitivity_summary["Method"] = sensitivity_summary[
             "Method"
         ] + sensitivity_summary["rsqs"].round(5).astype(str)
-        sensitivity_summary["ATE"] = sensitivity_summary.loc[
-            sensitivity_summary.alpha == 0, "New ATE"
-        ].values[0]
+        baseline = sensitivity_summary.loc[sensitivity_summary.alpha == 0, "New ATE"]
+        if baseline.empty:
+            # A user-supplied alpha_range does not have to include 0, so
+            # estimate the ATE without confounding adjustment directly.
+            ate, _, _ = self.get_ate_ci(
+                X=self.df[self.inference_features].values,
+                p=self.df[self.p_col].values,
+                treatment=self.df[self.treatment_col].values,
+                y=self.df[self.outcome_col].values,
+            )
+        else:
+            ate = baseline.values[0]
+        sensitivity_summary["ATE"] = ate
         return sensitivity_summary[SUMMARY_COLS]
 
     @staticmethod
