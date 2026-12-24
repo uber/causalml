@@ -6,7 +6,12 @@ import pytest
 
 from causalml.inference.meta.utils import get_weighted_variance
 from causalml.inference.tree import CausalTreeRegressor
-from causalml.inference.tree.utils import cat_continuous, cat_group, cv_fold_index, timeit
+from causalml.inference.tree.utils import (
+    cat_continuous,
+    cat_group,
+    cv_fold_index,
+    timeit,
+)
 
 
 def test_weighted_variance():
