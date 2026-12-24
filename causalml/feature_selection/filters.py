@@ -496,7 +496,8 @@ class FilterSelect:
                 the DataFrame, which contains the treatment and control assignment label
             control_group (string, optional, default = 'control'): name for control group, value in the experiment
                 group column
-            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the following
                 strategy values {'mean', 'median', 'most_frequent', None}. If Value is None and null is present then
                 exception will be raised
@@ -534,8 +535,12 @@ class FilterSelect:
                 "provided.".format(feature_name)
             )
 
-        # drop duplicate edges in pq.cut result to avoid issues
-        x_bin = pd.qcut(x, n_bins, labels=False, duplicates="drop")
+        # qcut puts the two lowest edges in one bin, so a feature with few values
+        # would lose a split, and a binary feature its only one
+        values, x_bin = np.unique(x, return_inverse=True)
+        if len(values) > n_bins:
+            # drop duplicate edges in pq.cut result to avoid issues
+            x_bin = pd.qcut(x, n_bins, labels=False, duplicates="drop")
 
         d_children = 0
 
@@ -599,7 +604,8 @@ class FilterSelect:
                 the DataFrame, which contains the treatment and control assignment label
             control_group (string, optional, default = 'control'): name for control group, value in the experiment
                 group column
-            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the followin
                 strategy values {'mean', 'median', 'most_frequent', None}. If Value is None and null is present then
                 exception will be raised
@@ -668,7 +674,8 @@ class FilterSelect:
                 and control assignment label
             control_group (string): name for control group, value in the experiment group column
             treatment_group (string): name for treatment group, value in the experiment group column
-            n_bins (int, optional): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the following
                 strategy values {'mean', 'median', 'most_frequent', None}. If value is None and null is present then
                 exception will be raised
