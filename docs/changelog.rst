@@ -16,6 +16,9 @@ Bug Fixes
   and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
   XGBoost no longer fail on such a DataFrame. The treatment column is named ``_w`` (as with
   Polars), or the next unused negative integer if the column labels are not strings (#1125).
+* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
+  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
+  ``get_tmleqini`` (#1149).
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
 * ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
@@ -24,9 +27,8 @@ Bug Fixes
   confounding the interval is wider and its coverage is close to nominal, also with an
   overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
   pass ``p``.
-* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
-  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
-  ``get_tmleqini`` (#1149).
+* ``PolicyLearner`` creates its default outcome and policy models per instance. They were
+  shared, so fitting a second learner replaced the policy of the first.
 * The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
   imported with.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
