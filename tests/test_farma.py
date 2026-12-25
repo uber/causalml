@@ -47,6 +47,26 @@ class TestFarma(unittest.TestCase):
         s = fit(balanced(shift=0.0), seed=23)
         np.testing.assert_allclose([s.nde, s.nie, s.te], [4, 0, 4], atol=1e-12)
 
+    def test_nonzero_baseline_with_treatment_interaction(self):
+        # In split order, each pair has opposite mediator errors. The extra
+        # row has zero error. The two folds and treatment arms have different
+        # baseline means, while the mean over all 17 rows is 4.
+        a = np.r_[0, np.tile(np.repeat([0, 1], 4), 2)]
+        x = np.r_[4, np.repeat([1, 3, 3, 5, 3, 5, 5, 7], 2)]
+        m = 1 + x + 2 * a + np.r_[0, np.tile([-1, 1], 8)]
+        y = x + 3 * a + a * x + (1 + a) * m
+        order = np.argsort(np.random.default_rng(23).permutation(len(a)))
+        data = x[order, None], y[order], a[order], m[order, None]
+
+        # The conditional means are 1 + 2x, 5 + 4x and 9 + 4x.
+        for batch in (None, 3):
+            with self.subTest(batch=batch):
+                s = fit(data, seed=23, batch=batch)
+                np.testing.assert_allclose(
+                    [s.theta00, s.theta10, s.theta11], [9, 21, 25]
+                )
+                np.testing.assert_allclose([s.nde, s.nie, s.te], [12, 4, 16])
+
     def test_batched_keeps_weak_independent_direction(self):
         X, y, a, M = balanced()
         # The second singular value is resolvable by SVD, but its square
@@ -92,12 +112,18 @@ class TestFarma(unittest.TestCase):
         X = x @ rng.normal(size=(2, 140))
         M = m @ rng.normal(size=(2, 180))
         s = fit((X, y, a, M), seed=17, k=2, r=2)
-        np.testing.assert_allclose([s.nde, s.nie, s.te], [-2, 4, 2], atol=1e-11)
+        # At baseline x the direct effect is -2 + x[0] + x[1].
+        nde = -2 + x.sum(axis=1).mean()
+        np.testing.assert_allclose([s.nde, s.nie, s.te], [nde, 4, nde + 4], atol=1e-11)
 
-    def test_projection_basis_excludes_regression_rows(self):
-        panel = np.array([[-1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [3.0, 1e6], [5.0, -1e6]])
-        scores = _project(panel, np.arange(3), np.arange(3, 5), 1, "X", None)
-        np.testing.assert_allclose(abs(scores[:, 0]), np.array([3, 5]) / np.sqrt(2))
+    def test_projection_center_and_basis_exclude_regression_rows(self):
+        panel = np.array([[1.0, 0.0], [3.0, 0.0], [2.0, 0.0], [3.0, 1e6], [5.0, -1e6]])
+        for batch in (None, 2):
+            with self.subTest(batch=batch):
+                scores = _project(panel, np.arange(3), np.arange(3, 5), 1, "X", batch)
+                np.testing.assert_allclose(
+                    abs(scores[:, 0]), np.array([1, 3]) / np.sqrt(2)
+                )
 
     def test_repeatable_without_modifying_inputs(self):
         data = balanced()

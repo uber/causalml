@@ -64,14 +64,14 @@ def _svd_directions(data, rank, name, rtol):
 
 
 def _directions(panel, train, rank, name, batch_size):
+    """Learn the projection basis and center from the training fold only."""
     width = panel.shape[1]
     rtol = np.finfo(float).eps * max(len(train), width)
-    # Center only for learning directions. Projecting centered evaluation
-    # rows would change the intercepts used for the mediation contrasts.
     if batch_size is None:
         data = panel[train].astype(float, copy=False)
-        data -= data.mean(axis=0)
-        return _svd_directions(data, rank, name, rtol)
+        mean = data.mean(axis=0)
+        data -= mean
+        return _svd_directions(data, rank, name, rtol), mean
 
     # Merge centered cross-products for tall panels. Memory for the scatter
     # matrix grows quadratically in the number of columns.
@@ -88,7 +88,7 @@ def _directions(panel, train, rank, name, batch_size):
         mean += weight * delta
     values, vectors = np.linalg.eigh(scatter)
     if values[-rank] > rtol * values[-1]:
-        return vectors[:, -rank:]
+        return vectors[:, -rank:], mean
 
     # Scatter eigenvalues are squared singular values. Near roundoff they
     # cannot distinguish weak directions from rank deficiency. Block QR
@@ -97,17 +97,19 @@ def _directions(panel, train, rank, name, batch_size):
     for start in range(0, len(train), batch_size):
         rows = panel[train[start : start + batch_size]].astype(float, copy=False)
         r = np.linalg.qr(np.vstack((r, rows - mean)), mode="r")
-    return _svd_directions(r, rank, name, rtol)
+    return _svd_directions(r, rank, name, rtol), mean
 
 
 def _project(panel, train, evaluate, rank, name, batch_size):
-    basis = _directions(panel, train, rank, name, batch_size)
+    basis, mean = _directions(panel, train, rank, name, batch_size)
     basis = basis / np.sqrt(panel.shape[1])
     scores = np.empty((len(evaluate), rank))
     step = batch_size or len(evaluate)
     for start in range(0, len(evaluate), step):
         sl = slice(start, start + step)
-        scores[sl] = panel[evaluate[sl]] @ basis
+        rows = panel[evaluate[sl]].astype(float, copy=False)
+        rows -= mean
+        scores[sl] = rows @ basis
     return scores
 
 
@@ -126,11 +128,16 @@ def _fold(fx, fm, a, y):
         rows = a == arm
         coef.append(_ols(full[rows], y[rows], arm))
 
+    # For linear models, evaluating at the mean baseline is equivalent to
+    # averaging predictions over every row of this fold, across both arms.
+    mean_baseline = baseline.mean(axis=0)
+
     def mean(outcome_arm, mediator_arm):
         rows = a == mediator_arm
+        beta = coef[outcome_arm][: baseline.shape[1]]
         gamma = coef[outcome_arm][baseline.shape[1] :]
-        intercept = _ols(baseline[rows], fm[rows] @ gamma, mediator_arm)[0]
-        return coef[outcome_arm][0] + intercept
+        med_coef = _ols(baseline[rows], fm[rows] @ gamma, mediator_arm)
+        return mean_baseline @ (beta + med_coef)
 
     return np.array([mean(0, 0), mean(1, 0), mean(1, 1)])
 
@@ -140,10 +147,13 @@ def estimate_farma(
 ):
     """Estimate joint natural effects by two-fold factor-adjusted regression.
 
-    This implements Algorithms 1 and 2 of Yadav, Bo, Ghassami and Mukherjee
-    (2026), `Causal Mediation Analysis with High-Dimensional Surrogates
-    <https://arxiv.org/abs/2611.03167>`_. Each half supplies the projection
-    directions for the other half's arm-specific linear regressions.
+    This experimental estimator builds on Algorithms 1 and 2 of Yadav,
+    Bo, Ghassami and Mukherjee (2026),
+    `Causal Mediation Analysis with High-Dimensional Surrogates
+    <https://arxiv.org/abs/2611.03167>`_. Each half supplies the panel means
+    and projection directions for the other half's arm-specific linear
+    regressions. Counterfactual predictions are averaged over the observed
+    baseline distribution, giving each observation equal weight.
 
     Args:
         X (array-like): Baseline proxies of shape (n_samples, n_features).
@@ -169,8 +179,9 @@ def estimate_farma(
         ``nde``, ``nie`` and ``te``, respectively.
 
     Notes:
-        The proxy model assumes mean-zero baseline factors, linear measurement
-        and structural equations, and adequate recovery of the latent factors.
+        The proxy model assumes linear measurement and structural equations
+        and adequate recovery of the latent factors. Baseline proxies do not
+        need to be centered in advance.
         Identification from proxies is approximate. Interpreting these
         contrasts causally also requires consistency, overlap and sequential
         exchangeability, including a cross-world assumption. Random treatment
@@ -224,12 +235,12 @@ def estimate_farma(
             idx.sort()
         if min(np.sum(a[idx] == arm) for arm in (0, 1)) < 1 + rank_x + rank_m:
             raise ValueError("Too few observations per arm in a regression fold.")
-    estimates = []
+    means = np.zeros(3)
     for train, evaluate in ((left, right), (right, left)):
         fx = _project(x, train, evaluate, rank_x, "X", batch_size)
         fm = _project(m, train, evaluate, rank_m, "mediator", batch_size)
-        estimates.append(_fold(fx, fm, a[evaluate], y[evaluate]))
-    means = np.mean(estimates, axis=0)
+        means += len(evaluate) * _fold(fx, fm, a[evaluate], y[evaluate])
+    means /= len(a)
     if not np.isfinite(means).all():
         raise FloatingPointError("Nonfinite estimated means. Check input scaling.")
     return MediationEffects(*map(float, means))
