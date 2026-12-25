@@ -106,11 +106,8 @@ class PolicyLearner:
                 treatment_pred=w_test,
                 p_model=self.model_w,
                 calibrate_p=self.calibration,
+                clip_bounds=self.clip_bounds,
             )
-
-        self._w_pred = np.clip(
-            self._w_pred, a_min=self.clip_bounds[0], a_max=self.clip_bounds[1]
-        )
 
     def fit(self, X, treatment, y, p=None, dhat=None):
         """Fit the treatment assignment policy learner.
