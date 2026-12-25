@@ -57,6 +57,11 @@ Bug Fixes
   estimates matched the plain difference between treated and untreated units. Estimates change.
   The ATE standard error is also divided by the square root of the sample size, and it is no
   longer too small or ``NaN`` when the outcome model is biased (#1159).
+* ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
+  fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
+  land in both halves of the honest split, so about 40% of the estimation rows also took
+  part in choosing the splits, which could bias uplift estimates. The predictions of these
+  forests change (#1173).
 
 0.18.0 (Oct 2026)
 -----------------

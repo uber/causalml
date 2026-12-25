@@ -22,6 +22,7 @@ from sklearn.model_selection import train_test_split
 
 from causalml.dataset import make_uplift_classification
 from causalml.inference.tree import uplift_tree_plot, uplift_tree_string
+from causalml.inference.tree._uplift._tree import BaseUpliftDecisionTree
 from causalml.inference.tree._uplift.uplifttree import (
     UpliftTreeClassifier,
     _KernelUpliftTreeClassifier,
@@ -563,6 +564,66 @@ def test_kernel_uplift_forest_backend_determinism_and_auuc(
         normalize=True,
     )
     assert auuc["uplift_tree"] > 0.5
+
+
+@pytest.mark.parametrize("criterion, honesty", [("KL", True), ("IDDP", False)])
+def test_kernel_uplift_forest_honest_halves_share_no_row(
+    monkeypatch, criterion, honesty
+):
+    """No row may both grow an honest tree and estimate its leaves (#1173)."""
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    row_ids = np.arange(len(X))
+    X = np.column_stack([X, row_ids])  # the last feature identifies the row
+    structure, estimation = [], []
+    grow = BaseUpliftDecisionTree.fit
+    reestimate = _KernelUpliftTreeClassifier._honest_reestimate
+
+    def record_grow(self, X, y, **kwargs):
+        structure.append(X[:, -1])
+        return grow(self, X, y, **kwargs)
+
+    def record_reestimate(self, X_est, y_est, **kwargs):
+        estimation.append(X_est[:, -1])
+        return reestimate(self, X_est, y_est, **kwargs)
+
+    monkeypatch.setattr(BaseUpliftDecisionTree, "fit", record_grow)
+    monkeypatch.setattr(
+        _KernelUpliftTreeClassifier, "_honest_reestimate", record_reestimate
+    )
+    forest = _KernelUpliftRandomForestClassifier(
+        control_name=CONTROL_NAME,
+        n_estimators=5,
+        criterion=criterion,
+        honesty=honesty,
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    assert len(structure) == len(estimation) == 5
+    for halves in zip(structure, estimation):
+        assert np.intersect1d(*halves).size == 0
+        np.testing.assert_array_equal(np.sort(np.concatenate(halves)), row_ids)
+    assert len({np.sort(rows).tobytes() for rows in estimation}) == 5
+
+    # A shuffle before the split would repeat its permutation, as both use one seed.
+    clone(forest.estimators_[0]).fit(X=X, treatment=treatment, y=y)
+    np.testing.assert_array_equal(structure[0], structure[5])
+
+
+def test_kernel_uplift_honest_reestimate_group_without_rows():
+    """A group with no estimation rows gets a rate of 0 instead of an error."""
+    X, treatment, y = _make_binary_feature_data()
+    tree = _KernelUpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=2, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    y_2dim = _group_outcome_matrix(tree, treatment, y.astype(np.float64))
+    y_2dim[:, 1] = np.nan
+
+    tree._honest_reestimate(X, y_2dim)
+
+    is_leaf = tree.tree_.children_left == -1
+    assert (tree.tree_.value[is_leaf, 1, 0] == 0.0).all()
+    assert (tree.tree_.value[is_leaf, 0, 0] > 0.0).all()
 
 
 def test_kernel_uplift_forest_full_output():
