@@ -28,6 +28,10 @@ Bug Fixes
   shared, so fitting a second learner replaced the policy of the first.
 * The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
   imported with.
+* ``CausalTreeRegressor`` and ``CausalRandomForestRegressor`` with
+  ``criterion="standard_mse"`` measure the error around each group's own mean. They divided
+  each group's outcome sum by the size of the whole node, so adding a constant to the outcome
+  changed the splits. Trees grown with this criterion change.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
