@@ -387,8 +387,10 @@ class BaseRLearner(BaseLearner):
 
         Args:
             X (np.matrix, np.array, pd.DataFrame, pl.DataFrame, or pl.LazyFrame): a feature matrix
-            treatment (np.array, pd.Series, or pl.Series): only needed when pretrain=False, a treatment vector
-            y (np.array, pd.Series, or pl.Series): only needed when pretrain=False, an outcome vector
+            treatment (np.array, pd.Series, or pl.Series): a treatment vector.
+                Required when pretrain=True to estimate the ATE confidence interval.
+            y (np.array, pd.Series, or pl.Series): an outcome vector.
+                Only needed when pretrain=False.
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
@@ -406,11 +408,15 @@ class BaseRLearner(BaseLearner):
         y_np = to_numpy(y)
 
         if pretrain:
+            if treatment is None:
+                raise ValueError(
+                    "treatment must be provided when pretrain=True "
+                    "to estimate the ATE confidence interval."
+                )
             te = self.predict(X, p)
         else:
             if treatment is None or y is None:
                 raise ValueError("treatment and y must be provided when pretrain=False")
-
             te = self.fit_predict(
                 X,
                 treatment,
