@@ -590,24 +590,27 @@ def test_kernel_uplift_forest_honest_halves_share_no_row(
     monkeypatch.setattr(
         _KernelUpliftTreeClassifier, "_honest_reestimate", record_reestimate
     )
-    forest = _KernelUpliftRandomForestClassifier(
+    params = dict(
         control_name=CONTROL_NAME,
-        n_estimators=5,
-        criterion=criterion,
+        evaluationFunction=criterion,
         honesty=honesty,
         min_samples_leaf=20,
         random_state=RANDOM_SEED,
-    ).fit(X=X, treatment=treatment, y=y)
+    )
+    forest = UpliftRandomForestClassifier(n_estimators=5, **params)
+    for model in (forest, UpliftTreeClassifier(**params)):
+        model.fit(X=X, treatment=treatment, y=y)
+        assert model.honesty is honesty  # IDDP does not change it (#1199)
 
-    assert len(structure) == len(estimation) == 5
+    assert len(structure) == len(estimation) == 6
     for halves in zip(structure, estimation):
         assert np.intersect1d(*halves).size == 0
         np.testing.assert_array_equal(np.sort(np.concatenate(halves)), row_ids)
-    assert len({np.sort(rows).tobytes() for rows in estimation}) == 5
+    assert len({np.sort(rows).tobytes() for rows in estimation}) == 6
 
     # A shuffle before the split would repeat its permutation, as both use one seed.
     clone(forest.estimators_[0]).fit(X=X, treatment=treatment, y=y)
-    np.testing.assert_array_equal(structure[0], structure[5])
+    np.testing.assert_array_equal(structure[0], structure[6])
 
 
 def test_kernel_uplift_honest_reestimate_group_without_rows():
@@ -884,6 +887,31 @@ def test_kernel_uplift_init_stores_args_verbatim():
     params = _KernelUpliftTreeClassifier(**args).get_params()
     for name, value in args.items():
         assert params[name] == value
+
+
+@pytest.mark.parametrize("old, new", [("KL", "IDDP"), ("IDDP", "KL"), ("KL", "DDP")])
+@pytest.mark.parametrize(
+    "uplift_class", [UpliftTreeClassifier, UpliftRandomForestClassifier]
+)
+def test_uplift_set_params_evaluation_function(uplift_class, old, new):
+    """``clone`` and ``fit`` follow ``set_params(evaluationFunction=...)`` (#1199)."""
+    X, treatment, y = _make_binary_feature_data()
+    params = dict(control_name=CONTROL_NAME, random_state=RANDOM_SEED)
+
+    def fit_predict(model):
+        return model.fit(X=X, treatment=treatment, y=y).predict(X)
+
+    pred_new = fit_predict(uplift_class(evaluationFunction=new, **params))
+    model = uplift_class(evaluationFunction=old, **params)
+    pred_old = fit_predict(model)
+    assert not np.array_equal(pred_old, pred_new)
+
+    model.set_params(evaluationFunction=new)
+    assert clone(model).get_params() == model.get_params()
+    np.testing.assert_array_equal(fit_predict(model), pred_new)
+
+    model.evaluationFunction = old  # a plain assignment works too
+    np.testing.assert_array_equal(fit_predict(model), pred_old)
 
 
 # ---------------------------------------------------------------------------
