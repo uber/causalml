@@ -759,6 +759,47 @@ def test_BaseRLearner_ate_standard_error():
     np.testing.assert_allclose(ub[0], expected_ub)
 
 
+def _three_arm_trial(rng, n=900):
+    X = rng.normal(size=(n, 3))
+    treatment = rng.choice(["control", "a", "b"], size=n)
+    y = X[:, 0] + (treatment != "control") + rng.normal(size=n)
+    p = {"a": np.full(n, 0.5), "b": np.full(n, 0.5)}
+    return X, treatment, y, p
+
+
+def test_BaseRLearner_ate_se_ignores_other_treatments():
+    X, treatment, y, p = _three_arm_trial(np.random.default_rng(RANDOM_SEED))
+    learner = BaseRLearner(learner=LinearRegression(), control_name="control")
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+
+    te = learner.predict(X)
+    n_control = np.sum(treatment == "control")
+    for i, group in enumerate(learner.t_groups):
+        n_group = np.sum(treatment == group)
+        mask = np.isin(treatment, ["control", group])
+        expected_se = np.sqrt(
+            learner.vars_t[group] / n_group
+            + learner.vars_c[group] / n_control
+            + te[mask, i].var() / (n_group + n_control)
+        )
+        se = (ub[i] - lb[i]) / (2 * norm.ppf(1 - learner.ate_alpha / 2))
+        np.testing.assert_allclose(se, expected_se)
+
+
+def test_BaseRLearner_ate_se_matches_spread_across_samples():
+    estimates = []
+    for seed in range(100):
+        X, treatment, y, p = _three_arm_trial(np.random.default_rng(seed))
+        learner = BaseRLearner(learner=LinearRegression(), control_name="control")
+        estimates.append(learner.estimate_ate(X=X, treatment=treatment, y=y, p=p))
+    ate, lb, ub = np.array(estimates).transpose(1, 0, 2)
+
+    se = (ub - lb) / (2 * norm.ppf(0.975))
+    # pool the arms' z-scores, which should have unit variance
+    z = (ate - ate.mean(axis=0)) / se
+    assert z.std() == pytest.approx(1, abs=0.1)
+
+
 def test_BaseRLearner_without_p(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
