@@ -24,8 +24,14 @@ Bug Fixes
   confounding the interval is wider and its coverage is close to nominal, also with an
   overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
   pass ``p``.
+* ``PolicyLearner`` creates its default outcome and policy models per instance. They were
+  shared, so fitting a second learner replaced the policy of the first.
 * The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
   imported with.
+* ``CausalTreeRegressor`` and ``CausalRandomForestRegressor`` with
+  ``criterion="standard_mse"`` measure the error around each group's own mean. They divided
+  each group's outcome sum by the size of the whole node, so adding a constant to the outcome
+  changed the splits. Trees grown with this criterion change.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
@@ -44,6 +50,13 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
+  treatments as controls. The confidence interval was too narrow (#1157).
+* ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
+  weighted by a term that contains the unit's own treatment, so with hidden confounding the
+  estimates matched the plain difference between treated and untreated units. Estimates change.
+  The ATE standard error is also divided by the square root of the sample size, and it is no
+  longer too small or ``NaN`` when the outcome model is biased (#1159).
 * ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
   fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
   land in both halves of the honest split, so about 40% of the estimation rows also took

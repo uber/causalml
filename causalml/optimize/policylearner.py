@@ -22,9 +22,9 @@ class PolicyLearner:
 
     def __init__(
         self,
-        outcome_learner=GradientBoostingRegressor(),
+        outcome_learner=None,
         treatment_learner=None,
-        policy_learner=DecisionTreeClassifier(),
+        policy_learner=None,
         clip_bounds=(1e-3, 1 - 1e-3),
         n_fold=5,
         random_state=None,
@@ -33,11 +33,12 @@ class PolicyLearner:
         """Initialize a treatment assignment policy learner.
 
         Args:
-            outcome_learner (optional): a regression model to estimate outcomes
+            outcome_learner (optional): a regression model to estimate outcomes. Defaults to
+                GradientBoostingRegressor
             treatment_learner (optional): a classification model to estimate propensity scores. Defaults to
                 ElasticNetPropensityModel
             policy_learner (optional): a classification model to estimate treatment assignment. It needs to take
-                `sample_weight` as an input argument for `fit()`
+                `sample_weight` as an input argument for `fit()`. Defaults to DecisionTreeClassifier
             clip_bounds (tuple, optional): lower and upper bounds for clipping propensity scores to avoid division by
                 zero in PolicyLearner.fit()
             n_fold (int, optional): the number of cross validation folds for outcome_learner
@@ -45,9 +46,15 @@ class PolicyLearner:
             calibration (bool, optional): whether to calibrate the default propensity model. Ignored when
                 treatment_learner is given
         """
-        self.model_mu = outcome_learner
+        self.model_mu = (
+            outcome_learner
+            if outcome_learner is not None
+            else GradientBoostingRegressor()
+        )
         self.model_w = treatment_learner
-        self.model_pi = policy_learner
+        self.model_pi = (
+            policy_learner if policy_learner is not None else DecisionTreeClassifier()
+        )
         self.clip_bounds = clip_bounds
         self.cv = KFold(n_splits=n_fold, shuffle=True, random_state=random_state)
         self.calibration = calibration

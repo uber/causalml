@@ -187,13 +187,18 @@ Fit propensity score models :math:`\hat{e}_0(x)` and :math:`\hat{e}_1(x)` for as
 
 **Stage 2**
 
-Use machine learning to fit the conditional :ref:`LATE <methodology:LATE>` model, :math:`\hat{\tau}(X)` by minimizing the following loss function
+Compute the doubly robust effects of the assignment on the outcome and on the treatment
 
 .. math::
-   L(\hat{\tau}(X)) = \hat{E} &\left[\left(\hat{m}_1(X)-\hat{m}_0(X)+\frac{Z(Y-\hat{m}_1(X))}{p_Z}-\frac{(1-Z)(Y-\hat{m}_0(X))}{1-p_Z} \right.\right.\\
-   &\left.\left.\quad -\Big(\hat{e}_1(X)-\hat{e}_0(X)+\frac{Z(W-\hat{e}_1(X))}{p_Z}-\frac{(1-Z)(W-\hat{e}_0(X))}{1-p_Z}\Big) \hat{\tau}(X) \right)^2\right]
+   \hat{\psi}_Y &= \hat{m}_1(X)-\hat{m}_0(X)+\frac{Z(Y-\hat{m}_1(X))}{p_Z}-\frac{(1-Z)(Y-\hat{m}_0(X))}{1-p_Z} \\
+   \hat{\psi}_W &= \hat{e}_1(X)-\hat{e}_0(X)+\frac{Z(W-\hat{e}_1(X))}{p_Z}-\frac{(1-Z)(W-\hat{e}_0(X))}{1-p_Z}
 
-with :math:`\{Y^3, X^3, W^3\}`
+and use machine learning to fit the conditional :ref:`LATE <methodology:LATE>` model, :math:`\hat{\tau}(X)` by minimizing the following loss function
+
+.. math::
+   L(\hat{\tau}(X)) = \hat{E} \left[\hat{\delta}(X)^2 \left(\hat{\tau}_0 + \frac{\hat{\psi}_Y - \hat{\tau}_0 \hat{\psi}_W}{\hat{\delta}(X)} - \hat{\tau}(X) \right)^2\right]
+
+where :math:`\hat{\delta}(X) = \hat{e}_1(X)-\hat{e}_0(X)` is the share of compliers and :math:`\hat{\tau}_0` is an initial estimate of the average effect, the ratio of the averages of :math:`\hat{\psi}_Y` and :math:`\hat{\psi}_W` weighted by :math:`\hat{\delta}(X)`. :math:`\hat{\psi}_W` contains the treatment the user actually took, which is confounded with the outcome, so it is not used as a regressor or a weight. The loss is minimized with :math:`\{Y^3, X^3, W^3\}`
 
 **Stage 3**
 

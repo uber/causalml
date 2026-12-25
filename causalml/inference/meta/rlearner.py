@@ -439,17 +439,21 @@ class BaseRLearner(BaseLearner):
         ate_ub = np.zeros(self.t_groups.shape[0])
 
         for i, group in enumerate(self.t_groups):
-            w = (treatment_np == group).astype(int)
-            prob_treatment = float(sum(w)) / n_rows(X)
             _ate = te[:, i].mean()
+
+            # Compare the group with the control group only; the rows of the
+            # other treatment groups belong to neither side of this contrast.
+            mask = (treatment_np == group) | (treatment_np == self.control_name)
+            w = (treatment_np[mask] == group).astype(int)
+            prob_treatment = float(sum(w)) / w.shape[0]
 
             se = np.sqrt(
                 (
                     (self.vars_t[group] / prob_treatment)
                     + (self.vars_c[group] / (1 - prob_treatment))
-                    + te[:, i].var()
+                    + te[mask, i].var()
                 )
-                / n_rows(X)
+                / w.shape[0]
             )
 
             _ate_lb = _ate - se * norm.ppf(1 - self.ate_alpha / 2)

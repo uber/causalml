@@ -1397,6 +1397,28 @@ def test_causal_tree_integer_weights_match_repeated_rows(criterion):
     np.testing.assert_allclose(weighted.predict(X), repeated.predict(X))
 
 
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_does_not_depend_on_the_outcome_level(criterion):
+    """Adding a constant to every outcome leaves the treatment effects unchanged.
+
+    ``standard_mse`` used to divide each group's outcome sum by the size of the whole
+    node, so with a large mean outcome the splits followed the group shares instead.
+    """
+    X, treatment, y = _weighted_rct_data()
+    common = dict(
+        criterion=criterion,
+        control_name=0,
+        honesty=False,
+        max_depth=2,
+        random_state=RANDOM_SEED,
+    )
+    tree = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y)
+    shifted = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y + 100)
+
+    np.testing.assert_allclose(shifted.predict(X), tree.predict(X))
+    np.testing.assert_allclose(shifted.tree_.impurity, tree.tree_.impurity, rtol=1e-6)
+
+
 def test_causal_forest_without_honesty_recovers_constant_effect():
     """With honesty=False the forest's bootstrap weights must not bias the effect.
 

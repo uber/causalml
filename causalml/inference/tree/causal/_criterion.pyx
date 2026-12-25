@@ -4,6 +4,20 @@
 # cython: language_level=3
 
 
+cdef inline float64_t _within_group_mse(NodeState node, intp_t n_groups) noexcept nogil:
+    """MSE around each group's own mean, averaged over the weight of the node."""
+    cdef float64_t sse = 0.0
+    cdef float64_t weight = 0.0
+    cdef intp_t k
+
+    for k in range(n_groups):
+        if node.w_count_1d[k] > 0:
+            sse += node.w_count_1d[k] * node.outcome_var(k)
+            weight += node.w_count_1d[k]
+
+    return sse / weight if weight > 0 else 0.0
+
+
 cdef class StandardMSE(CausalRegressionCriterion):
     """
     Standard MSE with treatment effect estimates
@@ -16,13 +30,7 @@ cdef class StandardMSE(CausalRegressionCriterion):
         i.e. the impurity of sample_indices[start:end]. The smaller the impurity the
         better.
         """
-        cdef float64_t impurity
-        cdef intp_t k
-
-
-        impurity = self.sq_sum_total / self.n_node_samples
-        for k in range(self.n_outputs):
-            impurity -= (self.sum_total[k] / self.n_node_samples) ** 2.0
+        cdef float64_t impurity = _within_group_mse(self.state.node, self.n_outputs)
 
         impurity += self.get_groups_penalty(self.state.node)
 
@@ -36,26 +44,25 @@ cdef class StandardMSE(CausalRegressionCriterion):
         of the impurity decrease for a given split.
         The absolute impurity improvement is only computed by the
         impurity_improvement method once the best split has been found.
-        The MSE proxy is derived from
+        The MSE proxy is derived, for every group k, from
             sum_{i left}(y_i - y_pred_L)^2 + sum_{i right}(y_i - y_pred_R)^2
             = sum(y_i^2) - n_L * mean_{i left}(y_i)^2 - n_R * mean_{i right}(y_i)^2
+        where n_L and n_R count the samples of group k only.
         Neglecting constant terms, this gives:
             - 1/n_L * sum_{i left}(y_i)^2 - 1/n_R * sum_{i right}(y_i)^2
         """
         cdef intp_t k
-        cdef float64_t proxy_impurity_left = 0.0
-        cdef float64_t proxy_impurity_right = 0.0
-        cdef float64_t penalty_left, penalty_right
-
-        penalty_left = self.get_groups_penalty(self.state.left)
-        penalty_right = self.get_groups_penalty(self.state.right)
+        cdef float64_t proxy = 0.0
 
         for k in range(self.n_outputs):
-            proxy_impurity_left += self.sum_left[k] * self.sum_left[k] - penalty_left
-            proxy_impurity_right += self.sum_right[k] * self.sum_right[k] - penalty_right
+            if self.state.left.w_count_1d[k] > 0:
+                proxy += self.sum_left[k] * self.sum_left[k] / self.state.left.w_count_1d[k]
+            if self.state.right.w_count_1d[k] > 0:
+                proxy += self.sum_right[k] * self.sum_right[k] / self.state.right.w_count_1d[k]
 
-        return (proxy_impurity_left / self.weighted_n_left +
-                proxy_impurity_right / self.weighted_n_right)
+        return proxy - self.n_outputs * (
+            self.get_groups_penalty(self.state.left) / self.weighted_n_left +
+            self.get_groups_penalty(self.state.right) / self.weighted_n_right)
 
     cdef void children_impurity(
         self,
@@ -66,57 +73,8 @@ cdef class StandardMSE(CausalRegressionCriterion):
         i.e. the impurity of the left child (sample_indices[start:pos]) and the
         impurity the right child (sample_indices[pos:end]).
         """
-        cdef const float64_t[:] sample_weight = self.sample_weight
-        cdef const intp_t[:] sample_indices = self.sample_indices
-        cdef intp_t pos = self.pos
-        cdef intp_t start = self.start
-
-        cdef float64_t y_ik
-
-        cdef float64_t sq_sum_left = 0.0
-        cdef float64_t sq_sum_right
-
-        cdef intp_t i
-        cdef intp_t p
-        cdef intp_t k
-        cdef float64_t w = 1.0
-
-        cdef float64_t penalty_left, penalty_right
-
-        for p in range(start, pos):
-            i = sample_indices[p]
-
-            if sample_weight is not None:
-                w = sample_weight[i]
-
-            for k in range(self.n_outputs):
-                y_ik = self.y[i, k]
-                if not isnan(y_ik):
-                    sq_sum_left += w * y_ik * y_ik
-
-        # Missing samples (held at the tail) contribute their squared outcome to
-        # the left child when they were routed left (scikit-learn convention); the
-        # first-moment sums already carry them via reset()/update().
-        if self.n_missing != 0 and self.missing_go_to_left:
-            for p in range(self.end - self.n_missing, self.end):
-                i = sample_indices[p]
-
-                if sample_weight is not None:
-                    w = sample_weight[i]
-
-                for k in range(self.n_outputs):
-                    y_ik = self.y[i, k]
-                    if not isnan(y_ik):
-                        sq_sum_left += w * y_ik * y_ik
-
-        sq_sum_right = self.sq_sum_total - sq_sum_left
-
-        impurity_left[0] = sq_sum_left / self.weighted_n_left
-        impurity_right[0] = sq_sum_right / self.weighted_n_right
-
-        for k in range(self.n_outputs):
-            impurity_left[0] -= (self.sum_left[k] / self.weighted_n_left) ** 2.0
-            impurity_right[0] -= (self.sum_right[k] / self.weighted_n_right) ** 2.0
+        impurity_left[0] = _within_group_mse(self.state.left, self.n_outputs)
+        impurity_right[0] = _within_group_mse(self.state.right, self.n_outputs)
 
         impurity_left[0] += self.get_groups_penalty(self.state.left)
         impurity_right[0] += self.get_groups_penalty(self.state.right)

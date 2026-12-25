@@ -501,3 +501,33 @@ def test_zero_caliper_rejects_near_match_with_replacement():
 
     assert matcher.match(df, "w", ["score"]).empty
     assert matcher.matched_indexes_.empty
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_match_by_group_skips_groups_with_one_arm(replace):
+    df = pd.DataFrame(
+        {
+            "g": ["a", "a", "b", "b", "c", "c"],
+            "w": [1, 0, 1, 1, 0, 0],
+            "score": [0.5, 0.5, 0.4, 0.6, 0.4, 0.6],
+        }
+    )
+    matcher = NearestNeighborMatch(replace=replace, random_state=RANDOM_SEED)
+
+    matched = matcher.match_by_group(df, "w", ["score"], "g")
+
+    pd.testing.assert_frame_equal(matched, df.loc[[0, 1]])
+    # The last group has no treated row, so its match() found no pair.
+    assert matcher.matched_indexes_.empty
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_match_uses_all_controls_when_fewer_than_ratio(replace):
+    df = pd.DataFrame({"w": [1, 0, 0], "score": [0.5, 0.5, 0.6]})
+    matcher = NearestNeighborMatch(replace=replace, ratio=3, caliper=5)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    assert sorted(matched.index) == [0, 1, 2]
+    pairs = matcher.matched_indexes_.values.tolist()
+    assert sorted(pairs) == [[0, 1], [0, 2]]
