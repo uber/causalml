@@ -231,3 +231,36 @@ def test_filter_d_rejects_non_divergence_method(generate_classification_data, me
 
     with pytest.raises(ValueError, match="method must be one of"):
         FilterSelect().filter_D(df, X_names, CONVERSION, method=method)
+
+
+@pytest.mark.parametrize("method", ["KL", "ED", "Chi"])
+def test_filter_d_gives_a_discrete_feature_one_bin_per_value(method):
+    df = pd.DataFrame(
+        [
+            (level, group, i % 10 < converted)
+            for level, group, converted in [
+                (0, "control", 2),
+                (0, "treatment", 2),
+                (1, "control", 2),
+                (1, "treatment", 8),
+                (2, "control", 2),
+                (2, "treatment", 2),
+            ]
+            for i in range(50)
+        ],
+        columns=["level", "treatment_group_key", CONVERSION],
+    ).astype({CONVERSION: int})
+    # Only level 1 responds to the treatment.
+    df["responds"] = (df["level"] == 1).astype(int)
+    df["constant"] = 1
+
+    scores = (
+        FilterSelect()
+        .filter_D(df, ["level", "responds", "constant"], CONVERSION, method=method)
+        .set_index("feature")["score"]
+    )
+
+    assert scores["responds"] > 0.01
+    # The levels without an effect must not be pooled with the one that has it.
+    assert scores["level"] == pytest.approx(scores["responds"])
+    assert scores["constant"] == pytest.approx(0)
