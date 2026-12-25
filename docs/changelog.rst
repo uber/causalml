@@ -88,6 +88,8 @@ Bug Fixes
   constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
   constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
   ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
+* Very small p-values of ``FilterSelect``'s LR filter, the bootstrapped RATE and Qini scores
+  and the uplift trees are no longer rounded to 0.
 
 0.18.0 (Oct 2026)
 -----------------

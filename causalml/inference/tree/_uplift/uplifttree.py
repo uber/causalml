@@ -349,9 +349,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if n_t > 0 and n_c > 0:
             variance = p_t * (1 - p_t) / n_t + p_c * (1 - p_c) / n_c
             p_value = (
-                (1.0 - norm.cdf(abs(p_c - p_t) / np.sqrt(variance))) * 2
-                if variance > 0
-                else 1.0
+                norm.sf(abs(p_c - p_t) / np.sqrt(variance)) * 2 if variance > 0 else 1.0
             )
         else:
             p_value = 1.0
