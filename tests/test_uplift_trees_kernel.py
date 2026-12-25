@@ -852,6 +852,32 @@ def test_kernel_uplift_get_params_clone_round_trip(kind):
     assert clone(est).get_params() == est.get_params()
 
 
+@pytest.mark.parametrize("cls", [UpliftTreeClassifier, UpliftRandomForestClassifier])
+def test_uplift_iddp_get_params_clone(cls):
+    """IDDP does not rewrite ``honesty``, so get_params / clone stay consistent."""
+    est = cls(control_name=CONTROL_NAME, evaluationFunction="IDDP", honesty=False)
+    assert est.get_params()["honesty"] is False
+
+    est = cls(control_name=CONTROL_NAME).set_params(evaluationFunction="IDDP")
+    assert clone(est).get_params() == est.get_params()
+
+
+@pytest.mark.parametrize("cls", [UpliftTreeClassifier, UpliftRandomForestClassifier])
+@pytest.mark.parametrize("criterion", ["ED", "IDDP"])
+def test_uplift_set_params_evaluation_function_applies_at_fit(cls, criterion):
+    """fit() uses the ``evaluationFunction`` set after construction."""
+    X, treatment, y = _make_binary_feature_data()
+    common = dict(control_name=CONTROL_NAME, random_state=RANDOM_SEED)
+
+    updated = cls(**common).set_params(evaluationFunction=criterion)
+    updated.fit(X=X, treatment=treatment, y=y)
+    fresh = cls(evaluationFunction=criterion, **common)
+    fresh.fit(X=X, treatment=treatment, y=y)
+
+    assert updated.criterion == criterion
+    assert_array_almost_equal(updated.predict(X), fresh.predict(X), decimal=12)
+
+
 def test_kernel_uplift_load_class_mismatch_raises(tmp_path):
     """Loading a saved tree as the forest class is rejected."""
     X, treatment, y = _make_binary_feature_data()
