@@ -10,6 +10,7 @@ from causalml.metrics.visualize import (
     get_cumlift,
     get_tmlegain,
     get_tmleqini,
+    plot,
     plot_tmlegain,
     plot_tmleqini,
     qini_score,
@@ -272,6 +273,26 @@ def test_uplift_scores_of_a_constant_model_are_random(with_tau):
     assert qini == pytest.approx(0, abs=1e-9)
     assert auuc_score(shuffled, normalize=True)["const"] == pytest.approx(auuc)
     assert qini_score(shuffled, normalize=True)["const"] == pytest.approx(qini)
+
+
+@pytest.mark.parametrize("kind", ["gain", "qini"])
+def test_plot_tmle_ci_labels_each_model(generate_regression_data, kind):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    df = df.rename(columns={"model": "model_b"})
+    df["model_a"] = -df["model_b"]
+
+    ax = plot(
+        df,
+        kind=kind,
+        tmle=True,
+        ci=True,
+        inference_col=inference_cols,
+        learner=LinearRegression(),
+    )
+
+    # One entry per model in column order, as without ci, then the chance level.
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert labels == ["model_b", "model_a", "Random"]
 
 
 def test_auuc_score_tmle_applies_normalize(generate_regression_data):

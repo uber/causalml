@@ -62,8 +62,8 @@ def plot(
         df = catalog[kind](df, ci=ci, *args, **kwarg)
 
         if ci:
-            model_names = [x.replace(" LB", "") for x in df.columns]
-            model_names = list(set([x.replace(" UB", "") for x in model_names]))
+            # Columns are the model estimates, then their LBs, then their UBs.
+            model_names = df.columns[: df.shape[1] // 3]
 
             cmap = plt.get_cmap("tab10")
             cindex = 0
@@ -72,7 +72,7 @@ def plot(
                 lb_col = col + " LB"
                 up_col = col + " UB"
 
-                ax.plot(df.index, df[col], color=cmap(cindex))
+                ax.plot(df.index, df[col], color=cmap(cindex), label=col)
                 ax.fill_between(
                     df.index,
                     df[lb_col],
