@@ -280,6 +280,11 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
     / ``y_val`` are accepted for backward compatibility but ignored: validation-set
     early stopping is not implemented on the kernel trees.
 
+    Trees are fitted on bootstrap samples, except honest ones (``honesty=True``, or
+    ``evaluationFunction="IDDP"`` even with ``honesty=False``): an honest tree gets
+    every row once and splits the rows at random into a structure and an estimation
+    half. The inherited ``bootstrap`` attribute is not used.
+
     ``n_jobs`` defaults to ``None`` (one worker). Peak memory during ``fit``
     grows roughly in proportion to the number of workers, since each concurrent
     tree fit holds its own working set; see
