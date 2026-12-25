@@ -181,6 +181,18 @@ class NearestNeighborMatch:
         sdcal = self.caliper * np.std(data[score_cols].values)
 
         if self.replace:
+            if len(match_from) == 0 or len(match_to) == 0:
+                # Nothing to match, e.g. a group without control rows in
+                # match_by_group(). StandardScaler rejects an empty side.
+                self.matched_indexes_ = pd.DataFrame(
+                    {"from": match_from.index[:0], "to": match_to.index[:0]}
+                )
+                return data.iloc[0:0]
+
+            # Use every candidate when there are fewer of them than the ratio,
+            # as the search without replacement does.
+            ratio = min(self.ratio, len(match_to))
+
             scaler = StandardScaler()
             scaler.fit(data[score_cols])
             match_from_scaled = pd.DataFrame(
@@ -196,18 +208,18 @@ class NearestNeighborMatch:
             # At zero caliper only equality matters. Manhattan distance avoids
             # cancellation that can round small Euclidean distances to zero.
             matching_model = NearestNeighbors(
-                n_neighbors=self.ratio,
+                n_neighbors=ratio,
                 n_jobs=self.n_jobs,
                 metric="manhattan" if sdcal == 0 else "minkowski",
             )
             matching_model.fit(match_to_scaled)
             distances, indices = matching_model.kneighbors(match_from_scaled)
-            # distances and indices are (n_obs, self.ratio) matrices.
+            # distances and indices are (n_obs, ratio) matrices.
             # To index easily, reshape distances, indices and treatment into
-            # the (n_obs * self.ratio, 1) matrices and data frame.
+            # the (n_obs * ratio, 1) matrices and data frame.
             distances = distances.T.flatten()
             indices = indices.T.flatten()
-            match_from_scaled = pd.concat([match_from_scaled] * self.ratio, axis=0)
+            match_from_scaled = pd.concat([match_from_scaled] * ratio, axis=0)
 
             if sdcal == 0:
                 cond = distances == 0
