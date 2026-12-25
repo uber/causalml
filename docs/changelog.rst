@@ -9,6 +9,12 @@ Unreleased
 
 Bug Fixes
 ~~~~~~~~~
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` use the
+  ``evaluationFunction`` set by ``set_params`` at the next ``fit``. They kept the criterion
+  from construction. ``UpliftTreeClassifier`` with ``evaluationFunction="IDDP"`` also no
+  longer overwrites ``honesty`` with ``True``, which made ``clone`` raise after
+  ``set_params(evaluationFunction="IDDP")``. ``fit`` still uses the honest approach for
+  IDDP (#1199).
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
   lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
