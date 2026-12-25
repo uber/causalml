@@ -379,7 +379,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             "group_size": "".join(
                 " %s: %d" % (cls, cnt) for cls, cnt in zip(self.classes_, n)
             ),
-            "upliftScore": [round(float(max_diff), 4), round(float(p_value), 4)],
+            # significant digits, so that a small p-value is not shown as 0
+            "upliftScore": [round(float(max_diff), 4), float(f"{p_value:.4g}")],
             "matchScore": round(float(max_diff), 4),
         }
 
