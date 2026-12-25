@@ -24,6 +24,8 @@ Bug Fixes
   confounding the interval is wider and its coverage is close to nominal, also with an
   overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
   pass ``p``.
+* ``PolicyLearner`` creates its default outcome and policy models per instance. They were
+  shared, so fitting a second learner replaced the policy of the first.
 * The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
   imported with.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each

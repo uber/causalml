@@ -124,3 +124,24 @@ def test_fit_clips_estimated_propensity_to_clip_bounds(lower):
     )
 
     np.testing.assert_allclose(learner._w_pred, lower)
+
+
+def test_default_models_are_not_shared_between_learners():
+    # The defaults used to be created once in the signature, so fitting a second
+    # learner replaced the policy of the first.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(200, 2))
+    treatment = np.array([0, 1] * 100)
+    y = treatment * X[:, 0]
+    p = np.full(200, 0.5)
+
+    first = PolicyLearner(random_state=RANDOM_SEED).fit(
+        X, treatment=treatment, y=y, p=p
+    )
+    policy = first.predict(X)
+    second = PolicyLearner(random_state=RANDOM_SEED).fit(
+        X, treatment=treatment, y=-y, p=p
+    )
+
+    assert first.model_mu is not second.model_mu
+    np.testing.assert_array_equal(first.predict(X), policy)
