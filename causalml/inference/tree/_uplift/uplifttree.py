@@ -530,14 +530,14 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         leaves_in_subtree = (is_orig_leaf | collapsed).astype(np.uint8)
         pruned = Tree(self.n_features_, self.tree_.n_classes, self.n_outputs_)
         build_pruned_tree_from_mask(pruned, self.tree_, leaves_in_subtree)
-        self._remap_node_group_counts(leaves_in_subtree, pruned.node_count)
+        self._remap_node_arrays(leaves_in_subtree)
         self.tree_ = pruned
         return self
 
-    def _remap_node_group_counts(
-        self, leaves_in_subtree: np.ndarray, n_pruned_nodes: int
-    ) -> None:
-        """Carry ``_node_group_counts`` over to the pruned tree's node ids.
+    def _remap_node_arrays(self, leaves_in_subtree: np.ndarray) -> None:
+        """Carry the per-node arrays over to the pruned tree's node ids.
+
+        These are ``_node_group_counts`` and ``_node_split_gains``.
 
         The counts are per-node totals of the rows reaching each node, and a node
         that survives pruning is reached by exactly the same rows, so the values
@@ -554,21 +554,18 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         preorder that pushes the right child before the left, so ids are assigned
         in the order nodes are popped.
         """
-        counts = getattr(self, "_node_group_counts", None)
-        if counts is None:
-            return
-
         left, right = self.tree_.children_left, self.tree_.children_right
-        remapped = np.zeros((n_pruned_nodes, counts.shape[1]), dtype=counts.dtype)
-        stack, new_id = [0], 0
+        old_ids, stack = [], [0]
         while stack:
             old_id = stack.pop()
-            remapped[new_id] = counts[old_id]
-            new_id += 1
+            old_ids.append(old_id)
             if not leaves_in_subtree[old_id]:
                 stack.append(right[old_id])
                 stack.append(left[old_id])
-        self._node_group_counts = remapped
+        for name in ("_node_group_counts", "_node_split_gains"):
+            values = getattr(self, name, None)
+            if values is not None:
+                setattr(self, name, values[old_ids])
 
     def predict_proba_by_group(
         self, X: np.ndarray, check_input: bool = True
@@ -746,18 +743,6 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
         """
         proba = self.predict_proba_by_group(X, check_input=check_input)
         return np.nan_to_num(proba, nan=0.0)
-
-    @property
-    def feature_importances_(self) -> np.ndarray:
-        """Non-negative normalized feature importances (sum to 1).
-
-        The kernel's raw importances can be signed (an uplift split gain is not a
-        monotone impurity decrease); the legacy contract exposes non-negative
-        importances, so magnitudes are taken and renormalized.
-        """
-        fi = np.abs(super().feature_importances_)
-        total = fi.sum()
-        return fi / total if total > 0 else fi
 
     def fill(self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray):
         """Re-estimate leaf probabilities and node counts on new data.

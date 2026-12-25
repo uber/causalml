@@ -619,9 +619,113 @@ def test_kernel_uplift_forest_feature_importances():
     fi = model.feature_importances_
     assert fi.shape == (X.shape[1],)
     assert np.isclose(fi.sum(), 1.0)
-    # Uplift split gains are not a monotone impurity decrease, so per-feature
-    # importances can be signed; they just have to be finite and averaged.
-    assert np.isfinite(fi).all()
+    assert (fi >= 0.0).all()
+
+
+def test_kernel_uplift_feature_importances_match_manual_gains():
+    """The importances are the sample-weighted gains of the splits."""
+    X, treatment, y = _make_binary_feature_data(n_samples=3000, seed=RANDOM_SEED)
+    est = _KernelUpliftTreeClassifier(
+        criterion="ED",
+        max_depth=3,
+        min_samples_leaf=50,
+        min_samples_treatment=0,
+        n_reg=0,
+        normalization=False,
+        random_state=RANDOM_SEED,
+    )
+    est.fit(X=X, treatment=treatment, y=y)
+
+    tree = est.tree_
+    # The Euclidean divergence of each node, from the raw rates (no shrinkage).
+    p = tree.value[:, :, 0]
+    total_divergence = 2.0 * (p[:, 1] - p[:, 0]) ** 2 * tree.n_node_samples
+    expected = np.zeros(X.shape[1])
+    for node, (left, right) in enumerate(zip(tree.children_left, tree.children_right)):
+        if left != -1:
+            expected[tree.feature[node]] += (
+                total_divergence[left]
+                + total_divergence[right]
+                - total_divergence[node]
+            )
+    assert (expected > 0).sum() > 1
+    np.testing.assert_allclose(
+        est.feature_importances_, expected / expected.sum(), atol=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    "criterion", ["KL", "ED", "Chi", "CTS", "DDP", "IT", "CIT", "IDDP"]
+)
+def test_uplift_feature_importances_find_the_effect(criterion):
+    """Trees and forests give the feature that drives the effect the top score.
+
+    The importances used to come from the node impurities. That gave negative
+    scores in forests, and ignored all splits but the first for some criteria.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 3000
+    X = rng.normal(size=(n, 5))
+    treatment = np.where(rng.rand(n) < 0.5, CONTROL_NAME, "treatment1")
+    # Feature 0 changes the effect; feature 1 only changes the outcome.
+    p = 0.2 + 0.1 * (X[:, 1] > 0) + 0.4 * (X[:, 0] > 0) * (treatment != CONTROL_NAME)
+    y = (rng.rand(n) < p).astype(int)
+    params = dict(
+        control_name=CONTROL_NAME,
+        evaluationFunction=criterion,
+        max_depth=4,
+        min_samples_leaf=50,
+        random_state=RANDOM_SEED,
+    )
+    tree = UpliftTreeClassifier(**params).fit(X=X, treatment=treatment, y=y)
+    forest = UpliftRandomForestClassifier(n_estimators=10, **params)
+    forest.fit(X=X, treatment=treatment, y=y)
+
+    for model in (tree, forest):
+        fi = model.feature_importances_
+        assert (fi >= 0.0).all()
+        np.testing.assert_allclose(fi.sum(), 1.0)
+        assert fi.argmax() == 0
+    # Every split counts, not only the one at the root.
+    split_features = set(tree.tree_.feature[tree.tree_.children_left != -1])
+    assert set(np.flatnonzero(tree.feature_importances_)) == split_features
+
+
+def test_uplift_feature_importances_after_pruning():
+    """Pruning removes the gains of the collapsed splits and keeps the others."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(4000, 5))
+    treatment = np.where(rng.rand(4000) < 0.5, CONTROL_NAME, "treatment1")
+    lift = (0.2 * (X[:, 0] > 0) + 0.2 * (X[:, 1] > 0)) * (treatment != CONTROL_NAME)
+    y = (rng.rand(4000) < 0.3 + lift).astype(int)
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=6, min_samples_leaf=20
+    )
+    tree.fit(X=X[:3000], treatment=treatment[:3000], y=y[:3000])
+
+    def gains_by_split():
+        t = tree.tree_
+        return {
+            (t.feature[i], t.threshold[i], t.n_node_samples[i]): gain
+            for i, gain in enumerate(tree._node_split_gains)
+            if t.children_left[i] != -1
+        }
+
+    before = gains_by_split()
+    tree.prune(X=X[3000:], treatment=treatment[3000:], y=y[3000:], minGain=0.01)
+    after = gains_by_split()
+
+    assert 0 < len(after) < len(before)
+    assert after.items() <= before.items()
+    assert len(tree._node_split_gains) == tree.tree_.node_count
+    np.testing.assert_allclose(tree.feature_importances_.sum(), 1.0)
+
+
+def test_uplift_feature_importances_without_splits():
+    X, treatment, y = _make_binary_feature_data(n_samples=300, seed=RANDOM_SEED)
+    tree = UpliftTreeClassifier(control_name=CONTROL_NAME, min_samples_leaf=300)
+    tree.fit(X=X, treatment=treatment, y=y)
+    np.testing.assert_array_equal(tree.feature_importances_, np.zeros(X.shape[1]))
 
 
 # ---------------------------------------------------------------------------
