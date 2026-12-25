@@ -308,6 +308,8 @@ class BaseXLearner(BaseLearner):
             models_tau_t_global = deepcopy(self.models_tau_t)
             propensity_global = self.propensity
             propensity_model_global = getattr(self, "propensity_model", None)
+            var_c_global, vars_c_global = self.var_c, self.vars_c
+            vars_t_global = self.vars_t
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -333,6 +335,8 @@ class BaseXLearner(BaseLearner):
             self.models_tau_t = deepcopy(models_tau_t_global)
             self.propensity = propensity_global
             self.propensity_model = propensity_model_global
+            self.var_c, self.vars_c = var_c_global, vars_c_global
+            self.vars_t = vars_t_global
 
             return (te, te_lower, te_upper)
 
@@ -367,18 +371,18 @@ class BaseXLearner(BaseLearner):
 
         if pretrain:
             if p is None:
-                if not self.propensity:
+                if getattr(self, "propensity_model", None) is None:
                     raise ValueError(
                         "No propensity score is available. Please provide `p` or fit the learner with p=None."
                     )
-                te, dhat_cs, dhat_ts = self.predict(
-                    X, treatment, y, p=self.propensity, return_components=True
-                )
-            else:
-                p = self._format_p(p, self.t_groups)
-                te, dhat_cs, dhat_ts = self.predict(
-                    X, treatment, y, p=p, return_components=True
-                )
+                # The cached scores follow the training rows, which may differ from X.
+                p = {
+                    group: self.propensity_model[group].predict(X)
+                    for group in self.t_groups
+                }
+            te, dhat_cs, dhat_ts = self.predict(
+                X, treatment, y, p=p, return_components=True
+            )
         else:
             te, dhat_cs, dhat_ts = self.fit_predict(
                 X, treatment, y, p, return_components=True
@@ -435,6 +439,8 @@ class BaseXLearner(BaseLearner):
             models_tau_t_global = deepcopy(self.models_tau_t)
             propensity_global = self.propensity
             propensity_model_global = getattr(self, "propensity_model", None)
+            var_c_global, vars_c_global = self.var_c, self.vars_c
+            vars_t_global = self.vars_t
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -461,6 +467,8 @@ class BaseXLearner(BaseLearner):
             self.models_tau_t = deepcopy(models_tau_t_global)
             self.propensity = propensity_global
             self.propensity_model = propensity_model_global
+            self.var_c, self.vars_c = var_c_global, vars_c_global
+            self.vars_t = vars_t_global
             return ate, ate_lower, ate_upper
 
 

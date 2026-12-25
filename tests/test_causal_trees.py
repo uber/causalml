@@ -312,6 +312,26 @@ class TestCausalRandomForestCase(CausalTreeBase):
             assert (crforest_test_var > 0).all()
             assert crforest_test_var.shape[0] == y_test.shape[0]
 
+    def test_predict_with_outcomes_leaves_forest_unchanged(
+        self, generate_regression_data, n_estimators: int, n_treatments: int
+    ):
+        crforest = self.prepare_model(n_estimators=n_estimators)
+        data = self.prepare_multi_treatment_data(generate_regression_data, n_treatments)
+        X_train, X_test, y_train, _, treatment_train, _ = self.split_data(data)
+        crforest.fit(X=X_train, treatment=treatment_train, y=y_train)
+
+        y_pred = crforest.predict(X_test)
+        y_pred_with_outcomes = crforest.predict(X_test, with_outcomes=True)
+        np.testing.assert_allclose(
+            y_pred_with_outcomes[:, n_treatments + 1 :],
+            y_pred.reshape(-1, n_treatments),
+        )
+
+        np.testing.assert_allclose(crforest.predict(X_test), y_pred)
+        if n_treatments == 1:
+            crforest_test_var = crforest.calculate_error(X_train=X_train, X_test=X_test)
+            assert crforest_test_var.shape[0] == X_test.shape[0]
+
 
 def test_CausalRandomForestRegressor_no_inf_predictions():
     """Test that CausalRandomForestRegressor does not predict inf values
@@ -1375,6 +1395,28 @@ def test_causal_tree_integer_weights_match_repeated_rows(criterion):
     )
 
     np.testing.assert_allclose(weighted.predict(X), repeated.predict(X))
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_does_not_depend_on_the_outcome_level(criterion):
+    """Adding a constant to every outcome leaves the treatment effects unchanged.
+
+    ``standard_mse`` used to divide each group's outcome sum by the size of the whole
+    node, so with a large mean outcome the splits followed the group shares instead.
+    """
+    X, treatment, y = _weighted_rct_data()
+    common = dict(
+        criterion=criterion,
+        control_name=0,
+        honesty=False,
+        max_depth=2,
+        random_state=RANDOM_SEED,
+    )
+    tree = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y)
+    shifted = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y + 100)
+
+    np.testing.assert_allclose(shifted.predict(X), tree.predict(X))
+    np.testing.assert_allclose(shifted.tree_.impurity, tree.tree_.impurity, rtol=1e-6)
 
 
 def test_causal_forest_without_honesty_recovers_constant_effect():

@@ -231,3 +231,89 @@ def test_filter_d_rejects_non_divergence_method(generate_classification_data, me
 
     with pytest.raises(ValueError, match="method must be one of"):
         FilterSelect().filter_D(df, X_names, CONVERSION, method=method)
+
+
+@pytest.mark.parametrize("method", ["KL", "ED", "Chi"])
+def test_filter_d_gives_a_discrete_feature_one_bin_per_value(method):
+    df = pd.DataFrame(
+        [
+            (level, group, i % 10 < converted)
+            for level, group, converted in [
+                (0, "control", 2),
+                (0, "treatment", 2),
+                (1, "control", 2),
+                (1, "treatment", 8),
+                (2, "control", 2),
+                (2, "treatment", 2),
+            ]
+            for i in range(50)
+        ],
+        columns=["level", "treatment_group_key", CONVERSION],
+    ).astype({CONVERSION: int})
+    # Only level 1 responds to the treatment.
+    df["responds"] = (df["level"] == 1).astype(int)
+    df["constant"] = 1
+
+    scores = (
+        FilterSelect()
+        .filter_D(df, ["level", "responds", "constant"], CONVERSION, method=method)
+        .set_index("feature")["score"]
+    )
+
+    assert scores["responds"] > 0.01
+    # The levels without an effect must not be pooled with the one that has it.
+    assert scores["level"] == pytest.approx(scores["responds"])
+    assert scores["constant"] == pytest.approx(0)
+
+
+def _interaction_data():
+    """An outcome where the treatment only works when a 0/1 feature is 1."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    w = rng.randint(0, 2, n)
+    df = pd.DataFrame(
+        {
+            "binary": rng.randint(0, 2, n),
+            "noise": rng.normal(size=n),
+            "constant": 3.0,
+            "group": np.where(w == 1, "treatment", "control"),
+        }
+    )
+    df["y"] = (rng.uniform(size=n) < 0.3 + 0.3 * df["binary"] * w).astype(int)
+    return df
+
+
+def _importance(df, features, method, order):
+    imp = FilterSelect().get_importance(
+        df,
+        features,
+        "y",
+        method,
+        experiment_group_column="group",
+        treatment_group="treatment",
+        order=order,
+    )
+    return imp.set_index("feature")
+
+
+@pytest.mark.parametrize("order", [2, 3])
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_binary_feature_scores_the_same_for_every_order(method, order):
+    """The powers of a 0/1 feature repeat it, so they add nothing to order 1."""
+    df = _interaction_data()
+    linear = _importance(df, ["noise", "binary"], method, order=1)
+    imp = _importance(df, ["noise", "binary"], method, order=order)
+
+    assert linear.loc["binary", "p_value"] < 1e-6
+    assert imp.loc["binary", "score"] == pytest.approx(linear.loc["binary", "score"])
+    assert imp["rank"].idxmin() == "binary"
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_scores_a_constant_feature_zero(method, order):
+    imp = _importance(_interaction_data(), ["constant", "binary"], method, order)
+
+    assert imp.loc["constant", "score"] == 0
+    assert imp.loc["constant", "p_value"] == 1
+    assert imp["rank"].idxmin() == "binary"

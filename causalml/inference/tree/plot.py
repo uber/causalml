@@ -3,6 +3,7 @@ Visualization functions for forest of trees-based ensemble methods for Uplift mo
 Problem.
 """
 
+import html
 from collections import defaultdict
 from typing import Union
 
@@ -237,11 +238,13 @@ def uplift_tree_plot(decisionTree, x_names):
                     'validation uplift score %s>, fillcolor="%s"] ;'
                     % (
                         i_node,
-                        decision.replace(">=", "&ge;").replace("?", ""),
+                        html.escape(decision, quote=False)
+                        .replace("&gt;=", "&ge;")
+                        .replace("?", ""),
                         szImpurity,
                         szSamples,
                         str(sampleProportion),
-                        szGroup,
+                        html.escape(szGroup, quote=False),
                         str(upliftScore[0]),
                         str(upliftScore[1]),
                         str(matchScore),
@@ -258,11 +261,11 @@ def uplift_tree_plot(decisionTree, x_names):
                         szImpurity,
                         szSamples,
                         str(sampleProportion),
-                        szGroup,
+                        html.escape(szGroup, quote=False),
                         str(upliftScore[0]),
                         str(upliftScore[1]),
                         str(matchScore),
-                        decision,
+                        html.escape(decision, quote=False),
                         upliftScoreToColor.get(matchScore, "#e5813900"),
                     )
                 )

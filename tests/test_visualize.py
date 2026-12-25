@@ -6,10 +6,12 @@ from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
 
 from causalml.metrics.visualize import (
+    RANDOM_COL,
     auuc_score,
     get_cumlift,
     get_tmlegain,
     get_tmleqini,
+    plot,
     plot_tmlegain,
     plot_tmleqini,
     qini_score,
@@ -274,6 +276,26 @@ def test_uplift_scores_of_a_constant_model_are_random(with_tau):
     assert qini_score(shuffled, normalize=True)["const"] == pytest.approx(qini)
 
 
+@pytest.mark.parametrize("kind", ["gain", "qini"])
+def test_plot_tmle_ci_labels_each_model(generate_regression_data, kind):
+    df, inference_cols = _tmle_frame(generate_regression_data)
+    df = df.rename(columns={"model": "model_b"})
+    df["model_a"] = -df["model_b"]
+
+    ax = plot(
+        df,
+        kind=kind,
+        tmle=True,
+        ci=True,
+        inference_col=inference_cols,
+        learner=LinearRegression(),
+    )
+
+    # One entry per model in column order, as without ci, then the chance level.
+    labels = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert labels == ["model_b", "model_a", "Random"]
+
+
 def test_auuc_score_tmle_applies_normalize(generate_regression_data):
     df, inference_cols = _tmle_frame(generate_regression_data)
     kwargs = dict(inference_col=inference_cols, learner=LinearRegression())
@@ -302,3 +324,18 @@ def test_get_tmlegain_normalize_keeps_the_bounds_on_one_scale(
 
     assert np.abs(normalized["model"].iloc[-1]) == pytest.approx(1.0)
     pd.testing.assert_frame_equal(normalized, gain / np.abs(gain["model"].iloc[-1]))
+
+
+@pytest.mark.parametrize("kind", ["lift", "gain", "qini"])
+def test_plot_chance_level_matches_random_targeting(kind):
+    df = _effect_ordered_data().drop(columns="tau")
+
+    ax = plot(df, kind=kind)
+    (random_line,) = [l for l in ax.get_lines() if l.get_label() == RANDOM_COL]
+    model_line = next(l for l in ax.get_lines() if l.get_label() == "const")
+    plt.close("all")
+
+    end = model_line.get_ydata()[-1]
+    # Lift is an average over the targeted units, gain and Qini are totals.
+    start = end if kind == "lift" else 0
+    np.testing.assert_allclose(random_line.get_ydata(), [start, end])

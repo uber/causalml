@@ -131,7 +131,9 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
     ):
         pass
 
-    def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None):
+    def bootstrap(
+        self, X, treatment, y, p=None, size=10000, rng=None, sample_weight=None
+    ):
         """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population.
 
         Args:
@@ -144,6 +146,8 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             size (int, optional): number of samples to draw with replacement
             rng (np.random.Generator or np.random.RandomState, optional): random number generator for
                 deterministic resampling
+            sample_weight (np.array, pd.Series, or pl.Series, optional): R-learner
+                effect weights to resample with the observations.
         Returns:
             (numpy.ndarray): Predictions of treatment effects on the full X
                 from a model trained on the resampled subset.
@@ -161,7 +165,10 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
 
         treatment_b = treatment[idxs]
         y_b = y[idxs]
-        self.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b)
+        fit_kwargs = {}
+        if sample_weight is not None:
+            fit_kwargs["sample_weight"] = filter_index(sample_weight, idxs)
+        self.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b, **fit_kwargs)
         return self.predict(X=X, p=p)
 
     def fit_bootstrap_ensemble(

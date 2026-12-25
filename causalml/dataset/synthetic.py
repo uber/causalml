@@ -174,8 +174,8 @@ def scatter_plot_summary(synthetic_summary, k, drop_learners=[], drop_cols=[]):
         ax.annotate(
             txt,
             (
-                xs[i] - np.random.binomial(1, 0.5) * xlim[1] * 0.04,
-                ys[i] - ylim[1] * 0.03,
+                xs.iloc[i] - np.random.binomial(1, 0.5) * xlim[1] * 0.04,
+                ys.iloc[i] - ylim[1] * 0.03,
             ),
         )
 
@@ -611,11 +611,13 @@ def bar_plot_summary_holdout(
     validation_summary["Learner"] = validation_summary.index
 
     for metric in ["Abs % Error of ATE", "MSE", "KL Divergence"]:
+        if metric in drop_cols:
+            continue
         plot_data_sub = pd.DataFrame(train_summary.Learner).reset_index(drop=True)
         plot_data_sub["train"] = train_summary[metric].values
         plot_data_sub["validation"] = validation_summary[metric].values
         plot_data_sub = plot_data_sub.set_index("Learner")
-        plot_data_sub = plot_data_sub.drop(drop_learners).drop(drop_cols, axis=1)
+        plot_data_sub = plot_data_sub.drop(drop_learners)
         plot_data_sub = plot_data_sub.sort_values("train", ascending=True)
 
         plot_data_sub.plot(kind="bar", color=["red", "blue"], figsize=(12, 8))

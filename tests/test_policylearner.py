@@ -103,3 +103,45 @@ def test_fit_uses_given_treatment_learner():
     learner.fit(X, treatment=treatment, y=y)
 
     np.testing.assert_allclose(learner._w_pred, 0.2)
+
+
+@pytest.mark.parametrize("lower", [1e-6, 0.1])
+def test_fit_clips_estimated_propensity_to_clip_bounds(lower):
+    class ExtremePropensityModel(FixedPropensityModel):
+        def predict_proba(self, X):
+            return np.tile([1.0, 0.0], (len(X), 1))
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        treatment_learner=ExtremePropensityModel(),
+        clip_bounds=(lower, 1 - lower),
+        random_state=RANDOM_SEED,
+    )
+
+    learner.fit(
+        rng.normal(size=(100, 2)), treatment=np.array([0, 1] * 50), y=np.ones(100)
+    )
+
+    np.testing.assert_allclose(learner._w_pred, lower)
+
+
+def test_default_models_are_not_shared_between_learners():
+    # The defaults used to be created once in the signature, so fitting a second
+    # learner replaced the policy of the first.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(200, 2))
+    treatment = np.array([0, 1] * 100)
+    y = treatment * X[:, 0]
+    p = np.full(200, 0.5)
+
+    first = PolicyLearner(random_state=RANDOM_SEED).fit(
+        X, treatment=treatment, y=y, p=p
+    )
+    policy = first.predict(X)
+    second = PolicyLearner(random_state=RANDOM_SEED).fit(
+        X, treatment=treatment, y=-y, p=p
+    )
+
+    assert first.model_mu is not second.model_mu
+    np.testing.assert_array_equal(first.predict(X), policy)

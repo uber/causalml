@@ -46,6 +46,17 @@ def _check_binary_outcome(y, y_name="y"):
         )
 
 
+def _estimable_order(x, order):
+    """Return the highest order, up to ``order``, that the values of a feature support.
+
+    A feature with k distinct values has only k - 1 linearly independent powers
+    besides the constant. For a 0/1 feature the square repeats the feature, so
+    the design matrix with both is singular and their coefficients are arbitrary.
+    A constant feature supports no order at all, i.e. 0.
+    """
+    return min(order, max(x.nunique() - 1, 0))
+
+
 class FilterSelect:
     """A class for feature importance methods."""
 
@@ -66,20 +77,36 @@ class FilterSelect:
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
                 importance of the feature,
             order= 3 will calculate feature importance up to cubic forms.
+                A feature with k distinct values is tested up to order k - 1.
 
         Returns:
             F_test_result : pd.DataFrame
                 a data frame containing the feature importance statistics
         """
+        if order not in [1, 2, 3]:
+            raise Exception("ValueError: order argument only takes value 1,2,3.")
+
+        method = "F{} Filter".format(order)
+        order = _estimable_order(data[feature_name], order)
+        if order == 0:
+            # A constant feature cannot interact with the treatment.
+            return pd.DataFrame(
+                {
+                    "feature": feature_name,
+                    "method": method,
+                    "score": 0.0,
+                    "p_value": 1.0,
+                    "misc": "constant feature",
+                },
+                index=[0],
+            )
+
         Y = data[y_name]
         X = data[[treatment_indicator, feature_name]]
         X = sm.add_constant(X)
         X["{}-{}".format(treatment_indicator, feature_name)] = X[
             [treatment_indicator, feature_name]
         ].product(axis=1)
-
-        if order not in [1, 2, 3]:
-            raise Exception("ValueError: order argument only takes value 1,2,3.")
 
         if order == 1:
             pass
@@ -123,7 +150,7 @@ class FilterSelect:
         F_test_result = pd.DataFrame(
             {
                 "feature": feature_name,  # for the interaction, not the main effect
-                "method": "F{} Filter".format(order),
+                "method": method,
                 "score": float(F_test.fvalue),
                 "p_value": F_test.pvalue,
                 "misc": "df_num: {}, df_denom: {}, order:{}".format(
@@ -148,6 +175,7 @@ class FilterSelect:
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
                 importance of the feature,
             order= 3 will calculate feature importance up to cubic forms.
+                A feature with k distinct values is tested up to order k - 1.
 
         Returns:
             all_result : pd.DataFrame
@@ -188,11 +216,27 @@ class FilterSelect:
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
                 importance of the feature,
             order= 3 will calculate feature importance up to cubic forms.
+                A feature with k distinct values is tested up to order k - 1.
 
         Returns:
             LR_test_result : pd.DataFrame
                 a data frame containing the feature importance statistics
         """
+        method = "LR{} Filter".format(order)
+        order = _estimable_order(data[feature_name], order)
+        if order == 0:
+            # A constant feature cannot interact with the treatment.
+            return pd.DataFrame(
+                {
+                    "feature": feature_name,
+                    "method": method,
+                    "score": 0.0,
+                    "p_value": 1.0,
+                    "misc": "constant feature",
+                },
+                index=[0],
+            )
+
         Y = data[y_name]
 
         # Restricted model
@@ -244,7 +288,7 @@ class FilterSelect:
         LR_test_result = pd.DataFrame(
             {
                 "feature": feature_name,  # for the interaction, not the main effect
-                "method": "LR{} Filter".format(order),
+                "method": method,
                 "score": LR_stat,
                 "p_value": LR_pvalue,
                 "misc": "df: {}, order: {}".format(LR_df, order),
@@ -269,6 +313,7 @@ class FilterSelect:
                 order = 1 corresponds to linear importance of the feature, order=2 corresponds to quadratic and linear
                 importance of the feature,
             order= 3 will calculate feature importance up to cubic forms.
+                A feature with k distinct values is tested up to order k - 1.
 
         Returns:
             all_result : pd.DataFrame
@@ -496,7 +541,8 @@ class FilterSelect:
                 the DataFrame, which contains the treatment and control assignment label
             control_group (string, optional, default = 'control'): name for control group, value in the experiment
                 group column
-            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the following
                 strategy values {'mean', 'median', 'most_frequent', None}. If Value is None and null is present then
                 exception will be raised
@@ -534,8 +580,12 @@ class FilterSelect:
                 "provided.".format(feature_name)
             )
 
-        # drop duplicate edges in pq.cut result to avoid issues
-        x_bin = pd.qcut(x, n_bins, labels=False, duplicates="drop")
+        # qcut puts the two lowest edges in one bin, so a feature with few values
+        # would lose a split, and a binary feature its only one
+        values, x_bin = np.unique(x, return_inverse=True)
+        if len(values) > n_bins:
+            # drop duplicate edges in pq.cut result to avoid issues
+            x_bin = pd.qcut(x, n_bins, labels=False, duplicates="drop")
 
         d_children = 0
 
@@ -599,7 +649,8 @@ class FilterSelect:
                 the DataFrame, which contains the treatment and control assignment label
             control_group (string, optional, default = 'control'): name for control group, value in the experiment
                 group column
-            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional, default = 10): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the followin
                 strategy values {'mean', 'median', 'most_frequent', None}. If Value is None and null is present then
                 exception will be raised
@@ -668,7 +719,8 @@ class FilterSelect:
                 and control assignment label
             control_group (string): name for control group, value in the experiment group column
             treatment_group (string): name for treatment group, value in the experiment group column
-            n_bins (int, optional): number of bins to be used for bin-based uplift filter methods
+            n_bins (int, optional): number of bins to be used for bin-based uplift filter methods.
+                A feature with at most n_bins distinct values gets one bin per value
             null_impute (str, optional, default=None): impute np.nan present in the data taking on of the following
                 strategy values {'mean', 'median', 'most_frequent', None}. If value is None and null is present then
                 exception will be raised
@@ -676,6 +728,7 @@ class FilterSelect:
                 order takes 3 values: 1,2,3. order = 1 corresponds to linear importance of the feature, order=2
                 corresponds to quadratic and linear importance of the feature,
             order= 3 will calculate feature importance up to cubic forms.
+                A feature with k distinct values is tested up to order k - 1.
             disp (bool): Set to True to print convergence messages for Logistic regression convergence in LR method.
 
         Returns:
