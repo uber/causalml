@@ -501,6 +501,8 @@ def test_zero_caliper_rejects_near_match_with_replacement():
 
     assert matcher.match(df, "w", ["score"]).empty
     assert matcher.matched_indexes_.empty
+
+
 @pytest.mark.parametrize("replace", [False, True])
 def test_match_by_group_skips_groups_with_one_arm(replace):
     df = pd.DataFrame(
