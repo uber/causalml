@@ -104,7 +104,11 @@ def plot(
         if chance_level_kw is not None:
             chance_level_line_kw.update(**chance_level_kw)
 
-        ax.plot([0, df.index[-1]], [0, df.iloc[-1, 0]], **chance_level_line_kw)
+        # Gain and Qini add up over the population, so random targeting climbs from
+        # zero. Lift is an average, so random targeting stays at the overall lift.
+        end = df.iloc[-1, 0]
+        start = end if kind == "lift" else 0
+        ax.plot([0, df.index[-1]], [start, end], **chance_level_line_kw)
         ax.legend()
 
     ax.set_xlabel("Population")

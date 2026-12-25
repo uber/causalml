@@ -9,6 +9,8 @@ Unreleased
 
 Bug Fixes
 ~~~~~~~~~
+* ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
+  lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
   ``X`` when adding the treatment column, instead of converting every column to ``object``
   and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or

@@ -6,6 +6,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
 
 from causalml.metrics.visualize import (
+    RANDOM_COL,
     auuc_score,
     get_cumlift,
     get_tmlegain,
@@ -323,3 +324,18 @@ def test_get_tmlegain_normalize_keeps_the_bounds_on_one_scale(
 
     assert np.abs(normalized["model"].iloc[-1]) == pytest.approx(1.0)
     pd.testing.assert_frame_equal(normalized, gain / np.abs(gain["model"].iloc[-1]))
+
+
+@pytest.mark.parametrize("kind", ["lift", "gain", "qini"])
+def test_plot_chance_level_matches_random_targeting(kind):
+    df = _effect_ordered_data().drop(columns="tau")
+
+    ax = plot(df, kind=kind)
+    (random_line,) = [l for l in ax.get_lines() if l.get_label() == RANDOM_COL]
+    model_line = next(l for l in ax.get_lines() if l.get_label() == "const")
+    plt.close("all")
+
+    end = model_line.get_ydata()[-1]
+    # Lift is an average over the targeted units, gain and Qini are totals.
+    start = end if kind == "lift" else 0
+    np.testing.assert_allclose(random_line.get_ydata(), [start, end])
