@@ -1,5 +1,6 @@
 import random
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +17,7 @@ from causalml.dataset import (
     make_uplift_classification_logistic,
 )
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
+from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
 
 
@@ -162,3 +164,37 @@ def test_make_uplift_classification_logistic_rejects_mix_without_uplift_features
             n_mix_informative_uplift_dict={"treatment2": 1},
             delta_uplift_dict={"treatment1": 0.02},
         )
+
+
+@pytest.fixture
+def synthetic_summary():
+    yield pd.DataFrame(
+        {
+            "Abs % Error of ATE": [0.0, 0.1, 0.2],
+            "MSE": [0.0, 0.3, 0.4],
+            "KL Divergence": [0.0, 0.5, 0.6],
+        },
+        index=["Actuals", "S Learner (LR)", "T Learner (LR)"],
+    )
+    plt.close("all")
+
+
+def test_scatter_plot_summary_labels_every_learner(synthetic_summary):
+    # xs[i] looked up the label i, which raises a KeyError on pandas 3.
+    scatter_plot_summary(synthetic_summary, k=1)
+
+    labels = [text.get_text() for text in plt.gca().texts]
+    assert labels == list(synthetic_summary.index)
+
+
+def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
+    # drop_cols was applied to the train and validation columns, so naming a
+    # metric raised a KeyError.
+    plt.close("all")
+    bar_plot_summary_holdout(
+        synthetic_summary, synthetic_summary, k=1, drop_cols=["KL Divergence"]
+    )
+
+    titles = [plt.figure(num).axes[0].get_title() for num in plt.get_fignums()]
+    assert len(titles) == 2
+    assert not any("KL Divergence" in title for title in titles)
