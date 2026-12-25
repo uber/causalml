@@ -356,7 +356,13 @@ class BaseRLearner(BaseLearner):
                 else:
                     p = self._format_p(p, self.t_groups)
                 te_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
+                    X,
+                    treatment_np,
+                    y_np,
+                    p,
+                    size=bootstrap_size,
+                    rng=rng,
+                    sample_weight=sample_weight,
                 )
                 te_bootstraps[:, :, i] = te_b
 
@@ -472,7 +478,13 @@ class BaseRLearner(BaseLearner):
                 else:
                     p = self._format_p(p, self.t_groups)
                 cate_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
+                    X,
+                    treatment_np,
+                    y_np,
+                    p,
+                    size=bootstrap_size,
+                    rng=rng,
+                    sample_weight=sample_weight,
                 )
                 ate_bootstraps[:, n] = cate_b.mean(axis=0)
 

@@ -6,6 +6,7 @@ import pytest
 from unittest.mock import patch
 
 from sklearn.base import clone
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
@@ -3039,6 +3040,44 @@ def test_dr_learner_pretrain_before_fit_raises():
         BaseDRRegressor(learner=_DT_REG).estimate_ate(
             X=_X, treatment=_TREATMENT, y=_Y_CONT, pretrain=True
         )
+
+
+@pytest.mark.parametrize("estimate", ["ate", "cate"])
+def test_rlearner_bootstrap_resamples_sample_weight(estimate):
+    n = 80
+    treatment = np.arange(n) % 2
+    tau = np.where(np.arange(n) < 60, 2.0, -2.0)
+    weights = np.where(tau > 0, 1.0, 9.0)
+    # With m(X) = 0 and p = 0.5, the effect target is tau and the R-loss
+    # weights are constant, so each refit predicts the weighted mean of tau.
+    learner = BaseRLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        effect_learner=DummyRegressor(),
+        n_fold=2,
+        random_state=RANDOM_SEED,
+        cv_n_jobs=1,
+    )
+    args = dict(
+        X=np.zeros((n, 1)),
+        treatment=treatment,
+        y=(treatment - 0.5) * tau,
+        p=np.full(n, 0.5),
+        sample_weight=pd.Series(weights, index=np.arange(n) + n),
+        n_bootstraps=10,
+        bootstrap_size=60,
+    )
+    if estimate == "ate":
+        point, lower, upper = learner.estimate_ate(**args, bootstrap_ci=True)
+    else:
+        point, lower, upper = learner.fit_predict(**args, return_ci=True)
+
+    rng = np.random.RandomState(RANDOM_SEED)
+    rows = rng.choice(n, size=(args["n_bootstraps"], args["bootstrap_size"]))
+    draws = np.average(tau[rows], weights=weights[rows], axis=1)
+    lb, ub = np.percentile(draws, [2.5, 97.5])
+    np.testing.assert_allclose(point, np.average(tau, weights=weights))
+    np.testing.assert_allclose(lower, lb)
+    np.testing.assert_allclose(upper, ub)
 
 
 def test_base_rlearner_bootstrap_reproducibility(generate_regression_data):
