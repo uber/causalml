@@ -584,12 +584,21 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
                         or ITE with outcomes:
                         [Y_hat(X|T=0), Y_hat(X|T=1),...,Y_hat(X|T=n), ITE_1, ITE_2,...,ITE_n], dim=(samples, 2*groups-1)
         """
-        if with_outcomes:
+        if not with_outcomes:
+            return super().predict(X)
+
+        # The wider output is only for this call: restore the fitted state so that
+        # later predict() and calculate_error() calls return treatment effects again.
+        n_outputs = self.n_outputs_
+        try:
             self.n_outputs_ = self.max_outputs_
             for estimator in self.estimators_:
                 estimator._with_outcomes = True
-        y_pred = super().predict(X)
-        return y_pred
+            return super().predict(X)
+        finally:
+            self.n_outputs_ = n_outputs
+            for estimator in self.estimators_:
+                estimator._with_outcomes = False
 
     def calculate_error(
         self,
