@@ -308,6 +308,8 @@ class BaseXLearner(BaseLearner):
             models_tau_t_global = deepcopy(self.models_tau_t)
             propensity_global = self.propensity
             propensity_model_global = getattr(self, "propensity_model", None)
+            var_c_global, vars_c_global = self.var_c, self.vars_c
+            vars_t_global = self.vars_t
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -333,6 +335,8 @@ class BaseXLearner(BaseLearner):
             self.models_tau_t = deepcopy(models_tau_t_global)
             self.propensity = propensity_global
             self.propensity_model = propensity_model_global
+            self.var_c, self.vars_c = var_c_global, vars_c_global
+            self.vars_t = vars_t_global
 
             return (te, te_lower, te_upper)
 
@@ -435,6 +439,8 @@ class BaseXLearner(BaseLearner):
             models_tau_t_global = deepcopy(self.models_tau_t)
             propensity_global = self.propensity
             propensity_model_global = getattr(self, "propensity_model", None)
+            var_c_global, vars_c_global = self.var_c, self.vars_c
+            vars_t_global = self.vars_t
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -461,6 +467,8 @@ class BaseXLearner(BaseLearner):
             self.models_tau_t = deepcopy(models_tau_t_global)
             self.propensity = propensity_global
             self.propensity_model = propensity_model_global
+            self.var_c, self.vars_c = var_c_global, vars_c_global
+            self.vars_t = vars_t_global
             return ate, ate_lower, ate_upper
 
 

@@ -3147,6 +3147,35 @@ def test_rlearner_propensity_is_out_of_fold(learner):
     assert abs(np.corrcoef(learner.propensity[1], treatment)[0, 1]) < 0.2
 
 
+@pytest.mark.parametrize("ci_method", ["fit_predict", "estimate_ate"])
+@pytest.mark.parametrize(
+    "learner_class", [BaseXRegressor, BaseRRegressor, BaseDRRegressor]
+)
+def test_bootstrap_ci_keeps_the_state_of_fit(learner_class, ci_method):
+    np.random.seed(RANDOM_SEED)
+    y, X, treatment, _, _, _ = synthetic_data(mode=1, n=600)
+    learner = learner_class(LinearRegression())
+    ci_flag = {"fit_predict": "return_ci", "estimate_ate": "bootstrap_ci"}[ci_method]
+
+    # A fit without the bootstrap, from the same random state, is the reference.
+    np.random.seed(RANDOM_SEED)
+    getattr(learner, ci_method)(X=X, treatment=treatment, y=y)
+    expected = learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    np.random.seed(RANDOM_SEED)
+    getattr(learner, ci_method)(
+        X=X,
+        treatment=treatment,
+        y=y,
+        n_bootstraps=2,
+        bootstrap_size=200,
+        **{ci_flag: True},
+    )
+    actual = learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    np.testing.assert_allclose(actual, expected)
+
+
 def test_get_importance_permutation_accepts_any_estimator():
     rng = np.random.default_rng(RANDOM_SEED)
     X = rng.normal(size=(300, 3))

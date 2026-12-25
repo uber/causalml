@@ -343,6 +343,7 @@ class BaseRLearner(BaseLearner):
             _classes_global = self._classes
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
+            vars_c_global, vars_t_global = self.vars_c, self.vars_t
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -368,6 +369,7 @@ class BaseRLearner(BaseLearner):
             self._classes = _classes_global
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.vars_c, self.vars_t = vars_c_global, vars_t_global
 
             return (te, te_lower, te_upper)
 
@@ -458,6 +460,7 @@ class BaseRLearner(BaseLearner):
             _classes_global = self._classes
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
+            vars_c_global, vars_t_global = self.vars_c, self.vars_t
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -484,6 +487,7 @@ class BaseRLearner(BaseLearner):
             self._classes = _classes_global
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.vars_c, self.vars_t = vars_c_global, vars_t_global
             return ate, ate_lower, ate_upper
 
 
