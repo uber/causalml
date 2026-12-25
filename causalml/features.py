@@ -254,7 +254,7 @@ def load_data(data, features, transformations={}):
     Args:
         data (pandas.DataFrame): total input data
         features (list of str): column names to be used in the inference model
-        transformation (dict of (str, func)): transformations to be applied to features
+        transformations (dict of (str, func)): transformations to be applied to features
 
     Returns:
         X (numpy.ndarray): a feature matrix
@@ -263,7 +263,7 @@ def load_data(data, features, transformations={}):
     df = data[features].copy()
 
     bool_cols = [col for col in df.columns if df[col].dtype == bool]
-    df.loc[:, bool_cols] = df[bool_cols].astype(int)
+    df[bool_cols] = df[bool_cols].astype(int)
 
     for col, transformation in transformations.items():
         logger.info("Applying {} to {}".format(transformation.__name__, col))

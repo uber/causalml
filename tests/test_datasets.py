@@ -1,5 +1,6 @@
 import random
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -131,3 +132,33 @@ def test_make_uplift_classification_logistic_with_fewer_associations_than_featur
 
     assert len(df) == 400
     assert set(x_names) <= set(df.columns)
+
+
+def test_make_uplift_classification_logistic_mixes_uplift_features_of_the_treatment():
+    df, x_names = make_uplift_classification_logistic(
+        n_samples=100,
+        n_uplift_dict={"treatment1": 1, "treatment2": 1, "treatment3": 1},
+        n_mix_informative_uplift_dict={"treatment1": 1, "treatment2": 1},
+    )
+    informative = df[[x for x in x_names if x.endswith("_informative")]]
+    uplift = df[[x for x in x_names if x.endswith("_uplift")]]
+    mix = df[[x for x in x_names if x.endswith("_mix")]]
+    assert mix.shape[1] == 2
+
+    # The mix is exact, so regressing it on its sources recovers the weights.
+    sources = np.column_stack([informative, uplift])
+    weights = np.linalg.lstsq(sources, mix, rcond=None)[0][informative.shape[1] :]
+    # One row per treatment's uplift feature, one column per mix feature.
+    np.testing.assert_array_equal(
+        np.abs(weights) > 1e-8, [[True, False], [False, True], [False, False]]
+    )
+
+
+def test_make_uplift_classification_logistic_rejects_mix_without_uplift_features():
+    with pytest.raises(ValueError, match="'treatment2'.*n_uplift_dict"):
+        make_uplift_classification_logistic(
+            n_samples=100,
+            n_uplift_dict={"treatment1": 1},
+            n_mix_informative_uplift_dict={"treatment2": 1},
+            delta_uplift_dict={"treatment1": 0.02},
+        )

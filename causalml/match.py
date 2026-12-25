@@ -181,6 +181,18 @@ class NearestNeighborMatch:
         sdcal = self.caliper * np.std(data[score_cols].values)
 
         if self.replace:
+            if len(match_from) == 0 or len(match_to) == 0:
+                # Nothing to match, e.g. a group without control rows in
+                # match_by_group(). StandardScaler rejects an empty side.
+                self.matched_indexes_ = pd.DataFrame(
+                    {"from": match_from.index[:0], "to": match_to.index[:0]}
+                )
+                return data.iloc[0:0]
+
+            # Use every candidate when there are fewer of them than the ratio,
+            # as the search without replacement does.
+            ratio = min(self.ratio, len(match_to))
+
             scaler = StandardScaler()
             scaler.fit(data[score_cols])
             match_from_scaled = pd.DataFrame(
@@ -193,19 +205,26 @@ class NearestNeighborMatch:
             # SD is the same as caliper because we use a StandardScaler above
             sdcal = self.caliper
 
+            # At zero caliper only equality matters. Manhattan distance avoids
+            # cancellation that can round small Euclidean distances to zero.
             matching_model = NearestNeighbors(
-                n_neighbors=self.ratio, n_jobs=self.n_jobs
+                n_neighbors=ratio,
+                n_jobs=self.n_jobs,
+                metric="manhattan" if sdcal == 0 else "minkowski",
             )
             matching_model.fit(match_to_scaled)
             distances, indices = matching_model.kneighbors(match_from_scaled)
-            # distances and indices are (n_obs, self.ratio) matrices.
+            # distances and indices are (n_obs, ratio) matrices.
             # To index easily, reshape distances, indices and treatment into
-            # the (n_obs * self.ratio, 1) matrices and data frame.
+            # the (n_obs * ratio, 1) matrices and data frame.
             distances = distances.T.flatten()
             indices = indices.T.flatten()
-            match_from_scaled = pd.concat([match_from_scaled] * self.ratio, axis=0)
+            match_from_scaled = pd.concat([match_from_scaled] * ratio, axis=0)
 
-            cond = (distances / np.sqrt(len(score_cols))) < sdcal
+            if sdcal == 0:
+                cond = distances == 0
+            else:
+                cond = (distances / np.sqrt(len(score_cols))) < sdcal
             # Capture the full (from, to) pair mapping before deduplicating the
             # from-side, so ``matched_indexes_`` (set below) can expose every
             # matched pair -- not just the unique from-indices.
@@ -237,35 +256,69 @@ class NearestNeighborMatch:
             # so it cannot be repeated to recover pairs under ``ratio > 1``.
             from_pairs_list = []
             to_pairs_list = []
-            match_to["unmatched"] = True
+            to_scores = match_to[score_col]
+            if (
+                match_to.index.is_unique
+                and match_from.index.is_unique
+                and isinstance(to_scores.dtype, np.dtype)
+                and to_scores.dtype.kind in "iuf"
+            ):
+                # Same greedy search on plain arrays. argpartition sees the same
+                # distances in the same order as the pandas loop below, so ties
+                # and the order of the ``ratio`` picks are unchanged, but the
+                # unmatched pool is no longer rebuilt as a Series for every row.
+                to_values = to_scores.to_numpy()
+                from_values = match_from[score_col].to_numpy()[
+                    match_from.index.get_indexer(from_indices)
+                ]
+                unmatched = np.ones(len(to_values), dtype=bool)
+                for from_idx, from_value in zip(from_indices, from_values):
+                    available = np.flatnonzero(unmatched)
+                    if len(available) == 0:
+                        break
+                    dist = np.abs(to_values[available] - from_value)
+                    kth = min(self.ratio, len(dist) - 1)
+                    from_idx_added = False
+                    for pos in np.argpartition(dist, kth)[: self.ratio]:
+                        if dist[pos] <= sdcal:
+                            if not from_idx_added:
+                                from_idx_matched.append(from_idx)
+                                from_idx_added = True
+                            to_idx = match_to.index[available[pos]]
+                            to_idx_matched.append(to_idx)
+                            from_pairs_list.append(from_idx)
+                            to_pairs_list.append(to_idx)
+                            unmatched[available[pos]] = False
+            else:
+                match_to["unmatched"] = True
 
-            for from_idx in from_indices:
-                dist = np.abs(
-                    match_to.loc[match_to.unmatched, score_col]
-                    - match_from.loc[from_idx, score_col]
-                )
-                # Stop early once the control pool is exhausted; otherwise
-                # np.argpartition below would be called on an empty array.
-                if len(dist) == 0:
-                    break
-                # Gets up to self.ratio lowest dists. Cap the partition index at
-                # the last available position so argpartition does not raise
-                # "kth out of bounds" when fewer than self.ratio controls remain
-                # (e.g. balanced 1:1 matching, where the final treatment unit
-                # sees a single unmatched control).
-                kth = min(self.ratio, len(dist) - 1)
-                to_np_idx_list = np.argpartition(dist, kth)[: self.ratio]
-                to_idx_list = dist.index[to_np_idx_list]
-                from_idx_added = False
-                for i, to_idx in enumerate(to_idx_list):
-                    if dist[to_idx] <= sdcal:
-                        if not from_idx_added:
-                            from_idx_matched.append(from_idx)
-                            from_idx_added = True
-                        to_idx_matched.append(to_idx)
-                        from_pairs_list.append(from_idx)
-                        to_pairs_list.append(to_idx)
-                        match_to.loc[to_idx, "unmatched"] = False
+                for from_idx in from_indices:
+                    dist = np.abs(
+                        match_to.loc[match_to.unmatched, score_col]
+                        - match_from.loc[from_idx, score_col]
+                    )
+                    # Stop early once the control pool is exhausted; otherwise
+                    # np.argpartition below would be called on an empty array.
+                    if len(dist) == 0:
+                        break
+                    # Gets up to self.ratio lowest dists. Cap the partition index at
+                    # the last available position so argpartition does not raise
+                    # "kth out of bounds" when fewer than self.ratio controls remain
+                    # (e.g. balanced 1:1 matching, where the final treatment unit
+                    # sees a single unmatched control).
+                    kth = min(self.ratio, len(dist) - 1)
+                    to_np_idx_list = np.argpartition(dist, kth)[: self.ratio]
+                    to_idx_list = dist.index[to_np_idx_list]
+                    from_idx_added = False
+                    for i, to_idx in enumerate(to_idx_list):
+                        if dist[to_idx] <= sdcal:
+                            if not from_idx_added:
+                                from_idx_matched.append(from_idx)
+                                from_idx_added = True
+                            to_idx_matched.append(to_idx)
+                            from_pairs_list.append(from_idx)
+                            to_pairs_list.append(to_idx)
+                            match_to.loc[to_idx, "unmatched"] = False
 
         # Persist the (from, to) pair mapping so callers can join matched pairs
         # back onto the original data without re-running the matching. See

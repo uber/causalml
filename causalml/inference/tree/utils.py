@@ -111,35 +111,38 @@ def cat_transform(dfx, kpix, kpi1):
 
 def cv_fold_index(n, i, k, random_seed=2018):
     """
-    Encoding string features.
+    Get the indices of the samples assigned to the i-th fold of a k-fold split.
+
+    Each sample is assigned to one of the k folds at random. The assignment is
+    drawn from a generator seeded with random_seed, so the global NumPy random
+    state is left untouched.
 
     Args
     ----
 
-    dfx : dataframe
-        The inputs data dataframe.
+    n : int
+        The number of samples.
 
-    kpix : string
-        The column of the feature.
+    i : int
+        The fold index, from 0 to k - 1.
 
-    kpi1 : list
-        The list of feature names.
+    k : int
+        The number of folds.
+
+    random_seed : int, optional (default = 2018)
+        The random seed used to assign samples to folds.
 
     Returns
     -------
-    dfx : DataFrame
-        The updated dataframe containing the encoded data.
-
-    kpi1 : list
-        The updated feature names containing the new dummy feature names.
+    fold_i_index : numpy.ndarray
+        The indices of the samples in the i-th fold.
     """
-    np.random.seed(random_seed)
-    rlist = np.random.choice(a=range(k), size=n, replace=True)
+    rng = np.random.RandomState(random_seed)
+    rlist = rng.choice(a=range(k), size=n, replace=True)
     fold_i_index = np.where(rlist == i)[0]
     return fold_i_index
 
 
-# Categorize continuous variable
 def cat_continuous(x, granularity="Medium"):
     """
     Categorize (bin) continuous variable based on percentile.

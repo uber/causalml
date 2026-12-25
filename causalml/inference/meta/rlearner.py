@@ -343,6 +343,7 @@ class BaseRLearner(BaseLearner):
             _classes_global = self._classes
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
+            vars_c_global, vars_t_global = self.vars_c, self.vars_t
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -355,7 +356,13 @@ class BaseRLearner(BaseLearner):
                 else:
                     p = self._format_p(p, self.t_groups)
                 te_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
+                    X,
+                    treatment_np,
+                    y_np,
+                    p,
+                    size=bootstrap_size,
+                    rng=rng,
+                    sample_weight=sample_weight,
                 )
                 te_bootstraps[:, :, i] = te_b
 
@@ -368,6 +375,7 @@ class BaseRLearner(BaseLearner):
             self._classes = _classes_global
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.vars_c, self.vars_t = vars_c_global, vars_t_global
 
             return (te, te_lower, te_upper)
 
@@ -387,8 +395,10 @@ class BaseRLearner(BaseLearner):
 
         Args:
             X (np.matrix, np.array, pd.DataFrame, pl.DataFrame, or pl.LazyFrame): a feature matrix
-            treatment (np.array, pd.Series, or pl.Series): only needed when pretrain=False, a treatment vector
-            y (np.array, pd.Series, or pl.Series): only needed when pretrain=False, an outcome vector
+            treatment (np.array, pd.Series, or pl.Series): a treatment vector.
+                Required when pretrain=True to estimate the ATE confidence interval.
+            y (np.array, pd.Series, or pl.Series): an outcome vector.
+                Only needed when pretrain=False.
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
@@ -406,11 +416,15 @@ class BaseRLearner(BaseLearner):
         y_np = to_numpy(y)
 
         if pretrain:
+            if treatment is None:
+                raise ValueError(
+                    "treatment must be provided when pretrain=True "
+                    "to estimate the ATE confidence interval."
+                )
             te = self.predict(X, p)
         else:
             if treatment is None or y is None:
                 raise ValueError("treatment and y must be provided when pretrain=False")
-
             te = self.fit_predict(
                 X,
                 treatment,
@@ -452,6 +466,7 @@ class BaseRLearner(BaseLearner):
             _classes_global = self._classes
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
+            vars_c_global, vars_t_global = self.vars_c, self.vars_t
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -463,7 +478,13 @@ class BaseRLearner(BaseLearner):
                 else:
                     p = self._format_p(p, self.t_groups)
                 cate_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
+                    X,
+                    treatment_np,
+                    y_np,
+                    p,
+                    size=bootstrap_size,
+                    rng=rng,
+                    sample_weight=sample_weight,
                 )
                 ate_bootstraps[:, n] = cate_b.mean(axis=0)
 
@@ -478,6 +499,7 @@ class BaseRLearner(BaseLearner):
             self._classes = _classes_global
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.vars_c, self.vars_t = vars_c_global, vars_t_global
             return ate, ate_lower, ate_upper
 
 

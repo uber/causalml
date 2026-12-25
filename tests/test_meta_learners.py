@@ -6,6 +6,7 @@ import pytest
 from unittest.mock import patch
 
 from sklearn.base import clone
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
@@ -1893,6 +1894,21 @@ def _x_learner_and_data(kind, seed, n=1000, strength=1.5):
 
 
 @pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseXLearner_pretrain_uses_propensities_for_evaluation_rows(kind):
+    learner, X, treatment, y, _ = _x_learner_and_data(kind, RANDOM_SEED)
+    # Use different effect models so the propensity affects their weighted average.
+    learner.control_effect_learner = DecisionTreeRegressor(max_depth=1, random_state=42)
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    for rows in (slice(None, None, -1), slice(None, None, 2)):
+        args = dict(X=X[rows], treatment=treatment[rows], y=y[rows], pretrain=True)
+        expected = learner.estimate_ate(**args, p=learner.propensity[1][rows])
+        actual = learner.estimate_ate(**args)
+        np.testing.assert_allclose(actual, expected)
+        np.testing.assert_allclose(actual[0], learner.predict(X[rows]).mean(axis=0))
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
 def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
     """After fit() with p there is no propensity model, so predict() and
     estimate_ate(pretrain=True) without p raise a ValueError."""
@@ -2974,6 +2990,19 @@ def test_bit_identical_estimate_ate_s():
     np.testing.assert_array_equal(ub1, ub2)
 
 
+def test_r_learner_estimate_ate_pretrain_without_treatment():
+    y, X, treatment, _, _, _ = synthetic_data(mode=1, n=N_SAMPLE, p=8, sigma=0.1)
+
+    learner = BaseRRegressor(learner=LinearRegression())
+    learner.fit(X, y=y, treatment=treatment)
+
+    with pytest.raises(
+        ValueError,
+        match="treatment must be provided when pretrain=True",
+    ):
+        learner.estimate_ate(X=X, pretrain=True)
+
+
 def test_t_regressor_return_ci_bit_identical():
     """TLearner stored bootstrap ensemble is reproducible with fixed random_state."""
     kw = dict(store_bootstraps=True, n_bootstraps=10, random_state=7)
@@ -3037,6 +3066,44 @@ def test_dr_learner_pretrain_before_fit_raises():
         BaseDRRegressor(learner=_DT_REG).estimate_ate(
             X=_X, treatment=_TREATMENT, y=_Y_CONT, pretrain=True
         )
+
+
+@pytest.mark.parametrize("estimate", ["ate", "cate"])
+def test_rlearner_bootstrap_resamples_sample_weight(estimate):
+    n = 80
+    treatment = np.arange(n) % 2
+    tau = np.where(np.arange(n) < 60, 2.0, -2.0)
+    weights = np.where(tau > 0, 1.0, 9.0)
+    # With m(X) = 0 and p = 0.5, the effect target is tau and the R-loss
+    # weights are constant, so each refit predicts the weighted mean of tau.
+    learner = BaseRLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        effect_learner=DummyRegressor(),
+        n_fold=2,
+        random_state=RANDOM_SEED,
+        cv_n_jobs=1,
+    )
+    args = dict(
+        X=np.zeros((n, 1)),
+        treatment=treatment,
+        y=(treatment - 0.5) * tau,
+        p=np.full(n, 0.5),
+        sample_weight=pd.Series(weights, index=np.arange(n) + n),
+        n_bootstraps=10,
+        bootstrap_size=60,
+    )
+    if estimate == "ate":
+        point, lower, upper = learner.estimate_ate(**args, bootstrap_ci=True)
+    else:
+        point, lower, upper = learner.fit_predict(**args, return_ci=True)
+
+    rng = np.random.RandomState(RANDOM_SEED)
+    rows = rng.choice(n, size=(args["n_bootstraps"], args["bootstrap_size"]))
+    draws = np.average(tau[rows], weights=weights[rows], axis=1)
+    lb, ub = np.percentile(draws, [2.5, 97.5])
+    np.testing.assert_allclose(point, np.average(tau, weights=weights))
+    np.testing.assert_allclose(lower, lb)
+    np.testing.assert_allclose(upper, ub)
 
 
 def test_base_rlearner_bootstrap_reproducibility(generate_regression_data):
@@ -3158,3 +3225,54 @@ def test_rlearner_propensity_is_out_of_fold(learner):
     learner.fit(X=X, treatment=treatment, y=y, verbose=False)
 
     assert abs(np.corrcoef(learner.propensity[1], treatment)[0, 1]) < 0.2
+
+
+@pytest.mark.parametrize("ci_method", ["fit_predict", "estimate_ate"])
+@pytest.mark.parametrize(
+    "learner_class", [BaseXRegressor, BaseRRegressor, BaseDRRegressor]
+)
+def test_bootstrap_ci_keeps_the_state_of_fit(learner_class, ci_method):
+    np.random.seed(RANDOM_SEED)
+    y, X, treatment, _, _, _ = synthetic_data(mode=1, n=600)
+    learner = learner_class(LinearRegression())
+    ci_flag = {"fit_predict": "return_ci", "estimate_ate": "bootstrap_ci"}[ci_method]
+
+    # A fit without the bootstrap, from the same random state, is the reference.
+    np.random.seed(RANDOM_SEED)
+    getattr(learner, ci_method)(X=X, treatment=treatment, y=y)
+    expected = learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    np.random.seed(RANDOM_SEED)
+    getattr(learner, ci_method)(
+        X=X,
+        treatment=treatment,
+        y=y,
+        n_bootstraps=2,
+        bootstrap_size=200,
+        **{ci_flag: True},
+    )
+    actual = learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_get_importance_permutation_accepts_any_estimator():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(300, 3))
+    treatment = rng.binomial(1, 0.5, size=300)
+    tau = 2 * X[:, 0]
+    y = tau * treatment
+    learner = BaseTRegressor(LinearRegression()).fit(X=X, treatment=treatment, y=y)
+
+    # LinearRegression has no feature_importances_
+    kwargs = dict(X=X, tau=tau, model_tau_feature=LinearRegression())
+    importance = learner.get_importance(
+        method="permutation", random_state=RANDOM_SEED, **kwargs
+    )[1]
+    assert importance.index[0] == "Feature_000"
+    assert importance.iloc[0] > 1
+    np.testing.assert_allclose(importance.iloc[1:], 0, atol=1e-8)
+
+    # method="auto" still needs them
+    with pytest.raises(AssertionError, match="feature_importances_"):
+        learner.get_importance(method="auto", **kwargs)

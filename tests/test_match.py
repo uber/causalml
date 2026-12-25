@@ -241,6 +241,51 @@ def test_nearest_neighbor_match_keeps_from_unit_when_later_candidate_matches(
         assert paired_treated.issubset(returned_treated)
 
 
+@pytest.mark.parametrize("ratio", [1, 3])
+@pytest.mark.parametrize("shuffle", [True, False])
+@pytest.mark.parametrize("treatment_to_control", [True, False])
+@pytest.mark.parametrize("caliper", [0.0, 0.2])
+@pytest.mark.parametrize(
+    "dtype, nullable_dtype, levels",
+    [("float64", "Float64", 100), ("int16", "Int16", 4)],
+)
+def test_nearest_neighbor_match_numpy_and_nullable_scores_agree(
+    ratio, shuffle, treatment_to_control, caliper, dtype, nullable_dtype, levels
+):
+    """A NumPy score column and a nullable one hold the same values, so
+    matching without replacement must pick the same pairs in the same order,
+    including among tied scores."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    df = pd.DataFrame(
+        {
+            SCORE_COL: rng.randint(levels, size=n).astype(dtype),
+            TREATMENT_COL: (rng.uniform(size=n) < 0.4).astype(int),
+        },
+        index=rng.permutation(n) * 2 + 1,
+    )
+    df_nullable = df.astype({SCORE_COL: nullable_dtype})
+
+    results = []
+    for data in (df, df_nullable):
+        psm = NearestNeighborMatch(
+            caliper=caliper,
+            replace=False,
+            ratio=ratio,
+            shuffle=shuffle,
+            treatment_to_control=treatment_to_control,
+            random_state=RANDOM_SEED,
+        )
+        matched = psm.match(
+            data=data, treatment_col=TREATMENT_COL, score_cols=[SCORE_COL]
+        )
+        results.append((matched.index.tolist(), psm.matched_indexes_))
+
+    assert len(results[0][0]) > 0
+    assert results[0][0] == results[1][0]
+    pd.testing.assert_frame_equal(results[0][1], results[1][1])
+
+
 def test_match_optimizer(generate_unmatched_data):
     df, features = generate_unmatched_data()
 
@@ -437,3 +482,52 @@ def test_match_optimizer_named_index_matches_unnamed_index():
     named_matched = MatchOptimizer(**optimizer_kwargs).search_best_match(named_df)
 
     pd.testing.assert_frame_equal(named_matched, unnamed_matched, check_names=False)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_zero_caliper_keeps_only_exact_matches(replace):
+    df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.5, 0.8, 0.5, 0.9]})
+    matcher = NearestNeighborMatch(replace=replace, caliper=0)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    assert matched.index.tolist() == [0, 2]
+    assert matcher.matched_indexes_.values.tolist() == [[0, 2]]
+
+
+def test_zero_caliper_rejects_near_match_with_replacement():
+    df = pd.DataFrame({"w": [1, 0, 0], "score": [0.5, 0.5 + 1e-9, 0.9]})
+    matcher = NearestNeighborMatch(replace=True, caliper=0)
+
+    assert matcher.match(df, "w", ["score"]).empty
+    assert matcher.matched_indexes_.empty
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_match_by_group_skips_groups_with_one_arm(replace):
+    df = pd.DataFrame(
+        {
+            "g": ["a", "a", "b", "b", "c", "c"],
+            "w": [1, 0, 1, 1, 0, 0],
+            "score": [0.5, 0.5, 0.4, 0.6, 0.4, 0.6],
+        }
+    )
+    matcher = NearestNeighborMatch(replace=replace, random_state=RANDOM_SEED)
+
+    matched = matcher.match_by_group(df, "w", ["score"], "g")
+
+    pd.testing.assert_frame_equal(matched, df.loc[[0, 1]])
+    # The last group has no treated row, so its match() found no pair.
+    assert matcher.matched_indexes_.empty
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_match_uses_all_controls_when_fewer_than_ratio(replace):
+    df = pd.DataFrame({"w": [1, 0, 0], "score": [0.5, 0.5, 0.6]})
+    matcher = NearestNeighborMatch(replace=replace, ratio=3, caliper=5)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    assert sorted(matched.index) == [0, 1, 2]
+    pairs = matcher.matched_indexes_.values.tolist()
+    assert sorted(pairs) == [[0, 1], [0, 2]]

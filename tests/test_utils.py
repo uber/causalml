@@ -6,7 +6,12 @@ import pytest
 
 from causalml.inference.meta.utils import get_weighted_variance
 from causalml.inference.tree import CausalTreeRegressor
-from causalml.inference.tree.utils import cat_continuous, cat_group, timeit
+from causalml.inference.tree.utils import (
+    cat_continuous,
+    cat_group,
+    cv_fold_index,
+    timeit,
+)
 
 
 def test_weighted_variance():
@@ -83,6 +88,24 @@ def test_cat_continuous_high_granularity_uses_its_percentiles():
     # value above p45, labeled "> p90")
     assert res[99] == "> p99 (%s)" % np.percentile(x, 99)
     assert res.count(res[99]) == 1
+
+
+def test_cv_fold_index_does_not_touch_global_random_state():
+    np.random.seed(0)
+    expected = np.random.rand(3)
+
+    np.random.seed(0)
+    cv_fold_index(n=100, i=0, k=5)
+    assert np.array_equal(np.random.rand(3), expected)
+
+
+def test_cv_fold_index_partitions_samples_and_is_reproducible():
+    n, k = 100, 5
+    folds = [cv_fold_index(n=n, i=i, k=k) for i in range(k)]
+
+    assert sorted(np.concatenate(folds)) == list(range(n))
+    assert np.array_equal(folds[2], cv_fold_index(n=n, i=2, k=k))
+    assert not np.array_equal(folds[2], cv_fold_index(n=n, i=2, k=k, random_seed=1))
 
 
 @pytest.mark.parametrize("as_category", [False, True])

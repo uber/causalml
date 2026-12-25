@@ -9,6 +9,8 @@ Unreleased
 
 Bug Fixes
 ~~~~~~~~~
+* ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
+  lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
   ``X`` when adding the treatment column, instead of converting every column to ``object``
   and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
@@ -25,6 +27,8 @@ Bug Fixes
 * ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
   rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
   ``get_tmleqini`` (#1149).
+* The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
+  imported with.
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
@@ -39,6 +43,10 @@ Bug Fixes
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
   ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
   ``AttributeError`` (#1129).
+* Uplift trees and forests compute ``feature_importances_`` from the gains of the splits
+  again, so the values change. In 0.18.0 they came from placeholder node impurities, which
+  gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
+  ``CIT`` and ``IDDP`` (#1171).
 
 0.18.0 (Oct 2026)
 -----------------
