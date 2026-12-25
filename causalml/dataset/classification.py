@@ -208,7 +208,8 @@ def make_uplift_classification_logistic(
         Dictionary of {treatment_key: number_of_features_for_uplift}.
     n_mix_informative_uplift_dict: dictionary, optional (default: {'treatment1': 1, 'treatment2': 1, 'treatment3': 1})
         Number of mix features for each treatment. The mix feature is defined as a linear combination
-        of a randomly selected informative classification feature and a randomly selected uplift feature.
+        of a randomly selected informative classification feature and a randomly selected uplift feature of the
+        same treatment, so the treatment needs at least one feature in n_uplift_dict.
         The mixture is made by a weighted sum (p*feature1 + (1-p)*feature2), where the weight p is drawn from a uniform
         distribution between 0 and 1.
     delta_uplift_dict: dictionary, optional (default: {'treatment1': .02, 'treatment2': .05, 'treatment3': -.05})
@@ -338,6 +339,7 @@ def make_uplift_classification_logistic(
         df1[x_name_i] = np.random.normal(0, 1, df1.shape[0])
 
     # Generate uplift features ------------------------------------------------#
+    x_name_uplift_dict = dict()
     x_name_uplift_transformed_dict = dict()
     for treatment_key_i in treatment_name:
         treatment_index = df1.index[
@@ -362,6 +364,7 @@ def make_uplift_classification_logistic(
                 else:
                     df1[x_name_i] = _fixed_transformation(f_list, x, xi % len(f_list))
                 x_name_uplift_transformed.append(x_name_i)
+            x_name_uplift_dict[treatment_key_i] = x_name_uplift
             x_name_uplift_transformed_dict[treatment_key_i] = x_name_uplift_transformed
 
     # generate mixed informative and uplift features
@@ -370,13 +373,19 @@ def make_uplift_classification_logistic(
             treatment_key_i in n_mix_informative_uplift_dict
             and n_mix_informative_uplift_dict[treatment_key_i] > 0
         ):
+            if treatment_key_i not in x_name_uplift_dict:
+                raise ValueError(
+                    f"n_mix_informative_uplift_dict asks for mix features for "
+                    f"{treatment_key_i!r}, which has no features in n_uplift_dict"
+                )
             for xi in range(n_mix_informative_uplift_dict[treatment_key_i]):
                 x_name_i = "x" + str(len(x_name) + 1) + "_mix"
                 x_name.append(x_name_i)
                 p_weight = np.random.uniform(0, 1)
                 df1[x_name_i] = (
                     p_weight * df1[np.random.choice(x_informative_name)]
-                    + (1 - p_weight) * df1[np.random.choice(x_name_uplift)]
+                    + (1 - p_weight)
+                    * df1[np.random.choice(x_name_uplift_dict[treatment_key_i])]
                 )
 
     # generate conversion probability ------------------------------------------------#
