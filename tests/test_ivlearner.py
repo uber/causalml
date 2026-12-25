@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 import numpy as np
 from scipy.stats import norm
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
@@ -180,6 +181,25 @@ def test_drivlearner_ate_with_hidden_confounding(learner):
 
     assert ate.mean() == pytest.approx(1, abs=0.1)
     # the standard error matches the spread of the estimates across datasets
+    se = (ub - lb) / (2 * norm.ppf(0.975))
+    assert se.mean() == pytest.approx(ate.std(), rel=0.35)
+
+
+@pytest.mark.parametrize("shift", [2, 10])
+def test_drivlearner_ate_interval_with_biased_outcome_model(shift):
+    """The outcome model predicts 0 for outcomes around `shift`."""
+    estimates = []
+    for seed in range(20):
+        X, assignment, treatment, y, p = _confounded_iv_data(seed)
+        np.random.seed(seed)
+        learner = _driv_learner(DummyRegressor(strategy="constant", constant=0))
+        estimates.append(
+            learner.estimate_ate(
+                X=X, assignment=assignment, treatment=treatment, y=y + shift, p=p
+            )
+        )
+    ate, lb, ub = np.array(estimates)[:, :, 0].T
+
     se = (ub - lb) / (2 * norm.ppf(0.975))
     assert se.mean() == pytest.approx(ate.std(), rel=0.35)
 

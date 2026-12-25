@@ -47,7 +47,8 @@ Bug Fixes
 * ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
   weighted by a term that contains the unit's own treatment, so with hidden confounding the
   estimates matched the plain difference between treated and untreated units. Estimates change.
-  The ATE standard error is also divided by the square root of the sample size.
+  The ATE standard error is also divided by the square root of the sample size, and it is no
+  longer too small or ``NaN`` when the outcome model is biased (#1159).
 
 0.18.0 (Oct 2026)
 -----------------

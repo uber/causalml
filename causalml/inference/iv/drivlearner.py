@@ -36,6 +36,14 @@ class BaseDRIVLearner(SerializableLearner):
     Details of DR-learner are available at `Kennedy (2020) <https://arxiv.org/abs/2004.14497>`_.
     The DR moment condition for LATE comes from
     `Chernozhukov et al (2018) <https://academic.oup.com/ectj/article/21/1/C1/5056401>`_.
+
+    The assignment must never make the treatment less likely: P(W=1|Z=1,X) >= P(W=1|Z=0,X). The
+    estimated share of compliers, the difference between the two, is clipped to at least 0.001.
+
+    The treatment effect model is weighted by the squared share of compliers, like ``IntentToTreatDRIV``
+    of EconML with ``opt_reweighted=True``. This is efficient if the model can represent the effect. If it
+    cannot, the model is the best fit for the weighted population, where units with a larger share of
+    compliers count more, instead of for all units equally.
     """
 
     def _is_fitted(self):
@@ -584,20 +592,14 @@ class BaseDRIVLearner(SerializableLearner):
             )
             w = (assignment[mask]).mean()
 
+            # As the variance of one residual, these cannot be negative when the
+            # outcome or propensity predictions are biased.
             part_1 = (
-                (y_filt_1 - yhat_1).var()
-                + _ate**2 * (treatment_filt_1 - prob_treatment_1).var()
-                - 2
-                * _ate
-                * (y_filt_1 * treatment_filt_1 - yhat_1 * prob_treatment_1).mean()
-            )
+                (y_filt_1 - yhat_1) - _ate * (treatment_filt_1 - prob_treatment_1)
+            ).var()
             part_0 = (
-                (y_filt_0 - yhat_0).var()
-                + _ate**2 * (treatment_filt_0 - prob_treatment_0).var()
-                - 2
-                * _ate
-                * (y_filt_0 * treatment_filt_0 - yhat_0 * prob_treatment_0).mean()
-            )
+                (y_filt_0 - yhat_0) - _ate * (treatment_filt_0 - prob_treatment_0)
+            ).var()
             part_2 = np.mean(
                 (
                     yhat_ts[group][mask]
