@@ -371,18 +371,18 @@ class BaseXLearner(BaseLearner):
 
         if pretrain:
             if p is None:
-                if not self.propensity:
+                if getattr(self, "propensity_model", None) is None:
                     raise ValueError(
                         "No propensity score is available. Please provide `p` or fit the learner with p=None."
                     )
-                te, dhat_cs, dhat_ts = self.predict(
-                    X, treatment, y, p=self.propensity, return_components=True
-                )
-            else:
-                p = self._format_p(p, self.t_groups)
-                te, dhat_cs, dhat_ts = self.predict(
-                    X, treatment, y, p=p, return_components=True
-                )
+                # The cached scores follow the training rows, which may differ from X.
+                p = {
+                    group: self.propensity_model[group].predict(X)
+                    for group in self.t_groups
+                }
+            te, dhat_cs, dhat_ts = self.predict(
+                X, treatment, y, p=p, return_components=True
+            )
         else:
             te, dhat_cs, dhat_ts = self.fit_predict(
                 X, treatment, y, p, return_components=True
