@@ -357,6 +357,8 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
                 "kernel-backed UpliftRandomForestClassifier and is ignored.",
                 UserWarning,
             )
+        # set_params() updates evaluationFunction only, so map it again here.
+        self.criterion = self.evaluationFunction
         # The legacy forest clamps max_features to the feature count; the kernel
         # tree validates 0 < max_features <= n_features strictly. Clamp for the
         # tree build, then restore so get_params / clone report the original.
