@@ -1207,3 +1207,21 @@ def test_kernel_uplift_honest_reestimate_uses_sample_weight():
             if mask.any():
                 expected = np.average(y[mask], weights=sample_weight[mask])
                 assert tree.tree_.value[leaf, group_index, 0] == pytest.approx(expected)
+
+
+def test_uplift_tree_plot_escapes_names():
+    """Names holding HTML characters used to break the graph's labels, those
+    ``cat_transform`` gives a binned feature (``age_<= p10 (26.99)``) included."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 2000
+    X = rng.integers(0, 2, size=(n, 1)).astype(float)
+    treatment = rng.choice(["control", "R&D <b>"], size=n)
+    y = rng.binomial(1, 0.2 + 0.5 * X[:, 0] * (treatment != "control"))
+    model = UpliftTreeClassifier(control_name="control", random_state=RANDOM_SEED)
+    model.fit(X, treatment=treatment, y=y)
+
+    dot = uplift_tree_plot(model.fitted_uplift_tree, ["age_<= p10"]).to_string()
+
+    assert "age_&lt;= p10 &ge; 0.5" in dot
+    # In the group sizes of all three nodes and the means of the two leaves.
+    assert dot.count("R&amp;D &lt;b&gt;:") == 5
