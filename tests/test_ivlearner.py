@@ -8,6 +8,7 @@ from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
 
 from causalml.inference.iv import BaseDRIVLearner
+from causalml.inference.iv.drivlearner import _initial_effect
 from causalml.metrics import ape, auuc_score
 
 from .const import RANDOM_SEED, ERROR_THRESHOLD
@@ -161,6 +162,73 @@ def _driv_learner(learner=LinearRegression(), **kwargs):
         learner=learner,
         treatment_effect_learner=LinearRegression(),
         **kwargs,
+    )
+
+
+def _heterogeneous_iv_data(reverse_on_left, n=6000):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.choice([-1.0, 1.0], size=(n, 1))
+    left = X[:, 0] < 0
+    assignment = rng.integers(0, 2, size=n)
+    reverse = left & reverse_on_left
+    p0 = np.where(reverse, 0.8, 0.2)
+    p1 = np.where(reverse, 0.2, 0.8)
+    u = rng.uniform(size=n)
+    treatment = (u < np.where(assignment, p1, p0)).astype(int)
+    tau = np.where(left, 1.0, 3.0)
+    y = X[:, 0] + tau * treatment + 2 * (u - 0.5) + rng.normal(scale=0.5, size=n)
+    return X, assignment, treatment, y, (p0, p1)
+
+
+def test_drivlearner_cate_with_mixed_compliance_signs():
+    X, assignment, treatment, y, p = _heterogeneous_iv_data(reverse_on_left=True)
+    learner = _driv_learner()
+    learner.fit(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=np.full(len(y), 0.5),
+        seed=RANDOM_SEED,
+    )
+
+    cate = learner.predict(np.array([[-1.0], [1.0]])).ravel()
+    np.testing.assert_allclose(cate, [1.0, 3.0], rtol=0, atol=0.1)
+
+
+def test_initial_effect_when_signed_compliance_cancels():
+    # Equal numbers of rows with compliance 0.5 and -0.5 and dr_w = 1 make
+    # sum(compliance * dr_w) exactly 0.
+    compliance = np.array([0.5, 0.5, -0.5, -0.5])
+    dr_w = np.ones(4)
+    dr_y = np.array([1.0, 2.0, -1.0, -2.0])
+    assert _initial_effect(compliance, dr_y, dr_w) == pytest.approx(3.0)
+
+    positive = np.array([0.2, 0.4, 0.6])
+    dr_y, dr_w = np.array([1.0, 2.0, 4.0]), np.array([0.5, 1.0, 1.5])
+    assert _initial_effect(positive, dr_y, dr_w) == pytest.approx(
+        np.average(dr_y, weights=positive) / np.average(dr_w, weights=positive)
+    )
+
+
+def test_drivlearner_cate_unchanged_with_positive_compliance():
+    X, assignment, treatment, y, p = _heterogeneous_iv_data(reverse_on_left=False)
+    learner = _driv_learner()
+    learner.fit(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=np.full(len(y), 0.5),
+        seed=RANDOM_SEED,
+    )
+
+    # Reference predictions from the ratio of weighted averages before sign clipping.
+    cate = learner.predict(np.array([[-1.0], [1.0]])).ravel()
+    np.testing.assert_allclose(
+        cate, [0.9211636781236742, 3.0677474277628605], rtol=0, atol=1e-9
     )
 
 
