@@ -203,6 +203,20 @@ def test_LRSRegressor(generate_regression_data):
     assert (ate_p_pt == ate_p) and (lb_pt == lb) and (ub_pt == ub)
 
 
+def test_LRSRegressor_uses_the_current_ate_alpha(generate_regression_data):
+    y, X, treatment, tau, b, e = generate_regression_data()
+    data = dict(X=X, treatment=treatment, y=y)
+    expected = LRSRegressor(ate_alpha=0.5).estimate_ate(**data)
+
+    learner = LRSRegressor()
+    learner.estimate_ate(**data)
+    learner.set_params(ate_alpha=0.5)
+
+    for pretrain in (True, False):
+        result = learner.estimate_ate(**data, pretrain=pretrain)
+        np.testing.assert_allclose(result, expected)
+
+
 def test_LRSRegressor_dataframe(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
     X_df = pd.DataFrame(X, columns=["col_" + str(i) for i in range(X.shape[1])])
