@@ -1374,6 +1374,27 @@ def test_kernel_uplift_honest_reestimate_uses_sample_weight():
                 assert tree.tree_.value[leaf, group_index, 0] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("rows", [slice(None), slice(2000)], ids=["all", "subset"])
+def test_kernel_uplift_forest_ignores_the_sample_weight_index(rows):
+    """Weights from a shuffled or filtered DataFrame stay with their own rows."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame({"x": rng.randn(3000), "w": rng.choice(["control", "t"], 3000)})
+    df["y"] = (rng.rand(3000) < 0.3 + 0.3 * (df["w"] == "t") * (df["x"] > 0)) * 1
+    df["weight"] = np.where(df["x"] > 0, 5.0, 0.1)
+    df = df.sample(frac=1, random_state=RANDOM_SEED).iloc[rows]
+
+    preds = [
+        UpliftRandomForestClassifier(
+            control_name="control", n_estimators=3, random_state=RANDOM_SEED
+        )
+        .fit(X=df[["x"]], treatment=df["w"], y=df["y"], sample_weight=weight)
+        .predict(df[["x"]])
+        for weight in (df["weight"], df["weight"].values)
+    ]
+
+    np.testing.assert_allclose(preds[0], preds[1])
+
+
 def test_uplift_tree_plot_escapes_names():
     """Names holding HTML characters used to break the graph's labels, those
     ``cat_transform`` gives a binned feature (``age_<= p10 (26.99)``) included."""
