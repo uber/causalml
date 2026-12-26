@@ -521,6 +521,27 @@ def test_causal_tree_node_pvalues_computed():
     assert model._node_pvalues[0][1] < 0.05
 
 
+@pytest.mark.parametrize("rows", [slice(None), slice(1500)], ids=["all", "subset"])
+def test_causal_tree_node_pvalues_ignore_the_pandas_index(rows):
+    """A shuffled or filtered DataFrame gives the same p-values as its arrays."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame(rng.randn(2000, 3), columns=["x0", "x1", "x2"])
+    df["w"] = rng.randint(0, 2, len(df))
+    # The treatment only has an effect where x0 is positive.
+    df["y"] = df["x0"] + (df["x0"] > 0) * df["w"] + rng.randn(len(df))
+    df = df.sample(frac=1, random_state=RANDOM_SEED).iloc[rows]
+    X = df[["x0", "x1", "x2"]]
+
+    models = [
+        CausalTreeRegressor(
+            node_pvalues=True, max_depth=2, random_state=RANDOM_SEED
+        ).fit(X=X, treatment=w, y=y)
+        for w, y in [(df["w"], df["y"]), (df["w"].values, df["y"].values)]
+    ]
+
+    assert models[0]._node_pvalues == models[1]._node_pvalues
+
+
 def test_causal_tree_node_pvalues_not_computed_by_default():
     """Node p-values are not computed when node_pvalues=False (default)."""
     rng = np.random.RandomState(RANDOM_SEED)
