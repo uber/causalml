@@ -569,6 +569,13 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
         Returns:
              self
         """
+        # The trees take their parameters from the forest when they are built, but the
+        # template that prepares the data only got them in __init__.
+        self._estimator.set_params(
+            control_name=self.control_name,
+            groups_cnt=self.groups_cnt,
+            groups_cnt_mode=self.groups_cnt_mode,
+        )
         X, y = self._estimator._prepare_data(X=X, treatment=treatment, y=y)
         return self._fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
 
