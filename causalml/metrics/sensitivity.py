@@ -609,9 +609,7 @@ class SensitivitySelectionBias(Sensitivity):
             partial_rsqs_df (pandas.DataFrame) : a data frame output from causalsens including partial rsqure
             type (str, optional): the type of plot to draw, 'raw' or 'r.squared' are supported
             ci (bool, optional): whether plot confidence intervals
-            partial_rsqs (bool, optional): whether to plot partial R-squared markers.
-                If the alpha grid omits zero, log a warning and draw only the curve
-                and any requested confidence intervals.
+            partial_rsqs (bool, optional): whether to plot partial R-squared markers (skipped with a warning if no alpha is 0)
 
         Raises:
             ValueError: if type is not 'raw' or 'r.squared'
