@@ -4,7 +4,7 @@ from abc import abstractmethod
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import norm
+from scipy.stats import norm, ttest_ind
 from sklearn.base import clone
 from numpy.testing import assert_array_almost_equal
 from sklearn.exceptions import NotFittedError
@@ -444,6 +444,28 @@ def test_causal_tree_fit_predict_with_nan(criterion):
     assert np.isfinite(te).all()
 
 
+def test_causal_tree_leaf_effects_match_rows_with_nan():
+    """Leaf effects come from the rows that ``predict`` sends to the leaf (#1209).
+
+    A row with NaN and one without could be swapped if another feature was searched
+    after the split feature. The seed sets that order, so several seeds are tried.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(1000, 3))
+    X[rng.uniform(size=X.shape) < 0.2] = np.nan
+    treatment = rng.randint(0, 2, 1000)
+    y = rng.normal(size=1000) + treatment * np.isnan(X[:, 0])
+
+    for seed in range(20):
+        tree = CausalTreeRegressor(
+            control_name=0, max_depth=4, honesty=False, random_state=seed
+        ).fit(X=X, treatment=treatment, y=y)
+        leaves = tree.apply(X)
+        means = pd.Series(y).groupby([leaves, treatment]).mean().unstack()
+        effects = (means[1] - means[0]).loc[leaves]
+        np.testing.assert_allclose(np.ravel(tree.predict(X)), effects)
+
+
 def test_causal_tree_learns_missing_routing():
     """The tree routes NaN to isolate a treatment effect carried by missingness."""
     X, treatment, y = _make_missing_effect_data(seed=RANDOM_SEED)
@@ -459,6 +481,38 @@ def test_causal_tree_learns_missing_routing():
     te_observed = float(np.ravel(model.predict(np.array([[0.0, 0.0]])))[0])
     assert te_missing > 1.0
     assert te_missing - te_observed > 0.8
+
+
+@pytest.mark.parametrize("nan_like", [0, 1])
+def test_causal_tree_decision_path_follows_missing_routing(nan_like):
+    """``decision_path`` puts rows with NaN in the leaf that ``apply`` returns (#1207).
+
+    It always sent NaN right, so the group counts and p-values of the nodes were wrong.
+    """
+    X = np.tile([0, np.nan, 1], 200).reshape(-1, 1)
+    treatment = np.repeat([0, 1], 300)
+    # Rows with NaN behave like rows with 0 (NaN goes left) or with 1 (NaN goes right).
+    leaves = 1 + np.nan_to_num(X[:, 0], nan=nan_like)
+    noise = np.random.RandomState(RANDOM_SEED).normal(size=600)
+    y = noise + treatment * (leaves == 1)
+
+    tree = CausalTreeRegressor(
+        control_name=0,
+        max_depth=1,
+        honesty=False,
+        groups_cnt=True,
+        node_pvalues=True,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(tree.apply(X), leaves)
+    path = tree.decision_path(X)
+    np.testing.assert_array_equal(path.indices[path.indptr[1:] - 1], leaves)
+    for leaf in (1, 2):
+        control, treated = (y[(leaves == leaf) & (treatment == t)] for t in (0, 1))
+        assert tree._groups_cnt[leaf] == {0: len(control), 1: len(treated)}
+        p_value = ttest_ind(treated, control, equal_var=False).pvalue
+        assert tree._node_pvalues[leaf][1] == round(p_value, 4)
 
 
 def test_causal_forest_fit_predict_with_nan():
@@ -519,6 +573,27 @@ def test_causal_tree_node_pvalues_computed():
     assert 1 in model._node_pvalues[0]
     # With a strong effect, root p-value should be small
     assert model._node_pvalues[0][1] < 0.05
+
+
+@pytest.mark.parametrize("rows", [slice(None), slice(1500)], ids=["all", "subset"])
+def test_causal_tree_node_pvalues_ignore_the_pandas_index(rows):
+    """A shuffled or filtered DataFrame gives the same p-values as its arrays."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame(rng.randn(2000, 3), columns=["x0", "x1", "x2"])
+    df["w"] = rng.randint(0, 2, len(df))
+    # The treatment only has an effect where x0 is positive.
+    df["y"] = df["x0"] + (df["x0"] > 0) * df["w"] + rng.randn(len(df))
+    df = df.sample(frac=1, random_state=RANDOM_SEED).iloc[rows]
+    X = df[["x0", "x1", "x2"]]
+
+    models = [
+        CausalTreeRegressor(
+            node_pvalues=True, max_depth=2, random_state=RANDOM_SEED
+        ).fit(X=X, treatment=w, y=y)
+        for w, y in [(df["w"], df["y"]), (df["w"].values, df["y"].values)]
+    ]
+
+    assert models[0]._node_pvalues == models[1]._node_pvalues
 
 
 def test_causal_tree_node_pvalues_not_computed_by_default():
@@ -915,6 +990,25 @@ def test_causal_forest_honesty_reaches_every_tree():
     preds = honest.predict(X)
     assert np.isfinite(preds).all()
     assert not np.allclose(preds, in_sample.predict(X))
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"control_name": 1}, {"groups_cnt": False}, {"groups_cnt_mode": "leaves"}],
+)
+def test_causal_forest_set_params_matches_init(params):
+    """Parameters set after construction act like the ones given to __init__."""
+    X, treatment, y = _make_heterogeneous_effect_data()
+    forest_params = dict(n_estimators=5, max_depth=3, random_state=RANDOM_SEED)
+
+    expected = CausalRandomForestRegressor(**forest_params, **params)
+    updated = CausalRandomForestRegressor(**forest_params).set_params(**params)
+    for forest in (expected, updated):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_allclose(updated.predict(X), expected.predict(X))
+    for tree, expected_tree in zip(updated.estimators_, expected.estimators_):
+        assert tree._groups_cnt == expected_tree._groups_cnt
 
 
 @pytest.mark.parametrize(

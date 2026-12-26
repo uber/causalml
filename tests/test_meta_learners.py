@@ -203,6 +203,20 @@ def test_LRSRegressor(generate_regression_data):
     assert (ate_p_pt == ate_p) and (lb_pt == lb) and (ub_pt == ub)
 
 
+def test_LRSRegressor_uses_the_current_ate_alpha(generate_regression_data):
+    y, X, treatment, tau, b, e = generate_regression_data()
+    data = dict(X=X, treatment=treatment, y=y)
+    expected = LRSRegressor(ate_alpha=0.5).estimate_ate(**data)
+
+    learner = LRSRegressor()
+    learner.estimate_ate(**data)
+    learner.set_params(ate_alpha=0.5)
+
+    for pretrain in (True, False):
+        result = learner.estimate_ate(**data, pretrain=pretrain)
+        np.testing.assert_allclose(result, expected)
+
+
 def test_LRSRegressor_dataframe(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
     X_df = pd.DataFrame(X, columns=["col_" + str(i) for i in range(X.shape[1])])
@@ -979,6 +993,32 @@ def test_TMLELearner_multi_treatment(cv):
             X=X[mask], treatment=treatment[mask], y=y[mask], p=p[group][mask]
         )
         np.testing.assert_allclose(ate[i], ate_group[0])
+
+
+def test_TMLELearner_segment_uses_all_rows():
+    """Rows with the highest predicted outcomes are part of their segment."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 4000
+    X = rng.normal(size=(n, 2))
+    treatment = rng.integers(0, 2, n)
+    segment = (X[:, 0] > 0).astype(int)
+    y = segment * (2 + 4 * treatment) + treatment + 0.5 * rng.normal(size=n)
+    p = np.full(n, 0.5)
+
+    # A small tree predicts the same highest outcome for many rows.
+    learner = TMLELearner(learner=DecisionTreeRegressor(max_depth=2))
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+    ate_one, lb_one, ub_one = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=np.zeros(n, dtype=int)
+    )
+    np.testing.assert_allclose(ate_one[:, 0], ate)
+    np.testing.assert_allclose(lb_one[:, 0], lb)
+    np.testing.assert_allclose(ub_one[:, 0], ub)
+
+    ate_seg, _, _ = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=segment
+    )
+    np.testing.assert_allclose(ate_seg, [[1.0, 5.0]], atol=0.1)
 
 
 def test_BaseSClassifier(generate_classification_data):
@@ -1941,6 +1981,61 @@ def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
         X=X, treatment=treatment, y=y, p=e, pretrain=True
     )
     assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
+
+
+def _r_learner_and_data(kind, seed, strength):
+    X, treatment, y, e = _confounded_data(seed, n=1000, strength=strength)
+    if kind == "classifier":
+        learner = BaseRClassifier(
+            outcome_learner=LogisticRegression(),
+            effect_learner=LinearRegression(),
+            random_state=RANDOM_SEED,
+        )
+        y = (y > np.median(y)).astype(int)
+    elif kind == "xgboost":
+        learner = XGBRRegressor(effect_learner_n_estimators=5)
+    else:
+        learner = BaseRRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    return learner, X, treatment, y, e
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier", "xgboost"])
+def test_BaseRLearner_refit_with_p_discards_propensity(kind):
+    """A refit with explicit p discards the propensity models and scores of an
+    earlier fit without p, which were estimated on other data."""
+    learner, X_a, treatment_a, y_a, _ = _r_learner_and_data(kind, RANDOM_SEED, 0.0)
+    _, X_b, treatment_b, y_b, e_b = _r_learner_and_data(kind, RANDOM_SEED + 1, 3.0)
+    learner.fit(X=X_a, treatment=treatment_a, y=y_a)
+    assert learner.propensity_model is not None and learner.propensity
+
+    learner.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X_b, return_components=True)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(
+            X=X_b, treatment=treatment_b, y=y_b, pretrain=True, bootstrap_ci=True
+        )
+    # Scores given to predict() are returned as they are.
+    _, _, p = learner.predict(X=X_b, p=e_b, return_components=True)
+    np.testing.assert_array_equal(p[1], e_b)
+
+
+def test_BaseRLearner_bootstrap_keeps_propensity():
+    """The bootstrap refits with p, which must not discard the propensity
+    models of the fit without p."""
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
+    kwargs = dict(X=X, treatment=treatment, y=y, n_bootstraps=2, bootstrap_size=500)
+    learner.fit(X=X, treatment=treatment, y=y)
+    _, _, expected = learner.predict(X=X, return_components=True)
+
+    learner.fit_predict(return_ci=True, **kwargs)
+    _, _, p = learner.predict(X=X, return_components=True)
+    np.testing.assert_allclose(p[1], expected[1])
+
+    learner.estimate_ate(bootstrap_ci=True, **kwargs)
+    _, _, p = learner.predict(X=X, return_components=True)
+    np.testing.assert_allclose(p[1], expected[1])
 
 
 @pytest.mark.parametrize("kind", ["regressor", "classifier"])

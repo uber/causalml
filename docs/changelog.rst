@@ -7,8 +7,15 @@ You can find the latest changes in the `GitHub releases <https://github.com/uber
 Unreleased
 ----------
 
+New Features
+~~~~~~~~~~~~
+* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
+  joint indirect effect estimates from high-dimensional proxy panels (#1141).
+
 Bug Fixes
 ~~~~~~~~~
+* ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
+  grid when plotting partial R-squared markers (#1213).
 * ``get_std_diffs`` classifies binary covariates only once when the numeric
   threshold is 1 or 2, avoiding a shape mismatch (#1215).
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
@@ -18,6 +25,9 @@ Bug Fixes
   and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
   XGBoost no longer fail on such a DataFrame. The treatment column is named ``_w`` (as with
   Polars), or the next unused negative integer if the column labels are not strings (#1125).
+* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
+  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
+  ``get_tmleqini`` (#1149).
 * R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
   fit a separate copy per treatment arm and learner, so their estimates change (#1073).
 * ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
@@ -37,12 +47,19 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
+  ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
+  conversion in its ATE comparison.
 * Causal and uplift trees divide their weighted outcome sums by the group's weight total
   instead of its row count, so ``sample_weight`` no longer scales the leaf values and split
   scores, and integer weights grow the same tree as repeating the rows. Causal forests draw
   their bootstrap as weights, so their predictions change, also without ``sample_weight``:
   with ``honesty=False`` the effect was biased by about 1/0.632. Honest uplift trees weight
   the re-estimated leaves too (#1130).
+* Causal and uplift trees place rows correctly when they split on a feature with missing
+  values. One row with a missing value and one without could end up in the wrong child, so some
+  leaf values came from rows that ``predict`` sends to another leaf. Trees and forests fitted
+  on data with missing values can change (#1209).
 * ``BaseXRegressor`` and ``BaseXClassifier`` fitted with ``p`` no longer keep the propensity
   models and scores of an earlier fit without ``p``, which ``predict()`` and
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
@@ -52,6 +69,10 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``decision_path`` of causal and uplift trees sends missing values in the direction learned
+  at each split, as ``predict`` does. It always sent them right, so the group counts and
+  p-values in ``plot_causal_tree`` and ``uplift_tree_plot`` could be wrong when ``X`` had
+  missing values. Predictions do not change (#1207).
 * ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
   treatments as controls. The confidence interval was too narrow (#1157).
 * ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
@@ -64,6 +85,11 @@ Bug Fixes
   land in both halves of the honest split, so about 40% of the estimation rows also took
   part in choosing the splits, which could bias uplift estimates. The predictions of these
   forests change (#1173).
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` fit with the new criterion
+  after ``set_params(evaluationFunction=...)``. They silently kept the one passed to the
+  constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
+  constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
+  ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
 
 0.18.0 (Oct 2026)
 -----------------

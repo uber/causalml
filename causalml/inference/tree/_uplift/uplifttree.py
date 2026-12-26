@@ -645,6 +645,8 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
     grown on the shared ``_tree`` Cython kernel (see
     :class:`_KernelUpliftTreeClassifier`).
 
+    Trees with ``evaluationFunction="IDDP"`` are honest even with ``honesty=False``.
+
     ``early_stopping_eval_diff_scale`` and ``fit``'s ``X_val`` / ``treatment_val``
     / ``y_val`` are accepted for backward compatibility but ignored: validation-set
     early stopping is not implemented on the kernel tree.
@@ -690,9 +692,6 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
         # Legacy validation-set early stopping is not implemented on the kernel
         # tree; kept for backward-compatible construction only.
         self.early_stopping_eval_diff_scale = early_stopping_eval_diff_scale
-        # IDDP requires the honest approach (legacy uplift.pyx ~468-469).
-        if evaluationFunction == "IDDP":
-            honesty = True
         super().__init__(
             criterion=evaluationFunction,
             control_name=control_name,
@@ -730,6 +729,8 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
                 "kernel-backed UpliftTreeClassifier and is ignored.",
                 UserWarning,
             )
+        # set_params() changes evaluationFunction only.
+        self.criterion = self.evaluationFunction
         return super().fit(
             X, treatment, y, sample_weight=sample_weight, check_input=check_input
         )

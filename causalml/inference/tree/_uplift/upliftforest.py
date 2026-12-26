@@ -23,7 +23,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from numpy import float32 as DTYPE
 from sklearn.ensemble._forest import ForestRegressor, MAX_INT
-from sklearn.utils import check_array, check_random_state
+from sklearn.utils import check_array, check_consistent_length, check_random_state
 
 from causalml.inference.serialization import SerializableLearner
 
@@ -202,6 +202,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         )
         treatment = np.asarray(treatment)
         y = np.asarray(y)
+        check_consistent_length(X, treatment, y, sample_weight)
         self.n_features_in_ = X.shape[1]
 
         # Forest-wide class ordering; control is reserved for column 0.
@@ -250,17 +251,19 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         )
         y_pred_ensemble = sum(preds) / len(self.estimators_)
 
+        # Generated output column names can coincide with treatment labels.
+        # Compute uplift before any group probabilities can be overwritten.
+        deltas = y_pred_ensemble[:, 1:] - y_pred_ensemble[:, :1]
+        if not full_output:
+            return deltas
+
         df_res = pd.DataFrame(y_pred_ensemble, columns=self.classes_)
         df_res["recommended_treatment"] = y_pred_ensemble.argmax(axis=1)
-
         delta_cols = [f"delta_{group}" for group in self.classes_[1:]]
-        for group in self.classes_[1:]:
-            df_res[f"delta_{group}"] = df_res[group] - df_res[self.control_name]
+        for i, column in enumerate(delta_cols):
+            df_res[column] = deltas[:, i]
         df_res["max_delta"] = df_res[delta_cols].max(axis=1)
-
-        if full_output:
-            return df_res
-        return df_res[delta_cols].values
+        return df_res
 
 
 class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
@@ -357,6 +360,8 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
                 "kernel-backed UpliftRandomForestClassifier and is ignored.",
                 UserWarning,
             )
+        # set_params() changes evaluationFunction only.
+        self.criterion = self.evaluationFunction
         # The legacy forest clamps max_features to the feature count; the kernel
         # tree validates 0 < max_features <= n_features strictly. Clamp for the
         # tree build, then restore so get_params / clone report the original.
