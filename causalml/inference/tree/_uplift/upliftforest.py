@@ -202,6 +202,9 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         )
         treatment = np.asarray(treatment)
         y = np.asarray(y)
+        if sample_weight is not None:
+            # The bootstrap picks rows by position, not by index label.
+            sample_weight = np.asarray(sample_weight)
         self.n_features_in_ = X.shape[1]
 
         # Forest-wide class ordering; control is reserved for column 0.
