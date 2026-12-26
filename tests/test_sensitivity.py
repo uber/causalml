@@ -359,6 +359,44 @@ def test_SensitivitySelectionBias_plot_limits_contain_data(plot_type, ci, alpha,
         plt.close(ax.figure)
 
 
+@pytest.mark.parametrize("ci", [False, True])
+@pytest.mark.parametrize("zero_rows", [0, 1, 2])
+def test_SensitivitySelectionBias_plot_partial_rsqs_baseline(ci, zero_rows, caplog):
+    alpha = np.array([0.0] * zero_rows + [0.5, 1.0])
+    ate = 2.0 - alpha
+    sens_df = pd.DataFrame(
+        {
+            "alpha": alpha,
+            "rsqs": alpha**2,
+            "New ATE": ate,
+            "New ATE LB": ate - 0.2,
+            "New ATE UB": ate + 0.2,
+        }
+    )
+    partial_rsqs_df = pd.DataFrame(
+        {"feature": ["x1", "x2"], "partial_rsqs": [0.1, 0.3]}
+    )
+
+    try:
+        SensitivitySelectionBias.plot(
+            sens_df, partial_rsqs_df, type="r.squared", ci=ci, partial_rsqs=True
+        )
+        ax = plt.gca()
+        (curve,) = ax.lines
+        np.testing.assert_array_equal(curve.get_xdata(), sens_df["rsqs"])
+        np.testing.assert_array_equal(curve.get_ydata(), ate)
+        assert len(ax.collections) == int(ci) + int(zero_rows > 0)
+        if zero_rows:
+            np.testing.assert_array_equal(
+                ax.collections[-1].get_offsets(), [[0.1, 2.0], [0.3, 2.0]]
+            )
+            assert not caplog.records
+        else:
+            assert "alpha == 0" in caplog.text
+    finally:
+        plt.close(plt.gcf())
+
+
 @pytest.mark.parametrize("plot_type", ["unknown", None])
 def test_SensitivitySelectionBias_plot_rejects_unknown_type(plot_type):
     sens_df = pd.DataFrame(
