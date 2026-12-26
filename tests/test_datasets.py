@@ -14,11 +14,14 @@ from causalml.dataset import (
     get_synthetic_preds,
     get_synthetic_summary,
     get_synthetic_auuc,
+    make_uplift_classification,
     make_uplift_classification_logistic,
 )
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
 from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
+
+from .const import RANDOM_SEED
 
 
 @pytest.mark.parametrize(
@@ -198,3 +201,35 @@ def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
     titles = [plt.figure(num).axes[0].get_title() for num in plt.get_fignums()]
     assert len(titles) == 2
     assert not any("KL Divergence" in title for title in titles)
+
+
+def _single_uplift(direction, delta, positive_class_proportion):
+    counts = {"increase": 0, "decrease": 0, direction: 2}
+    deltas = {"increase": 0.0, "decrease": 0.0, direction: delta}
+    df, _ = make_uplift_classification(
+        n_samples=50000,
+        treatment_name=["control", "treatment1"],
+        n_uplift_increase_dict={"treatment1": counts["increase"]},
+        n_uplift_decrease_dict={"treatment1": counts["decrease"]},
+        delta_uplift_increase_dict={"treatment1": deltas["increase"]},
+        delta_uplift_decrease_dict={"treatment1": deltas["decrease"]},
+        n_uplift_increase_mix_informative_dict={"treatment1": 0},
+        n_uplift_decrease_mix_informative_dict={"treatment1": 0},
+        positive_class_proportion=positive_class_proportion,
+        random_seed=RANDOM_SEED,
+    )
+    return df.loc[df["treatment_group_key"] == "treatment1", "treatment_effect"].mean()
+
+
+@pytest.mark.parametrize("positive_class_proportion", [0.1, 0.5, 0.8])
+@pytest.mark.parametrize("direction, sign", [("increase", 1), ("decrease", -1)])
+def test_make_uplift_classification_effect_size(
+    direction, sign, positive_class_proportion
+):
+    effect = _single_uplift(direction, 0.05, positive_class_proportion)
+    assert effect == pytest.approx(sign * 0.05, abs=0.01)
+
+
+def test_make_uplift_classification_rejects_decrease_above_base_rate():
+    with pytest.raises(ValueError, match="positive_class_proportion"):
+        _single_uplift("decrease", 0.2, 0.1)
