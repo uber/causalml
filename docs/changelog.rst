@@ -88,6 +88,9 @@ Bug Fixes
   constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
   constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
   ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
+* ``UpliftTreeClassifier.prune`` and ``prune_fraction`` accept missing values in ``X``, and
+  fitting the same tree again with ``prune_fraction`` no longer raises an ``IndexError``
+  (#1172).
 
 0.18.0 (Oct 2026)
 -----------------
