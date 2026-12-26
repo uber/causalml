@@ -77,7 +77,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         max_leaf_nodes: int = None,
         min_impurity_decrease: float = float("-inf"),
         ccp_alpha: Union[float, str] = 0.0,
-        groups_penalty: float = 0.5,
+        groups_penalty: float = 0.0,
         min_group_samples: int = 50,
         min_samples_leaf: int = 100,
         random_state: int = None,
@@ -159,9 +159,11 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
                 overfitting to remove. This applies to a single tree; on
                 :class:`CausalRandomForestRegressor` it measured no gain and is worse at
                 low noise, because averaging across trees already removes that variance.
-            groups_penalty: (float, default=0.5)
-                This penalty coefficient manages the node impurity increase in case of the difference between
-                treatment and control samples sizes.
+            groups_penalty: (float, default=0.0)
+                Penalty on splits that leave treatment and control groups of unequal size in a node. It is
+                multiplied by ``|n_t - n_c| / (n_t + n_c)``, averaged over the treatment groups, and for
+                ``causal_mse`` and ``standard_mse`` by the outcome variance within the groups, so its strength
+                does not depend on the sample size or the units of the outcome.
             min_group_samples: (int, default=50)
                 The minimum number of samples per each group: k treatment groups and control group.
             min_samples_leaf: (int or float), default=100

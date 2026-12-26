@@ -1513,6 +1513,89 @@ def test_causal_tree_does_not_depend_on_the_outcome_level(criterion):
     np.testing.assert_allclose(shifted.tree_.impurity, tree.tree_.impurity, rtol=1e-6)
 
 
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_groups_penalty_does_not_depend_on_outcome_units(criterion):
+    """Rescaling the outcome rescales the effects and leaves the splits unchanged."""
+    X, treatment, y = _weighted_rct_data()
+    keep = (treatment == 0) | (X[:, 2] > 0.3)
+    X, treatment, y = X[keep], treatment[keep], y[keep]
+    common = dict(
+        criterion=criterion,
+        groups_penalty=0.5,
+        max_depth=3,
+        min_group_samples=10,
+        random_state=RANDOM_SEED,
+    )
+    tree = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y)
+    scaled = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y * 16)
+
+    assert tree.tree_.node_count > 1
+    np.testing.assert_allclose(scaled.predict(X), tree.predict(X) * 16)
+
+
+@pytest.mark.parametrize("groups_penalty", [0.0, 0.5, 5.0])
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_split_maximizes_the_penalized_improvement(criterion, groups_penalty):
+    """The chosen split is the best of all splits under the documented penalty."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    x = rng.permutation(n).astype(float)
+    # the share of treated rows, the outcome and the effect all vary with x
+    treatment = rng.binomial(1, np.where(x < 100, 0.2, 0.6))
+    y = 0.01 * x + (x > 180) * treatment + rng.normal(size=n)
+
+    def stats(rows):
+        t, c = y[rows & (treatment == 1)], y[rows & (treatment == 0)]
+        n_t, n_c = len(t), len(c)
+        penalty = groups_penalty * abs(n_t - n_c) / (n_t + n_c)
+        mse = (n_t * t.var() + n_c * c.var()) / (n_t + n_c)
+        return t, c, penalty, mse
+
+    def impurity(rows):
+        t, c, penalty, mse = stats(rows)
+        if criterion == "standard_mse":
+            return mse * (1 + penalty) / 2
+        effect = t.mean() - c.mean()
+        variance = t.var() / len(t) + c.var() / len(c)
+        return variance - effect**2 + penalty * mse
+
+    def improvement(threshold):
+        node, left, right = x > -1, x <= threshold, x > threshold
+        share = left.mean()
+        if criterion != "t_test":
+            children = share * impurity(left) + (1 - share) * impurity(right)
+            return impurity(node) - children
+        (t_l, c_l, p_l, _), (t_r, c_r, p_r, _) = stats(left), stats(right)
+        cells = [t_l, c_l, t_r, c_r]
+        pooled = sum((len(v) - 1) * v.var() for v in cells) / (n - 4)
+        diff = (t_l.mean() - c_l.mean()) - (t_r.mean() - c_r.mean())
+        t_squared = diff**2 / (pooled * sum(1 / len(v) for v in cells))
+        return t_squared + stats(node)[2] - share * p_l - (1 - share) * p_r
+
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        groups_penalty=groups_penalty,
+        honesty=False,
+        max_depth=1,
+        min_samples_leaf=1,
+        min_group_samples=5,
+        random_state=RANDOM_SEED,
+    ).fit(X=x[:, None], treatment=treatment, y=y)
+
+    gains = {}
+    for threshold in np.arange(n - 1) + 0.5:
+        sizes = [
+            np.sum(side & (treatment == group))
+            for side in (x <= threshold, x > threshold)
+            for group in (0, 1)
+        ]
+        if min(sizes) >= 5:
+            gains[threshold] = improvement(threshold)
+    assert tree.tree_.threshold[0] == max(gains, key=gains.get)
+    if criterion != "t_test":
+        np.testing.assert_allclose(tree.tree_.impurity[0], impurity(x > -1))
+
+
 def test_causal_forest_without_honesty_recovers_constant_effect():
     """With honesty=False the forest's bootstrap weights must not bias the effect.
 
