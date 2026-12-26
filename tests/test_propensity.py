@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from sklearn.base import clone
+from sklearn.model_selection import train_test_split
 
 from causalml.propensity import (
     compute_propensity_score,
@@ -69,9 +70,47 @@ def test_gradientboosted_propensity_model_earlystopping(generate_regression_data
     y, X, treatment, tau, b, e = generate_regression_data()
 
     pm = GradientBoostedPropensityModel(random_state=RANDOM_SEED, early_stop=True)
+    assert pm.model.get_params()["early_stopping_rounds"] == 10
     ps = pm.fit_predict(X, treatment)
 
     assert roc_auc_score(treatment, ps) > 0.5
+
+
+def test_gradientboosted_propensity_model_earlystopping_custom_rounds(
+    generate_regression_data,
+):
+    y, X, treatment, tau, b, e = generate_regression_data()
+
+    pm = GradientBoostedPropensityModel(
+        random_state=RANDOM_SEED, early_stop=True, early_stopping_rounds=3
+    )
+    pm.fit(X, treatment)
+
+    assert pm.model.get_params()["early_stopping_rounds"] == 3
+
+
+def test_gradientboosted_propensity_model_earlystopping_custom_rounds_affect_fit():
+    treatment = np.tile([0, 1], 100)
+    _, validation_rows = train_test_split(
+        np.arange(treatment.size),
+        test_size=0.2,
+        random_state=RANDOM_SEED,
+        stratify=treatment,
+    )
+    # Reverse the signal in validation so its loss rises as training proceeds.
+    X = treatment.reshape(-1, 1).copy()
+    X[validation_rows] = 1 - X[validation_rows]
+
+    kwargs = dict(random_state=RANDOM_SEED, early_stop=True, n_estimators=20)
+    pm_default = GradientBoostedPropensityModel(**kwargs)
+    pm_custom = GradientBoostedPropensityModel(early_stopping_rounds=1, **kwargs)
+    pm_default.fit(X, treatment)
+    pm_custom.fit(X, treatment)
+
+    assert (
+        pm_custom.model.get_booster().num_boosted_rounds()
+        < pm_default.model.get_booster().num_boosted_rounds()
+    )
 
 
 def test_propensity_models_imbalanced_1027():
