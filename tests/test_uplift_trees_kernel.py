@@ -1418,3 +1418,16 @@ def test_uplift_tree_plot_escapes_names():
     assert "age_&lt;= p10 &ge; 0.5" in dot
     # In the group sizes of all three nodes and the means of the two leaves.
     assert dot.count("R&amp;D &lt;b&gt;:") == 5
+
+
+@pytest.mark.parametrize("field", ["treatment", "y", "sample_weight"])
+def test_uplift_forest_checks_lengths_before_sampling(field):
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    inputs = dict(treatment=treatment, y=y, sample_weight=np.ones(len(X)))
+    inputs[field] = np.append(inputs[field], inputs[field][0])
+    forest = UpliftRandomForestClassifier(
+        control_name=CONTROL_NAME, n_estimators=1, random_state=RANDOM_SEED
+    )
+
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        forest.fit(X, **inputs)

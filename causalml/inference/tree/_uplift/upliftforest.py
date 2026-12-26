@@ -23,7 +23,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from numpy import float32 as DTYPE
 from sklearn.ensemble._forest import ForestRegressor, MAX_INT
-from sklearn.utils import check_array, check_random_state
+from sklearn.utils import check_array, check_consistent_length, check_random_state
 
 from causalml.inference.serialization import SerializableLearner
 
@@ -202,6 +202,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         )
         treatment = np.asarray(treatment)
         y = np.asarray(y)
+        check_consistent_length(X, treatment, y, sample_weight)
         self.n_features_in_ = X.shape[1]
 
         # Forest-wide class ordering; control is reserved for column 0.
