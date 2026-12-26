@@ -462,7 +462,10 @@ class LRSRegressor(BaseSRegressor):
 
         for i, group in enumerate(self.t_groups):
             ate[i] = self.models[group].coefficients[0]
-            ate_lb[i] = self.models[group].conf_ints[0, 0]
-            ate_ub[i] = self.models[group].conf_ints[0, 1]
+            # conf_ints uses the alpha from __init__, which may have changed since.
+            conf_ints = np.asarray(
+                self.models[group].model.conf_int(alpha=self.ate_alpha)
+            )
+            ate_lb[i], ate_ub[i] = conf_ints[0]
 
         return ate, ate_lb, ate_ub
