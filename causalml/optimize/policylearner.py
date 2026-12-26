@@ -120,15 +120,17 @@ class PolicyLearner:
         """Fit the treatment assignment policy learner.
 
         Args:
-            X (np.matrix): a feature matrix
-            treatment (np.array): a treatment vector (1 if treated, otherwise 0)
-            y (np.array): an outcome vector
-            p (optional, np.array): user provided propensity score vector between 0 and 1
-            dhat (optinal, np.array): user provided predicted treatment effect vector
+            X (np.array or pd.DataFrame): a feature matrix
+            treatment (np.array or pd.Series): a treatment vector (1 if treated, otherwise 0)
+            y (np.array or pd.Series): an outcome vector
+            p (optional, np.array or pd.Series): user provided propensity score vector between 0 and 1
+            dhat (optional, np.array or pd.Series): user provided predicted treatment effect vector
 
         Returns:
             self: returns an instance of self.
         """
+        # The folds are selected by row position, not by index label.
+        X, treatment, y = np.asarray(X), np.asarray(treatment), np.asarray(y)
 
         logger.info(
             "generating out-of-fold CV outcome estimates with {}".format(self.model_mu)
@@ -136,12 +138,12 @@ class PolicyLearner:
         self._outcome_estimate(X, treatment, y)
 
         if dhat is not None:
-            self._tau_pred = dhat
+            self._tau_pred = np.asarray(dhat)
 
         if p is None:
             self._treatment_estimate(X, treatment)
         else:
-            self._w_pred = np.clip(p, self.clip_bounds[0], self.clip_bounds[1])
+            self._w_pred = np.clip(np.asarray(p), *self.clip_bounds)
 
         # Doubly Robust Modification
         self._dr_score = self._tau_pred + (treatment - self._w_pred) / self._w_pred / (
@@ -160,26 +162,26 @@ class PolicyLearner:
         """Predict treatment assignment that optimizes the outcome.
 
         Args:
-            X (np.matrix): a feature matrix
+            X (np.array or pd.DataFrame): a feature matrix
 
         Returns:
             (numpy.ndarray): predictions of treatment assignment.
         """
 
-        return self.model_pi.predict(X)
+        return self.model_pi.predict(np.asarray(X))
 
     def predict_proba(self, X):
         """Predict treatment assignment score that optimizes the outcome.
 
         Args:
-            X (np.matrix): a feature matrix
+            X (np.array or pd.DataFrame): a feature matrix
 
         Returns:
             (numpy.ndarray): probabilities of the positive (treat) class, or zero
                 for every row when the policy model never saw the treat class (class 1).
         """
 
-        proba = self.model_pi.predict_proba(X)
+        proba = self.model_pi.predict_proba(np.asarray(X))
         classes = getattr(self.model_pi, "classes_", None)
         if classes is None:
             return proba[:, 1]
