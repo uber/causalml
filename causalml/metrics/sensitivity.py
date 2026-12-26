@@ -609,7 +609,9 @@ class SensitivitySelectionBias(Sensitivity):
             partial_rsqs_df (pandas.DataFrame) : a data frame output from causalsens including partial rsqure
             type (str, optional): the type of plot to draw, 'raw' or 'r.squared' are supported
             ci (bool, optional): whether plot confidence intervals
-            partial_rsqs (bool, optional): whether plot partial rsquare results
+            partial_rsqs (bool, optional): whether to plot partial R-squared markers.
+                If the alpha grid omits zero, log a warning and draw only the curve
+                and any requested confidence intervals.
 
         Raises:
             ValueError: if type is not 'raw' or 'r.squared'
@@ -643,43 +645,32 @@ class SensitivitySelectionBias(Sensitivity):
                 alpha=0.5,
             )
             ax.plot(sens_df.alpha, sens_df["New ATE"])
-        elif type == "r.squared" and ci:
+        else:
             fig, ax = plt.subplots()
             plt.ylim(
                 *_padded_limits(
                     sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
                 )
             )
-            ax.fill_between(
-                sens_df.rsqs,
-                sens_df["New ATE LB"],
-                sens_df["New ATE UB"],
-                color="gray",
-                alpha=0.5,
-            )
+            if ci:
+                ax.fill_between(
+                    sens_df.rsqs,
+                    sens_df["New ATE LB"],
+                    sens_df["New ATE UB"],
+                    color="gray",
+                    alpha=0.5,
+                )
             ax.plot(sens_df.rsqs, sens_df["New ATE"])
             if partial_rsqs:
-                plt.scatter(
+                baseline = sens_df.loc[sens_df.alpha == 0, "New ATE"]
+                if baseline.empty:
+                    logger.warning(
+                        "Skipping partial R-squared markers without alpha == 0"
+                    )
+                    return
+                ax.scatter(
                     partial_rsqs_df.partial_rsqs,
-                    list(sens_df[sens_df.alpha == 0]["New ATE"])
-                    * partial_rsqs_df.shape[0],
-                    marker="x",
-                    color="red",
-                    linewidth=10,
-                )
-        elif type == "r.squared" and not ci:
-            fig, ax = plt.subplots()
-            plt.ylim(
-                *_padded_limits(
-                    sens_df["New ATE LB"].min(), sens_df["New ATE UB"].max()
-                )
-            )
-            plt.plot(sens_df.rsqs, sens_df["New ATE"])
-            if partial_rsqs:
-                plt.scatter(
-                    partial_rsqs_df.partial_rsqs,
-                    list(sens_df[sens_df.alpha == 0]["New ATE"])
-                    * partial_rsqs_df.shape[0],
+                    [baseline.iloc[0]] * len(partial_rsqs_df),
                     marker="x",
                     color="red",
                     linewidth=10,
