@@ -1149,14 +1149,14 @@ def _get_numeric_vars(X, threshold=5):
         for i in range(X.shape[1])
     ]
 
+    prop = [numeric[i] and X.iloc[:, i].nunique() == 2 for i in range(X.shape[1])]
     cont = [
         numeric[i]
+        and not prop[i]
         and (not hasattr(X.iloc[:, i], "cat"))
         and (X.iloc[:, i].nunique() >= threshold)
         for i in range(X.shape[1])
     ]
-
-    prop = [numeric[i] and X.iloc[:, i].nunique() == 2 for i in range(X.shape[1])]
 
     cont_cols = list(X.loc[:, cont].columns)
     prop_cols = list(X.loc[:, prop].columns)
