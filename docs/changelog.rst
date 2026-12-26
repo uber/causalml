@@ -70,6 +70,11 @@ Bug Fixes
   land in both halves of the honest split, so about 40% of the estimation rows also took
   part in choosing the splits, which could bias uplift estimates. The predictions of these
   forests change (#1173).
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` fit with the new criterion
+  after ``set_params(evaluationFunction=...)``. They silently kept the one passed to the
+  constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
+  constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
+  ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
 
 0.18.0 (Oct 2026)
 -----------------
