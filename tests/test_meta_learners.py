@@ -1969,6 +1969,61 @@ def test_BaseXLearner_predict_after_fit_with_p_needs_p(kind):
     assert np.all(np.isfinite(ate)) and np.all(lb < ate) and np.all(ate < ub)
 
 
+def _r_learner_and_data(kind, seed, strength):
+    X, treatment, y, e = _confounded_data(seed, n=1000, strength=strength)
+    if kind == "classifier":
+        learner = BaseRClassifier(
+            outcome_learner=LogisticRegression(),
+            effect_learner=LinearRegression(),
+            random_state=RANDOM_SEED,
+        )
+        y = (y > np.median(y)).astype(int)
+    elif kind == "xgboost":
+        learner = XGBRRegressor(effect_learner_n_estimators=5)
+    else:
+        learner = BaseRRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    return learner, X, treatment, y, e
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier", "xgboost"])
+def test_BaseRLearner_refit_with_p_discards_propensity(kind):
+    """A refit with explicit p discards the propensity models and scores of an
+    earlier fit without p, which were estimated on other data."""
+    learner, X_a, treatment_a, y_a, _ = _r_learner_and_data(kind, RANDOM_SEED, 0.0)
+    _, X_b, treatment_b, y_b, e_b = _r_learner_and_data(kind, RANDOM_SEED + 1, 3.0)
+    learner.fit(X=X_a, treatment=treatment_a, y=y_a)
+    assert learner.propensity_model is not None and learner.propensity
+
+    learner.fit(X=X_b, treatment=treatment_b, y=y_b, p=e_b)
+
+    with pytest.raises(ValueError, match="No propensity model"):
+        learner.predict(X=X_b, return_components=True)
+    with pytest.raises(ValueError, match="No propensity score"):
+        learner.estimate_ate(
+            X=X_b, treatment=treatment_b, y=y_b, pretrain=True, bootstrap_ci=True
+        )
+    # Scores given to predict() are returned as they are.
+    _, _, p = learner.predict(X=X_b, p=e_b, return_components=True)
+    np.testing.assert_array_equal(p[1], e_b)
+
+
+def test_BaseRLearner_bootstrap_keeps_propensity():
+    """The bootstrap refits with p, which must not discard the propensity
+    models of the fit without p."""
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
+    kwargs = dict(X=X, treatment=treatment, y=y, n_bootstraps=2, bootstrap_size=500)
+    learner.fit(X=X, treatment=treatment, y=y)
+    _, _, expected = learner.predict(X=X, return_components=True)
+
+    learner.fit_predict(return_ci=True, **kwargs)
+    _, _, p = learner.predict(X=X, return_components=True)
+    np.testing.assert_allclose(p[1], expected[1])
+
+    learner.estimate_ate(bootstrap_ci=True, **kwargs)
+    _, _, p = learner.predict(X=X, return_components=True)
+    np.testing.assert_allclose(p[1], expected[1])
+
+
 @pytest.mark.parametrize("kind", ["regressor", "classifier"])
 def test_BaseXLearner_refit_with_p_discards_propensity(kind):
     """A refit with explicit p discards the propensity models and scores of an
