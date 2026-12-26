@@ -172,6 +172,13 @@ class NearestNeighborMatch:
             raise ValueError(
                 f"caliper must be a non-negative finite float, but was {self.caliper!r}"
             )
+        # Match on row positions so duplicate index labels cannot pull in rows
+        # that were not matched (uber/causalml#1154). The original labels are
+        # restored for ``matched_indexes_`` and the returned rows are picked
+        # by position below.
+        original_data = data
+        index_labels = data.index
+        data = data.reset_index(drop=True)
         treatment = data.loc[data[treatment_col] == 1, score_cols]
         control = data.loc[data[treatment_col] == 0, score_cols]
 
@@ -185,9 +192,9 @@ class NearestNeighborMatch:
                 # Nothing to match, e.g. a group without control rows in
                 # match_by_group(). StandardScaler rejects an empty side.
                 self.matched_indexes_ = pd.DataFrame(
-                    {"from": match_from.index[:0], "to": match_to.index[:0]}
+                    {"from": index_labels[:0], "to": index_labels[:0]}
                 )
-                return data.iloc[0:0]
+                return original_data.iloc[0:0]
 
             # Use every candidate when there are fewer of them than the ratio,
             # as the search without replacement does.
@@ -324,17 +331,24 @@ class NearestNeighborMatch:
         # back onto the original data without re-running the matching. See
         # uber/causalml#621.
         if self.replace:
-            self.matched_indexes_ = pd.DataFrame({"from": from_pairs, "to": to_pairs})
+            self.matched_indexes_ = pd.DataFrame(
+                {"from": index_labels[from_pairs], "to": index_labels[to_pairs]}
+            )
         else:
             self.matched_indexes_ = pd.DataFrame(
                 {
-                    "from": np.array(from_pairs_list),
-                    "to": np.array(to_pairs_list),
+                    "from": index_labels[np.array(from_pairs_list, dtype=int)],
+                    "to": index_labels[np.array(to_pairs_list, dtype=int)],
                 }
             )
 
-        return data.loc[
-            np.concatenate([np.array(from_idx_matched), np.array(to_idx_matched)])
+        return original_data.iloc[
+            np.concatenate(
+                [
+                    np.array(from_idx_matched, dtype=int),
+                    np.array(to_idx_matched, dtype=int),
+                ]
+            )
         ]
 
     def match_by_group(self, data, treatment_col, score_cols, groupby_col):
