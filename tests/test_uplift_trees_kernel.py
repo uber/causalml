@@ -626,6 +626,154 @@ def test_kernel_uplift_honest_reestimate_group_without_rows():
     assert (tree.tree_.value[is_leaf, 0, 0] > 0.0).all()
 
 
+def _rare_group_data(n=4000, seed=RANDOM_SEED):
+    """Data with 2% treated rows, so small honest leaves often have none to estimate."""
+    rng = np.random.RandomState(seed)
+    X = rng.uniform(size=(n, 5))
+    treated = rng.rand(n) < 0.02
+    y = (rng.rand(n) < 0.2 + 0.3 * X[:, 0] + 0.2 * treated).astype(int)
+    return X, np.where(treated, "treatment1", CONTROL_NAME), y
+
+
+SMALL_HONEST_LEAVES = dict(
+    control_name=CONTROL_NAME,
+    honesty=True,
+    max_depth=6,
+    min_samples_leaf=20,
+    min_samples_treatment=1,
+    random_state=RANDOM_SEED,
+)
+
+
+@pytest.mark.parametrize(
+    "missing, by_weight, n_nodes",
+    [("leaf", False, 5), ("leaf", True, 5), ("everywhere", False, 7)],
+)
+def test_kernel_uplift_prune_unestimated_leaves(missing, by_weight, n_nodes):
+    """Only the split above a leaf without treated estimation rows is undone.
+
+    Rows with zero weight do not count. A group without any estimation rows is
+    ignored, since pruning cannot provide its rate.
+    """
+    X, treatment, y = _make_binary_feature_data()
+    tree = _KernelUpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=2, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    grown, gains = tree.tree_, tree._node_split_gains
+    assert grown.node_count == 7  # nodes 5 and 6 are the leaves below node 4
+
+    y_2dim = _group_outcome_matrix(tree, treatment, y.astype(np.float64))
+    dropped = treatment != CONTROL_NAME
+    if missing == "leaf":
+        dropped &= grown.apply(X) == 6
+    sample_weight = None
+    if by_weight:
+        sample_weight = np.where(dropped, 0.0, 1.0)
+    else:
+        y_2dim[dropped, 1] = np.nan
+    tree._prune_unestimated_leaves(X, y_2dim, sample_weight=sample_weight)
+
+    assert tree.tree_.node_count == n_nodes
+    np.testing.assert_array_equal(tree.tree_.threshold[:4], grown.threshold[:4])
+    np.testing.assert_array_equal(tree._node_split_gains[:4], gains[:4])
+    assert (tree.tree_.children_left[4] == -1) == (n_nodes == 5)
+
+
+@pytest.mark.parametrize("case", ["plain", "sample_weight", "nan", "prune_fraction"])
+def test_uplift_tree_honesty_prune_leaves(monkeypatch, case):
+    """With the option, every leaf has estimation rows for every group (#1206)."""
+    X, treatment, y = _rare_group_data()
+    params, sample_weight = dict(SMALL_HONEST_LEAVES), None
+    if case == "sample_weight":
+        rng = np.random.RandomState(RANDOM_SEED)
+        sample_weight = rng.randint(0, 3, size=len(y)).astype(np.float64)
+    elif case == "nan":
+        X = _inject_nan(X, cols=range(X.shape[1]))
+    elif case == "prune_fraction":
+        params["prune_fraction"] = 0.3
+
+    estimation = []
+    reestimate = _KernelUpliftTreeClassifier._honest_reestimate
+
+    def record_reestimate(self, X_est, y_est, sample_weight=None):
+        estimation.append((X_est, y_est, sample_weight))
+        return reestimate(self, X_est, y_est, sample_weight=sample_weight)
+
+    monkeypatch.setattr(
+        _KernelUpliftTreeClassifier, "_honest_reestimate", record_reestimate
+    )
+
+    n_incomplete, n_before_pruning = [], []
+    for honesty_prune_leaves in (False, True):
+        tree = UpliftTreeClassifier(honesty_prune_leaves=honesty_prune_leaves, **params)
+        tree.fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
+        X_est, y_est, weight = estimation.pop()
+        counted = ~np.isnan(y_est)
+        if weight is not None:
+            counted &= weight[:, None] > 0
+        leaf_ids = tree.tree_.apply(X_est)
+        leaves = np.flatnonzero(tree.tree_.children_left == -1)
+        complete = [counted[leaf_ids == leaf].any(axis=0).all() for leaf in leaves]
+        n_incomplete.append(complete.count(False))
+        n_before_pruning.append(getattr(tree, "n_nodes_before_pruning_", None))
+
+    if case == "prune_fraction":
+        # The validation pruning comes second, so it starts from a smaller tree.
+        assert n_before_pruning[1] < n_before_pruning[0]
+    else:
+        assert n_incomplete[0] > 0
+    assert n_incomplete[1] == 0
+    # The new leaves hold rates of the estimation rows: estimating again changes nothing.
+    value = tree.tree_.value.copy()
+    tree._honest_reestimate(X_est, y_est, sample_weight=weight)
+    np.testing.assert_array_equal(tree.tree_.value, value)
+    assert len(tree._node_group_counts) == tree.tree_.node_count
+    assert len(tree._node_split_gains) == tree.tree_.node_count
+
+
+def test_uplift_tree_honesty_prune_leaves_refit():
+    """A second fit gives the same tree as a new estimator."""
+    refitted = UpliftTreeClassifier(honesty_prune_leaves=True, **SMALL_HONEST_LEAVES)
+    for n, seed in ((1000, 1), (4000, 2)):
+        X, treatment, y = _rare_group_data(n=n, seed=seed)
+        refitted.fit(X=X, treatment=treatment, y=y)
+    fresh = clone(refitted).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(refitted.predict(X), fresh.predict(X))
+    np.testing.assert_array_equal(refitted._node_group_counts, fresh._node_group_counts)
+
+
+def test_uplift_forest_honesty_prune_leaves():
+    """Leaves without treated estimation rows no longer pull the rate down (#1206)."""
+    X, treatment, y = _rare_group_data()
+    y[treatment != CONTROL_NAME] = 1  # every treated row responds
+    forest = UpliftRandomForestClassifier(n_estimators=10, **SMALL_HONEST_LEAVES)
+    forest.fit(X=X, treatment=treatment, y=y)
+    assert forest.predict(X, full_output=True)["treatment1"].min() < 0.9
+
+    forest.set_params(honesty_prune_leaves=True).fit(X=X, treatment=treatment, y=y)
+    assert (forest.predict(X, full_output=True)["treatment1"] == 1.0).all()
+
+
+@pytest.mark.parametrize("cls", [UpliftTreeClassifier, UpliftRandomForestClassifier])
+def test_uplift_honesty_prune_leaves_saved_before(cls):
+    """Models saved before the option existed can be cloned and refitted with it."""
+    X, treatment, y = _rare_group_data(n=1000)
+    model = cls(**SMALL_HONEST_LEAVES)
+    assert model.honesty_prune_leaves is False
+    del model.__dict__["honesty_prune_leaves"]
+    if cls is UpliftRandomForestClassifier:
+        del model.estimator.__dict__["honesty_prune_leaves"]
+        model.estimator_params = tuple(
+            name for name in model.estimator_params if name != "honesty_prune_leaves"
+        )
+    assert clone(model).honesty_prune_leaves is False
+
+    model.set_params(honesty_prune_leaves=True).fit(X=X, treatment=treatment, y=y)
+    assert clone(model).honesty_prune_leaves is True
+    assert all(t.honesty_prune_leaves for t in getattr(model, "uplift_forest", [model]))
+
+
 def test_kernel_uplift_forest_full_output():
     """full_output returns the per-group / recommendation / delta frame."""
     X, treatment, y = _make_binary_feature_data(

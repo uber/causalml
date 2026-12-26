@@ -108,6 +108,9 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
     Results do not depend on ``n_jobs``.
     """
 
+    # Models saved before this parameter existed do not store it.
+    honesty_prune_leaves = False
+
     def __init__(
         self,
         control_name: Union[int, str] = "control",
@@ -122,6 +125,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         normalization: bool = True,
         honesty: bool = False,
         estimation_sample_size: float = 0.5,
+        honesty_prune_leaves: bool = False,
         max_features: Union[int, float, str, None] = "sqrt",
         min_weight_fraction_leaf: float = 0.0,
         n_jobs: Optional[int] = None,
@@ -139,6 +143,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
             normalization=normalization,
             honesty=honesty,
             estimation_sample_size=estimation_sample_size,
+            honesty_prune_leaves=honesty_prune_leaves,
             max_features=max_features,
             min_weight_fraction_leaf=min_weight_fraction_leaf,
         )
@@ -156,6 +161,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
                 "normalization",
                 "honesty",
                 "estimation_sample_size",
+                "honesty_prune_leaves",
                 "max_features",
                 "min_weight_fraction_leaf",
                 "random_state",
@@ -174,6 +180,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         self.normalization = normalization
         self.honesty = honesty
         self.estimation_sample_size = estimation_sample_size
+        self.honesty_prune_leaves = honesty_prune_leaves
         self.max_features = max_features
         self.min_weight_fraction_leaf = min_weight_fraction_leaf
         self.joblib_prefer = joblib_prefer
@@ -221,6 +228,8 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         ]
         for tree in trees:
             tree.random_state = rng.randint(MAX_INT)
+            # Forests saved before this parameter existed do not pass it on.
+            tree.honesty_prune_leaves = self.honesty_prune_leaves
 
         trees = Parallel(n_jobs=self.n_jobs, prefer=self.joblib_prefer)(
             delayed(_parallel_build_tree)(
@@ -285,6 +294,10 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
     every row once and splits the rows at random into a structure and an estimation
     half. The inherited ``bootstrap`` attribute is not used.
 
+    ``honesty_prune_leaves`` (default ``False``) undoes splits that leave a child without
+    estimation rows for some group; see :class:`UpliftTreeClassifier`. Otherwise the 0
+    that such a leaf reports for the group enters the average over the trees.
+
     ``n_jobs`` defaults to ``None`` (one worker). Peak memory during ``fit``
     grows roughly in proportion to the number of workers, since each concurrent
     tree fit holds its own working set; see
@@ -309,6 +322,7 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
         estimation_sample_size=0.5,
         n_jobs=None,
         joblib_prefer: str = "threads",
+        honesty_prune_leaves=False,
     ):
         # Retained verbatim for the sklearn get_params / clone contract on the
         # legacy signature (mapped to the kernel ``criterion`` below).
@@ -327,6 +341,7 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
             normalization=normalization,
             honesty=honesty,
             estimation_sample_size=estimation_sample_size,
+            honesty_prune_leaves=honesty_prune_leaves,
             max_features=max_features,
             n_jobs=n_jobs,
             random_state=random_state,
