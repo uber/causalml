@@ -387,6 +387,14 @@ class TestDRLearnerPolars:
         )
         np.testing.assert_allclose(ate_np, ate_pl, atol=1e-5)
 
+    def test_polars_propensity_multiple_treatments_raises(self, synthetic_data_polars):
+        """A single pl.Series of propensity scores cannot cover several groups."""
+        X, _, y = synthetic_data_polars
+        treatment = pl.Series("treatment", np.arange(N) % 3)
+        p = pl.Series("p", np.full(N, 0.5))
+        with pytest.raises(AssertionError, match="only 1 unique non-control group"):
+            self.learner.fit(X=X, treatment=treatment, y=y, p=p)
+
     def test_bootstrap_ci_polars_propensity(self, synthetic_data_polars):
         """fit_predict(return_ci=True) resamples a pl.Series of propensity scores."""
         X, treatment, y = synthetic_data_polars

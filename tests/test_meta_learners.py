@@ -1691,6 +1691,27 @@ def _dr_influence_function_se(y, w, p, yhat_c, yhat_t):
     return psi.std() / np.sqrt(y.shape[0])
 
 
+@pytest.mark.parametrize(
+    "p, message",
+    [
+        (np.full(300, 0.5), "only 1 unique non-control group"),
+        (pd.Series(np.full(300, 0.5)), "only 1 unique non-control group"),
+        (0.5, "p must be an np.ndarray"),
+    ],
+)
+def test_BaseDRLearner_rejects_invalid_propensity(p, message):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.standard_normal((300, 3))
+    treatment = rng.choice([0, 1, 2], size=300)
+    y = X[:, 0] + rng.standard_normal(300)
+
+    learner = BaseDRRegressor(learner=LinearRegression())
+    with pytest.raises(AssertionError, match=message):
+        learner.fit(X=X, treatment=treatment, y=y, p=p)
+    with pytest.raises(AssertionError, match=message):
+        learner.fit_predict(X=X, treatment=treatment, y=y, p=p)
+
+
 def test_BaseDRLearner_estimate_ate_se_uses_propensity():
     """The ATE standard error is that of the DR influence function, whose
     residuals are weighted by the propensity score rather than the overall
