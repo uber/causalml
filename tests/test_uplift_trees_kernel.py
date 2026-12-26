@@ -663,6 +663,24 @@ def test_kernel_uplift_forest_full_output():
     )
 
 
+def test_uplift_forest_delta_independent_of_recommendation_column_name():
+    X = np.arange(600).reshape(-1, 1)
+    y = np.tile([0, 1, 0, 0], 150)
+
+    def predict_for(label):
+        forest = UpliftRandomForestClassifier(
+            control_name="control", n_estimators=3, random_state=42
+        )
+        forest.fit(X, treatment=np.tile(["control", label], 300), y=y)
+        return forest.predict(X), forest.predict(X, full_output=True)
+
+    expected, _ = predict_for("test")
+    actual, full = predict_for("recommended_treatment")
+    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(full["delta_recommended_treatment"], expected[:, 0])
+    np.testing.assert_allclose(full["max_delta"], expected[:, 0])
+
+
 def test_kernel_uplift_forest_feature_importances():
     """feature_importances_ averages the trees and is a normalized distribution."""
     X, treatment, y = _make_binary_feature_data(

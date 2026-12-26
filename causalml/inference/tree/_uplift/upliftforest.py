@@ -251,17 +251,19 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         )
         y_pred_ensemble = sum(preds) / len(self.estimators_)
 
+        # Generated output column names can coincide with treatment labels.
+        # Compute uplift before any group probabilities can be overwritten.
+        deltas = y_pred_ensemble[:, 1:] - y_pred_ensemble[:, :1]
+        if not full_output:
+            return deltas
+
         df_res = pd.DataFrame(y_pred_ensemble, columns=self.classes_)
         df_res["recommended_treatment"] = y_pred_ensemble.argmax(axis=1)
-
         delta_cols = [f"delta_{group}" for group in self.classes_[1:]]
-        for group in self.classes_[1:]:
-            df_res[f"delta_{group}"] = df_res[group] - df_res[self.control_name]
+        for i, column in enumerate(delta_cols):
+            df_res[column] = deltas[:, i]
         df_res["max_delta"] = df_res[delta_cols].max(axis=1)
-
-        if full_output:
-            return df_res
-        return df_res[delta_cols].values
+        return df_res
 
 
 class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
