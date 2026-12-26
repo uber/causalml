@@ -1500,3 +1500,13 @@ def test_uplift_forest_checks_lengths_before_sampling(field):
 
     with pytest.raises(ValueError, match="inconsistent numbers of samples"):
         forest.fit(X, **inputs)
+
+
+def test_kernel_uplift_tree_summary_keeps_small_p_values():
+    rng = np.random.default_rng(RANDOM_SEED)
+    treatment = rng.choice(["control", "treatment1"], size=400)
+    y = rng.binomial(1, np.where(treatment == "control", 0.1, 0.9))
+    tree = UpliftTreeClassifier(control_name="control", max_depth=1)
+    tree.fit(rng.normal(size=(400, 2)), treatment=treatment, y=y)
+    p_value = tree.fitted_uplift_tree.summary["upliftScore"][1]
+    assert 0 < p_value < 1e-20

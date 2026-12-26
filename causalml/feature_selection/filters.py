@@ -283,7 +283,7 @@ class FilterSelect:
 
         LR_stat = -2 * (result_r.llf - result_f.llf)
         LR_df = len(result_f.params) - len(result_r.params)
-        LR_pvalue = 1 - stats.chi2.cdf(LR_stat, df=LR_df)
+        LR_pvalue = stats.chi2.sf(LR_stat, df=LR_df)
 
         LR_test_result = pd.DataFrame(
             {

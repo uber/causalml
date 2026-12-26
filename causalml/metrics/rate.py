@@ -133,7 +133,7 @@ def _bootstrap_score_ci(
             # reads as certainty produced by the absence of a measurement.
             if np.isfinite(se) and se > 0:
                 z_stat = estimate / se
-                row["p_value"] = 2 * (1 - stats.norm.cdf(abs(z_stat)))
+                row["p_value"] = 2 * stats.norm.sf(abs(z_stat))
             else:
                 row["p_value"] = np.nan
         results.append(row)
