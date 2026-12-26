@@ -1000,6 +1000,35 @@ def test_kernel_uplift_all_nan_column_and_row():
     assert np.isfinite(proba).all()
 
 
+def test_uplift_tree_leaf_rates_match_rows_with_nan():
+    """Leaf rates come from the rows that ``predict`` sends to the leaf (#1209).
+
+    A row with NaN and one without could be swapped if another feature was searched
+    after the split feature. The seed sets that order, so several seeds are tried. The
+    data are adapted from scikit-learn's test for the same bug
+    (scikit-learn/scikit-learn#32351).
+    """
+    missing = [[np.nan, 1], [np.nan, 2], [np.nan, 1], [np.nan, 2]]
+    observed = [[1, 1], [2, 2], [3, 1], [4, 2]]
+    X = np.array((missing + observed) * 2)
+    treatment = np.repeat([CONTROL_NAME, "treatment1"], 8)
+    # Only treated rows with a missing value respond.
+    y = ((treatment == "treatment1") & np.isnan(X[:, 0])).astype(int)
+
+    for seed in range(20):
+        tree = UpliftTreeClassifier(
+            control_name=CONTROL_NAME,
+            evaluationFunction="ED",
+            max_depth=1,
+            min_samples_leaf=1,
+            min_samples_treatment=1,
+            n_reg=0,
+            random_state=seed,
+        ).fit(X=X, treatment=treatment, y=y)
+        rates = tree.predict(np.array([[1, 1], [np.nan, 1]]))
+        np.testing.assert_array_equal(rates, [[0, 0], [0, 1]])
+
+
 def test_kernel_uplift_learns_missing_routing():
     """The tree routes NaN to isolate a treatment effect carried by missingness.
 
