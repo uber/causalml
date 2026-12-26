@@ -52,6 +52,7 @@ def test_drivlearner():
         treatment=treatment,
         y=y,
         p=(np.ones(n) * 1e-6, e_raw),
+        seed=1,
     )
     assert (ate_p >= lb) and (ate_p <= ub)
     assert ape(tau.mean(), ate_p) < ERROR_THRESHOLD
@@ -65,6 +66,7 @@ def test_drivlearner():
         p=(np.ones(n) * 1e-6, e_raw),
         return_ci=True,
         n_bootstraps=10,
+        seed=1,
     )
 
     auuc_metrics = pd.DataFrame(
@@ -175,7 +177,12 @@ def test_drivlearner_ate_with_hidden_confounding(learner):
         np.random.seed(seed)
         estimates.append(
             _driv_learner(learner).estimate_ate(
-                X=X, assignment=assignment, treatment=treatment, y=y, p=p
+                X=X,
+                assignment=assignment,
+                treatment=treatment,
+                y=y,
+                p=p,
+                seed=1,
             )
         )
     ate, lb, ub = np.array(estimates)[:, :, 0].T
@@ -313,6 +320,9 @@ def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
     learner.models_mu_t = {}
     learner.models_tau = {}
 
+    learner._cv_seed = None
+    learner._fit_data = None
+
     te = np.ones((n, 1))
     yhat_cs = {1: np.zeros(n)}
     yhat_ts = {1: np.ones(n)}
@@ -356,6 +366,8 @@ def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
     learner.models_mu_c = {}
     learner.models_mu_t = {}
     learner.models_tau = {}
+    learner._cv_seed = None
+    learner._fit_data = None
 
     te = np.ones((n, 1))
     yhat_cs = {1: np.zeros(n)}
@@ -377,6 +389,33 @@ def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
 
     bootstrap_pZ = learner.bootstrap.call_args.args[5]
     assert np.array_equal(bootstrap_pZ, learner.propensity_assign)
+
+
+def test_drivlearner_estimate_ate_bootstrap_without_pZ():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+
+    np.random.seed(RANDOM_SEED)
+    learner = _driv_learner(LinearRegression())
+
+    ate, lb, ub = learner.estimate_ate(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        bootstrap_ci=True,
+        n_bootstraps=2,
+        bootstrap_size=600,
+        seed=RANDOM_SEED,
+    )
+
+    assert ate.shape == (1,)
+    assert lb.shape == (1,)
+    assert ub.shape == (1,)
+    assert np.isfinite(ate).all()
+    assert np.isfinite(lb).all()
+    assert np.isfinite(ub).all()
+    assert lb[0] <= ub[0]
 
 
 def test_drivlearner_accepts_zero_unassigned_propensity():
