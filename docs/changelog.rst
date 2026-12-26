@@ -88,6 +88,12 @@ Bug Fixes
   constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
   constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
   ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
+* ``groups_penalty`` of ``CausalTreeRegressor`` and ``CausalRandomForestRegressor`` defaults
+  to 0 instead of 0.5, and nonzero values are relative to the outcome variance and the share
+  by which the group sizes differ. It was a row count, so its strength depended on the units
+  of the outcome and it made default trees less accurate in balanced trials. With
+  ``standard_mse`` the split search and ``impurity_improvement`` now use the same penalty,
+  and with ``t_test`` it now affects which split is chosen. Default trees change (#1197, #1198).
 
 0.18.0 (Oct 2026)
 -----------------

@@ -187,7 +187,7 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
         verbose: int = 0,
         warm_start: bool = False,
         ccp_alpha: Union[float, str] = 0.0,
-        groups_penalty: float = 0.5,
+        groups_penalty: float = 0.0,
         max_samples: int = None,
         groups_cnt: bool = True,
         groups_cnt_mode: str = "nodes",
@@ -254,9 +254,11 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
                     adds bias and reduces ensemble diversity, at a larger cost when noise
                     is lower. Each tree also runs its own cross-validation, so fitting
                     costs roughly ``cv_folds`` times as much.
-            groups_penalty: (float, default=0.5)
-                    This penalty coefficient manages the node impurity increase in case of the difference between
-                    treatment and control samples sizes.
+            groups_penalty: (float, default=0.0)
+                    Penalty on splits that leave treatment and control groups of unequal size in a node. It is
+                    multiplied by ``|n_t - n_c| / (n_t + n_c)``, averaged over the treatment groups, and for
+                    ``causal_mse`` and ``standard_mse`` by the outcome variance within the groups, so its strength
+                    does not depend on the sample size or the units of the outcome.
             max_samples : (int or float, default=None)
                     If bootstrap is True, the number of samples to draw from X
                     to train each base estimator.
