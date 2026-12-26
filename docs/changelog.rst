@@ -7,6 +7,11 @@ You can find the latest changes in the `GitHub releases <https://github.com/uber
 Unreleased
 ----------
 
+New Features
+~~~~~~~~~~~~
+* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
+  joint indirect effect estimates from high-dimensional proxy panels (#1141).
+
 Bug Fixes
 ~~~~~~~~~
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
