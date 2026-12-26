@@ -249,7 +249,7 @@ class BaseDRIVLearner(SerializableLearner):
                     cur_p_0 = {self.t_groups[0]: convert_pd_to_np(p[0][tau_idx])}
                 else:
                     cur_p_0 = {g: prop[tau_idx] for g, prop in p[0].items()}
-                check_p_conditions(cur_p_0, self.t_groups)
+                check_p_conditions(cur_p_0, self.t_groups, allow_zero=True)
 
                 if isinstance(p[1], (np.ndarray, pd.Series)):
                     cur_p_1 = {self.t_groups[0]: convert_pd_to_np(p[1][tau_idx])}
@@ -402,12 +402,21 @@ class BaseDRIVLearner(SerializableLearner):
                 UB [n_samples, n_treatment]
         """
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
-        self.fit(X, assignment, treatment, y, p, seed, calibrate)
+        self.fit(
+            X,
+            assignment,
+            treatment,
+            y,
+            p=p,
+            pZ=pZ,
+            seed=seed,
+            calibrate=calibrate,
+        )
 
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
-            check_p_conditions(p[0], self.t_groups)
+            check_p_conditions(p[0], self.t_groups, allow_zero=True)
             check_p_conditions(p[1], self.t_groups)
 
         if isinstance(p[0], (np.ndarray, pd.Series)):
@@ -532,11 +541,14 @@ class BaseDRIVLearner(SerializableLearner):
                 assignment,
                 treatment,
                 y,
-                p,
+                p=p,
+                pZ=pZ,
                 return_components=True,
                 seed=seed,
                 calibrate=calibrate,
             )
+        if pZ is None:
+            pZ = self.propensity_assign
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
 
         # predict() averages all fold models, so each of its outcome predictions
@@ -547,7 +559,7 @@ class BaseDRIVLearner(SerializableLearner):
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
-            check_p_conditions(p[0], self.t_groups)
+            check_p_conditions(p[0], self.t_groups, allow_zero=True)
             check_p_conditions(p[1], self.t_groups)
 
         if isinstance(p[0], (np.ndarray, pd.Series)):
