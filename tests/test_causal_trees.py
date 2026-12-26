@@ -4,7 +4,7 @@ from abc import abstractmethod
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import norm
+from scipy.stats import norm, ttest_ind
 from sklearn.base import clone
 from numpy.testing import assert_array_almost_equal
 from sklearn.exceptions import NotFittedError
@@ -459,6 +459,38 @@ def test_causal_tree_learns_missing_routing():
     te_observed = float(np.ravel(model.predict(np.array([[0.0, 0.0]])))[0])
     assert te_missing > 1.0
     assert te_missing - te_observed > 0.8
+
+
+@pytest.mark.parametrize("nan_like", [0, 1])
+def test_causal_tree_decision_path_follows_missing_routing(nan_like):
+    """``decision_path`` puts rows with NaN in the leaf that ``apply`` returns (#1207).
+
+    It always sent NaN right, so the group counts and p-values of the nodes were wrong.
+    """
+    X = np.tile([0, np.nan, 1], 200).reshape(-1, 1)
+    treatment = np.repeat([0, 1], 300)
+    # Rows with NaN behave like rows with 0 (NaN goes left) or with 1 (NaN goes right).
+    leaves = 1 + np.nan_to_num(X[:, 0], nan=nan_like)
+    noise = np.random.RandomState(RANDOM_SEED).normal(size=600)
+    y = noise + treatment * (leaves == 1)
+
+    tree = CausalTreeRegressor(
+        control_name=0,
+        max_depth=1,
+        honesty=False,
+        groups_cnt=True,
+        node_pvalues=True,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(tree.apply(X), leaves)
+    path = tree.decision_path(X)
+    np.testing.assert_array_equal(path.indices[path.indptr[1:] - 1], leaves)
+    for leaf in (1, 2):
+        control, treated = (y[(leaves == leaf) & (treatment == t)] for t in (0, 1))
+        assert tree._groups_cnt[leaf] == {0: len(control), 1: len(treated)}
+        p_value = ttest_ind(treated, control, equal_var=False).pvalue
+        assert tree._node_pvalues[leaf][1] == round(p_value, 4)
 
 
 def test_causal_forest_fit_predict_with_nan():
