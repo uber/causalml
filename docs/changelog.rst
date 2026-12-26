@@ -57,6 +57,11 @@ Bug Fixes
   estimates matched the plain difference between treated and untreated units. Estimates change.
   The ATE standard error is also divided by the square root of the sample size, and it is no
   longer too small or ``NaN`` when the outcome model is biased (#1159).
+* ``BaseDRIVLearner`` keeps the sign of the estimated compliance, P(W=1|Z=1,X) - P(W=1|Z=0,X),
+  when it clips it, so the effect model also learns where the assignment makes the treatment less
+  likely. Before, those rows got a weight of about 0.000001. Estimates can change wherever the
+  estimated compliance is below 0, also where that comes only from noise in the estimated
+  propensities (#1190).
 * ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
   fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
   land in both halves of the honest split, so about 40% of the estimation rows also took

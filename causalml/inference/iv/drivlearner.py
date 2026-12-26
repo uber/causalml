@@ -28,6 +28,19 @@ from causalml.inference.serialization import SerializableLearner
 logger = logging.getLogger("causalml")
 
 
+def _initial_effect(compliance, dr_y, dr_w):
+    """Initial effect for the DRIV pseudo-outcome: sum(c * dr_y) / sum(c * dr_w).
+
+    With signed compliance c the denominator can cancel to about 0. When it is not clearly away
+    from 0, sum(c**2) of the clipped compliance is used instead; it is the expected denominator
+    when c equals the conditional mean of dr_w.
+    """
+    denominator = np.sum(compliance * dr_w)
+    if not abs(denominator) > 1e-8 * np.sum(compliance**2):
+        denominator = np.sum(compliance**2)
+    return np.sum(compliance * dr_y) / denominator
+
+
 class BaseDRIVLearner(SerializableLearner):
     """A parent class for DRIV-learner regressor classes.
 
@@ -37,13 +50,15 @@ class BaseDRIVLearner(SerializableLearner):
     The DR moment condition for LATE comes from
     `Chernozhukov et al (2018) <https://academic.oup.com/ectj/article/21/1/C1/5056401>`_.
 
-    The assignment must never make the treatment less likely: P(W=1|Z=1,X) >= P(W=1|Z=0,X). The
-    estimated share of compliers, the difference between the two, is clipped to at least 0.001.
+    Within each X, all units whose treatment changes with the assignment must change in the same
+    direction: the assignment can make the treatment more likely for some X and less likely for
+    others. The estimated signed compliance, P(W=1|Z=1,X) - P(W=1|Z=0,X), keeps its sign and is
+    clipped to at least 0.001 in absolute value.
 
-    The treatment effect model is weighted by the squared share of compliers, like ``IntentToTreatDRIV``
+    The treatment effect model is weighted by the squared compliance, like ``IntentToTreatDRIV``
     of EconML with ``opt_reweighted=True``. This is efficient if the model can represent the effect. If it
-    cannot, the model is the best fit for the weighted population, where units with a larger share of
-    compliers count more, instead of for all units equally.
+    cannot, the model is the best fit for the weighted population, where units with a larger absolute
+    compliance count more, instead of for all units equally.
     """
 
     def _is_fitted(self):
@@ -120,8 +135,7 @@ class BaseDRIVLearner(SerializableLearner):
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             assignment (np.array or pd.Series): a (0,1)-valued assignment vector. The assignment is the
                 instrumental variable that does not depend on unknown confounders. The assignment status
-                influences treatment in a monotonic way, i.e. one can only be more likely to take the
-                treatment if assigned.
+                can make the treatment more likely for some X and less likely for others.
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
             p (2-tuple of np.ndarray or pd.Series or dict, optional): The first (second) element corresponds to
@@ -297,14 +311,14 @@ class BaseDRIVLearner(SerializableLearner):
                 )
                 # dr_w contains the unit's own treatment, which is confounded with
                 # the outcome, so it must not be a regressor or a weight. Only the
-                # share of compliers, a function of X, can take that role.
-                # Estimated shares can cross, so keep them positive; the squared
-                # weight makes the affected rows negligible.
-                compliance = np.maximum(p_1_filt - p_0_filt, 1e-3)
-                weight = compliance**2
-                tau_init = np.average(dr_y, weights=compliance) / np.average(
-                    dr_w, weights=compliance
+                # compliance, a function of X, can take that role. Keep its sign, so
+                # rows where the assignment lowers the treatment count too.
+                compliance = p_1_filt - p_0_filt
+                compliance = np.where(compliance < 0, -1, 1) * np.maximum(
+                    np.abs(compliance), 1e-3
                 )
+                weight = compliance**2
+                tau_init = _initial_effect(compliance, dr_y, dr_w)
                 pseudo_outcome = tau_init + (dr_y - tau_init * dr_w) / compliance
                 self.models_tau[group][ifold].fit(
                     X_filt, pseudo_outcome, sample_weight=weight
@@ -319,8 +333,8 @@ class BaseDRIVLearner(SerializableLearner):
             y (np.array or pd.Series, optional): an outcome vector
             verbose (bool, optional): whether to output progress logs
         Returns:
-            (numpy.ndarray): Predictions of treatment effects for compliers, i.e. those individuals
-                who take the treatment only if they are assigned.
+            (numpy.ndarray): Predictions of treatment effects for units whose treatment status
+                changes with assignment.
         """
         X, treatment, y = convert_pd_to_np(X, treatment, y)
 
@@ -379,8 +393,7 @@ class BaseDRIVLearner(SerializableLearner):
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             assignment (np.array or pd.Series): a (0,1)-valued assignment vector. The assignment is the
                 instrumental variable that does not depend on unknown confounders. The assignment status
-                influences treatment in a monotonic way, i.e. one can only be more likely to take the
-                treatment if assigned.
+                can make the treatment more likely for some X and less likely for others.
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
             p (2-tuple of np.ndarray or pd.Series or dict, optional): The first (second) element corresponds to
@@ -396,8 +409,8 @@ class BaseDRIVLearner(SerializableLearner):
             verbose (str): whether to output progress logs
             seed (int): random seed for cross-fitting
         Returns:
-            (numpy.ndarray): Predictions of treatment effects for compliers, , i.e. those individuals
-                who take the treatment only if they are assigned. Output dim: [n_samples, n_treatment]
+            (numpy.ndarray): Predictions of treatment effects for units whose treatment status
+                changes with assignment. Output dim: [n_samples, n_treatment]
                 If return_ci, returns CATE [n_samples, n_treatment], LB [n_samples, n_treatment],
                 UB [n_samples, n_treatment]
         """
