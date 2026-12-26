@@ -195,10 +195,13 @@ def simulate_hidden_confounder(n=10000, p=5, sigma=1.0, adj=0.0):
 
     From Louizos et al. (2018) "Causal Effect Inference with Deep Latent-Variable Models"
 
+    The outcome model uses ``2 * w - 2`` where eq. 11 of the paper has ``2 * t - 1``. With the
+    paper's term, the treatment effect is nearly constant across the hidden confounder.
+
     Args:
         n (int, optional): number of observations
         p (int optional): number of covariates (>=3)
-        sigma (float): standard deviation of the error term
+        sigma (float): no effect. added for consistency
         adj (float): no effect. added for consistency
     Returns:
         (tuple): Synthetically generated samples with the following outputs:
