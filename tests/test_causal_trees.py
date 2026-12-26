@@ -918,6 +918,25 @@ def test_causal_forest_honesty_reaches_every_tree():
 
 
 @pytest.mark.parametrize(
+    "params",
+    [{"control_name": 1}, {"groups_cnt": False}, {"groups_cnt_mode": "leaves"}],
+)
+def test_causal_forest_set_params_matches_init(params):
+    """Parameters set after construction act like the ones given to __init__."""
+    X, treatment, y = _make_heterogeneous_effect_data()
+    forest_params = dict(n_estimators=5, max_depth=3, random_state=RANDOM_SEED)
+
+    expected = CausalRandomForestRegressor(**forest_params, **params)
+    updated = CausalRandomForestRegressor(**forest_params).set_params(**params)
+    for forest in (expected, updated):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_allclose(updated.predict(X), expected.predict(X))
+    for tree, expected_tree in zip(updated.estimators_, expected.estimators_):
+        assert tree._groups_cnt == expected_tree._groups_cnt
+
+
+@pytest.mark.parametrize(
     "estimator", [CausalTreeRegressor, CausalRandomForestRegressor]
 )
 def test_honesty_params_survive_clone(estimator):
