@@ -444,6 +444,28 @@ def test_causal_tree_fit_predict_with_nan(criterion):
     assert np.isfinite(te).all()
 
 
+def test_causal_tree_leaf_effects_match_rows_with_nan():
+    """Leaf effects come from the rows that ``predict`` sends to the leaf (#1209).
+
+    A row with NaN and one without could be swapped if another feature was searched
+    after the split feature. The seed sets that order, so several seeds are tried.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(1000, 3))
+    X[rng.uniform(size=X.shape) < 0.2] = np.nan
+    treatment = rng.randint(0, 2, 1000)
+    y = rng.normal(size=1000) + treatment * np.isnan(X[:, 0])
+
+    for seed in range(20):
+        tree = CausalTreeRegressor(
+            control_name=0, max_depth=4, honesty=False, random_state=seed
+        ).fit(X=X, treatment=treatment, y=y)
+        leaves = tree.apply(X)
+        means = pd.Series(y).groupby([leaves, treatment]).mean().unstack()
+        effects = (means[1] - means[0]).loc[leaves]
+        np.testing.assert_allclose(np.ravel(tree.predict(X)), effects)
+
+
 def test_causal_tree_learns_missing_routing():
     """The tree routes NaN to isolate a treatment effect carried by missingness."""
     X, treatment, y = _make_missing_effect_data(seed=RANDOM_SEED)
