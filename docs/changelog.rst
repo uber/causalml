@@ -7,6 +7,13 @@ You can find the latest changes in the `GitHub releases <https://github.com/uber
 Unreleased
 ----------
 
+New Features
+~~~~~~~~~~~~
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` accept
+  ``honesty_prune_leaves`` (default ``False``). An honest leaf without estimation rows for
+  a group reports a rate of 0 for it, so a treatment that helps can look harmful. With
+  ``True``, ``fit`` undoes the splits that create such leaves (#1206).
+
 Bug Fixes
 ~~~~~~~~~
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall

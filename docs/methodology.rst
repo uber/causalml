@@ -476,6 +476,17 @@ The trade is variance: each half sees only part of the data, so an honest tree
 is shallower and noisier per leaf. Pass ``honesty=False`` when halving the
 sample leaves too little to split on.
 
+With small leaves or a small group, a leaf can end up without estimation rows
+for one of the groups. An uplift tree has no estimate of that group's rate there
+and reports 0, which also enters the average of a forest.
+``honesty_prune_leaves=True`` undoes the splits that create such leaves.
+Double-sample causal trees :cite:`wager2018estimation` likewise need estimation
+rows of every group in each leaf. The tree stays honest, because only the groups
+of the estimation rows are used for this and not their outcomes. The option is
+off by default: such leaves are rare with the default leaf sizes, and a very rare
+group can remove many splits, which makes the estimates for the other groups
+coarser.
+
 On ``CausalRandomForestRegressor``, honesty composes with the bootstrap: each
 tree's bootstrap counts weight both the structure fit and the leaf
 re-estimation. This is not the subsample-without-replacement scheme of
