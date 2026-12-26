@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from joblib import effective_n_jobs, parallel_backend
-from numpy.testing import assert_array_almost_equal
+from numpy.testing import assert_array_almost_equal, assert_array_equal
 from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
@@ -1034,6 +1034,28 @@ def test_kernel_uplift_learns_missing_routing():
     uplift_observed = est.predict(np.array([[0.0, 0.0]]))[0, 0]
     assert uplift_missing > 0.3
     assert uplift_missing - uplift_observed > 0.25
+
+
+@pytest.mark.parametrize("nan_like", [0, 1])
+def test_uplift_tree_group_counts_follow_missing_routing(nan_like):
+    """``fit`` and ``fill`` count NaN rows in the leaf ``apply`` returns (#1207)."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = np.tile([0, np.nan, 1], 1000).reshape(-1, 1)
+    treatment = rng.choice([CONTROL_NAME, "treatment1"], size=3000)
+    # Rows with NaN behave like rows with 0 (NaN goes left) or with 1 (NaN goes right).
+    leaves = 1 + np.nan_to_num(X[:, 0], nan=nan_like)
+    lift = 0.5 * ((leaves == 1) & (treatment == "treatment1"))
+    y = (rng.rand(3000) < 0.2 + lift).astype(int)
+
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=1, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    assert_array_equal(tree.apply(X), leaves)
+    assert_array_equal(tree._node_group_counts[1:], pd.crosstab(leaves, treatment))
+
+    tree.fill(X=X[:900], treatment=treatment[:900], y=y[:900])
+    counts = pd.crosstab(leaves[:900], treatment[:900])
+    assert_array_equal(tree._node_group_counts[1:], counts)
 
 
 def test_kernel_uplift_rejects_inf():

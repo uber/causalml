@@ -58,6 +58,10 @@ Bug Fixes
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
   ``CIT`` and ``IDDP`` (#1171).
+* ``decision_path`` of causal and uplift trees sends missing values in the direction learned
+  at each split, as ``predict`` does. It always sent them right, so the group counts and
+  p-values in ``plot_causal_tree`` and ``uplift_tree_plot`` could be wrong when ``X`` had
+  missing values. Predictions do not change (#1207).
 * ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
   treatments as controls. The confidence interval was too narrow (#1157).
 * ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
