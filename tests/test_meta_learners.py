@@ -2905,6 +2905,19 @@ def test_xgb_tregressor_forwards_kwargs_to_clones():
         assert model.model_c.max_depth == 2
 
 
+def test_tlearner_keeps_stored_bootstraps_after_bootstrap_ate():
+    data = dict(X=_X, treatment=_TREATMENT, y=_Y_CONT)
+    learner = BaseTRegressor(LinearRegression(), random_state=RANDOM_SEED)
+    learner.fit(**data, store_bootstraps=True, n_bootstraps=5, bootstrap_size=100)
+    before = learner.predict(_X, return_ci=True)
+
+    learner.estimate_ate(
+        **data, pretrain=True, bootstrap_ci=True, n_bootstraps=2, bootstrap_size=100
+    )
+
+    np.testing.assert_allclose(learner.predict(_X, return_ci=True), before)
+
+
 def test_XGBTClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 

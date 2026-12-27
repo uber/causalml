@@ -73,6 +73,9 @@ Bug Fixes
   missing values. Predictions do not change (#1207).
 * ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
   treatments as controls. The confidence interval was too narrow (#1157).
+* ``BaseTLearner.estimate_ate`` with ``pretrain=True`` and ``bootstrap_ci=True`` keeps the
+  bootstrap ensemble stored by ``fit(store_bootstraps=True)``. It discarded the ensemble, so
+  ``predict(return_ci=True)`` then raised a ``ValueError``.
 * ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
   weighted by a term that contains the unit's own treatment, so with hidden confounding the
   estimates matched the plain difference between treated and untreated units. Estimates change.
