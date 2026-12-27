@@ -47,6 +47,19 @@ def test_filter_lr(generate_classification_data):
     assert imp["score"].values[0] >= imp["score"].values[1]
 
 
+def test_filter_lr_keeps_small_p_values():
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 4000
+    treatment = rng.integers(0, 2, n)
+    x = rng.normal(size=n)
+    # the sign of the effect of x depends on the treatment
+    p = 1 / (1 + np.exp(-(2 * treatment - 1) * x))
+    df = pd.DataFrame({"t": treatment, "x": x, "y": rng.binomial(1, p)})
+    imp = FilterSelect().filter_LR(df, "t", ["x"], "y", disp=False)
+    assert imp["score"].iloc[0] > 100
+    assert 0 < imp["p_value"].iloc[0] < 1e-20
+
+
 def test_filter_kl(generate_classification_data):
     # generate uplift classification data
     np.random.seed(RANDOM_SEED)
