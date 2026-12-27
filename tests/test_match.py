@@ -556,3 +556,49 @@ def test_nearest_neighbor_match_with_duplicate_index(replace):
 
     assert matched[False] == matched[True]
     assert matched[False] == ["C0", "C3", "C4", "T0", "T1", "T2"]
+
+
+def test_search_best_match_skips_trials_without_matches():
+    """
+    A trial whose threshold leaves no overlap has no balance table to build, and
+    it must not abort the search. See uber/causalml#1245.
+    """
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0, 1, 1, 0, 0],
+            "pihat": [0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.6, 0.7],
+        }
+    )
+
+    optimizer = MatchOptimizer(
+        max_pihat_range=(0.5, 0.9),
+        caliper_range=(0.1, 0.1),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+    optimizer.search_best_match(df)
+
+    # The 0.5 trial has no rows, so the 0.9 trial is the one that must win.
+    assert optimizer.best_params["pihat"] == 0.9
+    assert optimizer.best_matched is not None
+    assert set(optimizer.best_matched["is_treatment"]) == {0, 1}
+
+
+def test_search_best_match_raises_when_no_trial_qualifies():
+    """
+    When every trial is empty the existing error about the minimum number of
+    users per group is still the failure. See uber/causalml#1245.
+    """
+    df = pd.DataFrame({"is_treatment": [1, 1, 0, 0], "pihat": [0.1, 0.2, 0.3, 0.4]})
+
+    optimizer = MatchOptimizer(
+        max_pihat_range=(0.01, 0.02),
+        caliper_range=(0.1, 0.1),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+
+    with pytest.raises(ValueError, match="min_users_per_group"):
+        optimizer.search_best_match(df)

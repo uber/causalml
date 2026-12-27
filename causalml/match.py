@@ -526,6 +526,21 @@ class MatchOptimizer:
         df_matched = self.single_match(
             score_cols=score_cols, pihat_threshold=pihat_threshold, caliper=caliper
         )
+
+        # A trial can come back empty, or with rows from only one arm, when the
+        # threshold leaves no overlap in the sample. create_table_one needs both
+        # arms to build its three columns, so skip this trial and let the search
+        # try the next one rather than aborting the whole search.
+        if df_matched.empty or df_matched[self.treatment_col].nunique() < 2:
+            if self.verbose:
+                logger.info(
+                    "\tSkipping trial with fewer than two treatment groups "
+                    "(pihat_threshold={:.03f}, caliper={:.03f})".format(
+                        pihat_threshold, caliper
+                    )
+                )
+            return
+
         tableone = create_table_one(
             df_matched, self.treatment_col, self.matching_covariates
         )
