@@ -59,14 +59,18 @@ class CounterfactualValueEstimator:
         *args,
         **kwargs,
     ):
-        self.treatment = treatment
+        # Per-unit inputs are indexed positionally with [:, None] below, which
+        # pandas no longer supports on a Series, and a Series index is
+        # meaningless here because rows are aligned by position. Coerce them at
+        # the boundary so a Series and the equivalent array give the same answer.
+        self.treatment = np.asarray(treatment)
         self.control_name = control_name
         self.treatment_names = treatment_names
-        self.y_proba = y_proba
-        self.cate = cate
-        self.value = value
-        self.conversion_cost = conversion_cost
-        self.impression_cost = impression_cost
+        self.y_proba = np.asarray(y_proba)
+        self.cate = np.asarray(cate)
+        self.value = np.asarray(value)
+        self.conversion_cost = np.asarray(conversion_cost)
+        self.impression_cost = np.asarray(impression_cost)
 
     def predict_best(self):
         """

@@ -105,3 +105,45 @@ def test_get_treatment_costs_column_order_matches_conditions():
 
     expected = np.array([100.0 - costs[group] for group in treatment])
     np.testing.assert_allclose(np.asarray(actual_value), expected)
+
+
+def test_counterfactual_value_estimator_accepts_pandas_series():
+    """
+    A Series must give the same answer as the equivalent array, whatever its
+    index. See uber/causalml#1243.
+    """
+    treatment = pd.Series(["control", "treatment1", "treatment2", "control"])
+    y_proba = pd.Series([0.2, 0.5, 0.4, 0.3])
+    value = pd.Series([10.0, 20.0, 5.0, 8.0])
+    cate = np.array([[0.1, -0.05], [0.0, 0.2], [0.3, 0.1], [-0.1, -0.2]])
+    conversion_cost = np.tile([0.0, 1.0, 2.0], (4, 1))
+    impression_cost = np.tile([0.0, 0.1, 0.2], (4, 1))
+
+    def estimator(y_proba, value):
+        return CounterfactualValueEstimator(
+            treatment=treatment,
+            control_name="control",
+            treatment_names=["treatment1", "treatment2"],
+            y_proba=y_proba,
+            cate=cate,
+            value=value,
+            conversion_cost=conversion_cost,
+            impression_cost=impression_cost,
+        )
+
+    from_series = estimator(y_proba, value)
+    from_arrays = estimator(y_proba.to_numpy(), value.to_numpy())
+
+    np.testing.assert_array_equal(from_series.predict_best(), from_arrays.predict_best())
+    np.testing.assert_allclose(
+        from_series.predict_counterfactuals(), from_arrays.predict_counterfactuals()
+    )
+
+    # An arbitrary index must not change the answer: rows are aligned by position,
+    # so a Series carrying the same values under different labels is the same input.
+    labels = np.random.RandomState(RANDOM_SEED).permutation(len(y_proba))
+    relabelled = estimator(
+        pd.Series(y_proba.to_numpy(), index=labels),
+        pd.Series(value.to_numpy(), index=labels),
+    )
+    np.testing.assert_array_equal(from_series.predict_best(), relabelled.predict_best())
