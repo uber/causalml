@@ -516,7 +516,8 @@ class MatchOptimizer:
             and all(dev < self.max_deviation for dev in deviations)
         )
 
-    def match_and_check(self, score_cols, pihat_threshold, caliper):
+    def match_and_check(self, score_cols, pihat_threshold, caliper) -> bool:
+        """Return whether the trial had both arms and was scored."""
         if self.verbose:
             logger.info(
                 "Preparing match for: caliper={:.03f}, "
@@ -526,10 +527,17 @@ class MatchOptimizer:
         df_matched = self.single_match(
             score_cols=score_cols, pihat_threshold=pihat_threshold, caliper=caliper
         )
+        treatment = df_matched[self.treatment_col]
+        if not (treatment == 0).any() or not (treatment == 1).any():
+            if self.verbose:
+                logger.info("\tSkipping match without both treatment and control rows.")
+            return False
+
         tableone = create_table_one(
             df_matched, self.treatment_col, self.matching_covariates
         )
         self.check_table_one(tableone, df_matched, score_cols, pihat_threshold, caliper)
+        return True
 
     def search_best_match(self, df):
         self.best_score = 1e7
@@ -570,7 +578,8 @@ class MatchOptimizer:
                 break
             else:
                 score_cols.append(self.cols_to_fix[0])
-                self.match_and_check(score_cols, pihat_threshold, caliper)
+                if not self.match_and_check(score_cols, pihat_threshold, caliper):
+                    break
 
         # search best caliper
         if self.verbose:

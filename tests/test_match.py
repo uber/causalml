@@ -354,6 +354,187 @@ def test_match_optimizer_raises_clear_error_when_no_candidate_qualifies():
         optimizer.search_best_match(df)
 
 
+def test_match_optimizer_skips_empty_pihat_trial():
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0, 1, 1, 0, 0],
+            "pihat": [0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.6, 0.7],
+        }
+    )
+    optimizer = MatchOptimizer(
+        max_pihat_range=(0.5, 0.9),
+        caliper_range=(0.1, 0.1),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+
+    matched = optimizer.search_best_match(df)
+
+    assert matched["is_treatment"].value_counts().to_dict() == {0: 2, 1: 2}
+    assert optimizer.best_params["pihat"] == 0.9
+
+
+def test_match_optimizer_skips_empty_caliper_trial():
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0],
+            "pihat": [0.2, 0.4, 0.21, 0.41],
+        }
+    )
+    optimizer = MatchOptimizer(
+        max_pihat_range=(0.9, 0.9),
+        caliper_range=(0.01, 0.5),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+
+    matched = optimizer.search_best_match(df)
+
+    assert matched["is_treatment"].value_counts().to_dict() == {0: 2, 1: 2}
+    assert optimizer.best_params["caliper"] == 0.5
+
+
+def test_match_optimizer_raises_clear_error_when_all_trials_are_empty():
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0],
+            "pihat": [0.1, 0.2, 0.3, 0.4],
+        }
+    )
+    optimizer = MatchOptimizer(
+        max_pihat_range=(0.5, 0.9),
+        caliper_range=(0.1, 0.1),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"^No matching result exceeded min_users_per_group=1 users per group\.$",
+    ):
+        optimizer.search_best_match(df)
+
+
+def test_match_optimizer_searches_score_cols_after_empty_last_pihat_trial(monkeypatch):
+    # The additional treated rows reduce pihat's standard deviation enough
+    # that the original pairs fall outside the standardized caliper.
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0] + [1] * 8,
+            "pihat": [0.10, 0.40, 0.11, 0.41] + [0.43] * 8,
+            "x": [0, 1, 10, 11] + [2] * 8,
+        }
+    )
+    optimizer = MatchOptimizer(
+        matching_covariates=["pihat", "x"],
+        max_pihat_range=(0.42, 0.5),
+        caliper_range=(0.075, 0.075),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+    single_match = optimizer.single_match
+    trials = []
+
+    def record_trial(score_cols, pihat_threshold, caliper):
+        matched = single_match(score_cols, pihat_threshold, caliper)
+        trials.append((score_cols.copy(), pihat_threshold, len(matched)))
+        return matched
+
+    monkeypatch.setattr(optimizer, "single_match", record_trial)
+    matched = optimizer.search_best_match(df)
+
+    assert trials == [
+        (["pihat"], 0.42, 4),
+        (["pihat"], 0.5, 0),
+        (["pihat", "x"], 0.42, 0),
+        (["pihat"], 0.42, 4),
+        (["pihat"], 0.42, 4),
+    ]
+    assert matched["is_treatment"].value_counts().to_dict() == {0: 2, 1: 2}
+
+
+def test_match_optimizer_stops_score_col_search_after_empty_trial(monkeypatch):
+    df = pd.DataFrame(
+        {2: [1, 1, 0, 0], 0.0: [0.2, 0.4, 0.2, 0.4], np.nan: [0, 1, 10, 11]}
+    )
+    optimizer = MatchOptimizer(
+        treatment_col=2,
+        ps_col=0.0,
+        matching_covariates=[0.0, np.nan],
+        smd_cols=[0.0],
+        dev_cols_transformations={0.0: np.mean},
+        max_pihat_range=(0.9, 0.9),
+        caliper_range=(0.05, 0.1),
+        max_iter_per_param=2,
+        min_users_per_group=1,
+        verbose=False,
+    )
+    single_match = optimizer.single_match
+    trials = []
+
+    def record_trial(score_cols, pihat_threshold, caliper):
+        if len(trials) >= 5:
+            raise AssertionError("Expected at most five matching trials")
+        matched = single_match(score_cols, pihat_threshold, caliper)
+        trials.append((score_cols.copy(), caliper, len(matched)))
+        return matched
+
+    monkeypatch.setattr(optimizer, "single_match", record_trial)
+    matched = optimizer.search_best_match(df)
+
+    assert trials[:2] == [([0.0], 0.1, 4)] * 2
+    score_cols, caliper, size = trials[2]
+    assert len(score_cols) == 2
+    assert score_cols[0] == 0.0
+    assert np.isnan(score_cols[1])
+    assert (caliper, size) == (0.1, 0)
+    assert trials[3:] == [([0.0], 0.05, 4), ([0.0], 0.1, 4)]
+    assert matched[2].value_counts().to_dict() == {0: 2, 1: 2}
+
+
+@pytest.mark.parametrize("arm", [0, 1], ids=["control-only", "treated-only"])
+def test_match_optimizer_preserves_state_after_single_arm_trial(monkeypatch, arm):
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1, 1, 0, 0],
+            "pihat": [0.2, 0.4, 0.2, 0.4],
+            "x": [0, 1, 10, 11],
+        }
+    )
+    optimizer = MatchOptimizer(
+        matching_covariates=["pihat", "x"],
+        min_users_per_group=1,
+        verbose=False,
+    )
+    optimizer.df = df
+    optimizer.original_stats = {
+        "pihat": df.loc[df["is_treatment"] == 1, "pihat"].mean()
+    }
+    scored = optimizer.match_and_check(["pihat"], 0.9, 0.1)
+    pass_all = optimizer.pass_all
+    cols_to_fix = optimizer.cols_to_fix.copy()
+    best_score = optimizer.best_score
+    best_params = optimizer.best_params.copy()
+    best_params["score_cols"] = best_params["score_cols"].copy()
+    best_matched = optimizer.best_matched.copy()
+    one_arm = df[df["is_treatment"] == arm]
+    monkeypatch.setattr(optimizer, "single_match", lambda **kwargs: one_arm)
+
+    skipped = optimizer.match_and_check(["pihat", "x"], 0.9, 0.1)
+
+    assert scored is True
+    assert skipped is False
+    assert optimizer.pass_all is pass_all
+    np.testing.assert_array_equal(optimizer.cols_to_fix, cols_to_fix)
+    assert optimizer.best_score == best_score
+    assert optimizer.best_params == best_params
+    pd.testing.assert_frame_equal(optimizer.best_matched, best_matched)
+
+
 @pytest.mark.parametrize("ratio", [0, -1, 1.5])
 def test_match_rejects_invalid_ratio(ratio):
     df = pd.DataFrame({"w": [1, 1, 0, 0], "score": [0.1, 0.2, 0.11, 0.21]})
