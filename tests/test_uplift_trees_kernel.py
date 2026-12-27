@@ -984,6 +984,36 @@ def test_kernel_uplift_fit_predict_with_nan(criterion):
     assert est.tree_.max_depth >= 1
 
 
+@pytest.mark.parametrize("rule", ["maxAbsDiff", "bestUplift"])
+def test_uplift_tree_prune_with_nan(rule):
+    """Pruning accepts NaNs in X, standalone and through ``prune_fraction``."""
+    X, treatment, y = _make_binary_feature_data(
+        n_samples=3000, n_features=6, seed=RANDOM_SEED
+    )
+    Xn = _inject_nan(X, cols=(0, 2, 4), frac=0.15)
+    params = dict(
+        control_name=CONTROL_NAME,
+        max_depth=6,
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    )
+
+    tree = UpliftTreeClassifier(**params)
+    tree.fit(X=Xn[:2000], treatment=treatment[:2000], y=y[:2000])
+    n_nodes = tree.tree_.node_count
+    # The validation rows follow the same path as in predict, NaN or not.
+    tree.prune(
+        X=Xn[2000:], treatment=treatment[2000:], y=y[2000:], minGain=0.01, rule=rule
+    )
+    assert 1 < tree.tree_.node_count < n_nodes
+    assert np.isfinite(tree.predict(Xn)).all()
+
+    tree = UpliftTreeClassifier(prune_fraction=0.3, prune_rule=rule, **params)
+    tree.fit(X=Xn, treatment=treatment, y=y)
+    assert tree.tree_.node_count <= tree.n_nodes_before_pruning_
+    assert np.isfinite(tree.predict(Xn)).all()
+
+
 def test_kernel_uplift_all_nan_column_and_row():
     """An entirely-missing feature and an all-NaN prediction row are handled."""
     X, treatment, y = _make_binary_feature_data(
@@ -1310,6 +1340,29 @@ def test_uplift_tree_standalone_prune_remaps_node_group_counts():
     assert_array_almost_equal(
         model._node_group_counts, model._compute_node_group_counts(X_enc, y_2dim)
     )
+
+
+def test_uplift_tree_prune_fraction_refit():
+    """A second fit works and gives the same tree as a new estimator."""
+    datasets = [
+        _make_binary_feature_data(n_samples=n, n_features=8, seed=seed)
+        for n, seed in ((1000, 1), (4000, 2))
+    ]
+    params = dict(
+        control_name=CONTROL_NAME,
+        max_depth=6,
+        min_samples_leaf=20,
+        prune_fraction=0.3,
+        random_state=RANDOM_SEED,
+    )
+    refitted = UpliftTreeClassifier(**params)
+    for X, treatment, y in datasets:
+        refitted.fit(X=X, treatment=treatment, y=y)
+    X, treatment, y = datasets[-1]
+    fresh = UpliftTreeClassifier(**params).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(refitted.predict(X), fresh.predict(X))
+    np.testing.assert_array_equal(refitted._node_group_counts, fresh._node_group_counts)
 
 
 def test_uplift_tree_prune_fraction_survives_clone():

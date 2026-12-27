@@ -268,6 +268,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if holdout is None:
             return
         X_prune, w_prune, y_prune = holdout
+        # Left by an earlier fit; the counts of this tree are not computed yet.
+        self._node_group_counts = None
         self.n_nodes_before_pruning_ = self.tree_.node_count
         self.prune(
             X=X_prune,
@@ -437,7 +439,9 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if rule not in ("maxAbsDiff", "bestUplift"):
             raise ValueError(f"rule must be 'maxAbsDiff' or 'bestUplift'; got {rule!r}")
 
-        X = check_array(X, dtype=DTYPE, accept_sparse="csc")
+        X = check_array(
+            X, dtype=DTYPE, accept_sparse="csc", ensure_all_finite="allow-nan"
+        )
         treatment = np.asarray(treatment)
         y = (np.asarray(y).ravel() > 0).astype(np.float64)
         t_idx = np.fromiter(
