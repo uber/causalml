@@ -536,6 +536,24 @@ def test_causal_forest_fit_predict_with_nan():
     assert np.mean(te[missing_rows]) - np.mean(te[~missing_rows]) > 0.5
 
 
+def test_causal_tree_finds_every_feature_with_nan():
+    """One row with NaN in every feature is enough to find NaN in all of them (#1211).
+
+    Only the first feature of the row was found. NaN in the last one went through the
+    sort, so the split had the threshold NaN and all rows with data got the same effect.
+    """
+    x = np.repeat([0.0, 1.0], 200)
+    treatment = np.tile([0, 1], 200)
+    X = np.column_stack([np.zeros((400, 3)), x])
+    X[-1] = np.nan
+
+    tree = CausalTreeRegressor(
+        control_name=0, honesty=False, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=treatment * x)
+    effects = tree.predict(np.array([[0, 0, 0, 0], [0, 0, 0, 1]]))
+    assert_array_almost_equal(np.ravel(effects), [0, 1])
+
+
 def test_causal_tree_rejects_inf():
     """Non-NaN, non-finite values (inf) are still rejected by the causal tree."""
     rng = np.random.RandomState(RANDOM_SEED)

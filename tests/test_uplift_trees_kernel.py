@@ -1118,6 +1118,25 @@ def test_kernel_uplift_forest_with_nan():
     assert np.isfinite(delta).all()
 
 
+def test_uplift_tree_finds_every_feature_with_nan():
+    """One row with NaN in every feature is enough to find NaN in all of them (#1211).
+
+    Only the first feature of the row was found. NaN in the last one went through the
+    sort, so the split had the threshold NaN and all rows with data got the same rates.
+    """
+    x = np.repeat([0.0, 1.0], 200)
+    treatment = np.tile([CONTROL_NAME, "treatment1"], 200)
+    y = ((treatment == "treatment1") & (x == 1)).astype(int)
+    X = np.column_stack([np.zeros((400, 3)), x])
+    X[-1] = np.nan
+
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    rates = tree.predict(np.array([[0, 0, 0, 0], [0, 0, 0, 1]]))
+    assert_array_almost_equal(rates, [[0, 0], [0, 1]])
+
+
 def test_kernel_uplift_forest_n_jobs_defaults_to_serial():
     """Both forests default to one worker (#991).
 
