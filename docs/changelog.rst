@@ -9,130 +9,103 @@ Unreleased
 
 New Features
 ~~~~~~~~~~~~
-* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
-  joint indirect effect estimates from high-dimensional proxy panels (#1141).
-* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` accept
-  ``honesty_prune_leaves`` (default ``False``). An honest leaf without estimation rows for
-  a group reports a rate of 0 for it, so a treatment that helps can look harmful. With
-  ``True``, ``fit`` undoes the splits that create such leaves (#1206).
-* ``BaseDRIVLearner`` and its subclasses accept ``preliminary_effect_learner``, a
-  cross-fitted model of the effect given ``X`` that replaces the single initial effect, and
-  ``opt_reweighted`` (default ``True``). The effect model is now weighted in
-  proportion to ``(pZ * (1 - pZ) * compliance)**2`` instead of ``compliance**2``, so estimates
-  can change if the assignment probability ``pZ`` varies with ``X`` (#1190).
+* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and joint
+  indirect effect estimation from high-dimensional proxy panels (#1141).
+* Add ``honesty_prune_leaves`` (default ``False``) to ``UpliftTreeClassifier`` and
+  ``UpliftRandomForestClassifier`` to undo honest splits that leave a group empty in an
+  estimation leaf (#1212).
+* Add optional ``groups`` to ``compute_dr_pseudo_outcomes`` and ``dr_score`` for grouped
+  cross-fitting (#1097).
+* Add ``preliminary_effect_learner`` and ``opt_reweighted`` (default ``True``) to
+  ``BaseDRIVLearner`` and subclasses (#1250).
+
+Compatibility & Packaging
+~~~~~~~~~~~~~~~~~~~~~~~~~
+* Support scikit-learn 1.10 in ``LogisticRegressionPropensityModel`` after removal of
+  ``penalty`` in ``LogisticRegressionCV`` (#1108).
+* Exclude ``jax==0.12.2`` from the ``jax`` extra (incompatible with ``flax==0.12.12``)
+  (#1180) and fix ``SemiSynthDataGenerator.fit`` on NumPy 2.4+ (#1185).
+* Drop unused runtime dependencies ``black`` and ``graphviz`` from ``pyproject.toml``
+  (#1057).
+
+Behavior Changes
+~~~~~~~~~~~~~~~~
+* **Trees:** default ``groups_penalty`` to ``0`` and scale nonzero values independently
+  of sample size and outcome units in ``CausalTreeRegressor`` and
+  ``CausalRandomForestRegressor`` (#1228); divide weighted group sums by weight totals
+  instead of row counts, changing
+  ``sample_weight`` and causal forest bootstrap predictions (#1131); measure
+  ``standard_mse`` around each group's own mean (#1194); compute uplift tree
+  ``feature_importances_`` from split gains (#1171); stop bootstrapping honest/``IDDP``
+  trees in ``UpliftRandomForestClassifier`` (#1186); fix missing-value split placement
+  (#1210), detection across all features (#1231), and ``decision_path`` routing (#1208).
+* **Meta-learners & IV:** cross-fit ``BaseRLearner`` propensity models per arm/learner
+  when ``p=None`` (#1073); fix ``BaseRLearner.estimate_ate`` SE scaling and
+  multi-treatment control pooling (#1072, #1157); weight ``BaseDRLearner.estimate_ate``
+  SE by propensity score (#1110); use the instrument (not treatment) and fix ATE SE
+  scaling in ``BaseDRIVLearner`` (#1159); preserve negative compliance sign when clipping
+  in ``BaseDRIVLearner`` (#1226); weight the ``BaseDRIVLearner`` effect model by
+  ``(pZ * (1 - pZ) * compliance)**2`` (with ``pZ * (1 - pZ)`` normalized by its mean)
+  and match ``p``/``pZ`` Series by position (#1250).
+* **Evaluation & sensitivity:** average over tied scores in ``get_cumlift``,
+  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); scale
+  unnormalized ``auuc_score``/``qini_score`` bootstrap half-samples to full sample size
+  (#1104); fit an outcome model (instead of CATE predictions) for ``rsqs``/``partial_rsqs``
+  in ``SensitivitySelectionBias`` (#1168); bin discrete features individually in KL/ED/Chi
+  filters (#1176); lower default LightGBM ``num_leaves`` in CATE scoring from 64 to 31
+  (#1042).
+* **TMLE & policy:** compare each treatment only with control and include all segment
+  rows in ``TMLELearner.estimate_ate`` (#1075, #1149); return the treat-class probability
+  from ``PolicyLearner.predict_proba`` when ``classes_`` includes ``0`` (#1081).
+* **Datasets:** fit ``SemiSynthDataGenerator`` leaf values on each arm's own rows
+  given the previous prediction, changing generated data and custom ``lambdas``
+  scaling, and remove unused ``continuous_objective`` (#1241).
 
 Bug Fixes
 ~~~~~~~~~
-* ``MatchOptimizer.search_best_match`` skips trials without both treatment and
-  control rows so the search can continue (#1245).
-* ``GradientBoostedPropensityModel`` honors a custom ``early_stopping_rounds`` value
-  when ``early_stop=True`` (#1229).
-* ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
-  grid when plotting partial R-squared markers (#1213).
-* ``get_std_diffs`` classifies binary covariates only once when the numeric
-  threshold is 1 or 2, avoiding a shape mismatch (#1215).
-* ``CounterfactualValueEstimator`` accepts pandas Series for ``y_proba`` and ``value``. It
-  raised ``ValueError: Multi-dimensional indexing`` with pandas 2 and later (#1243).
-* ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
-  lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
-* S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
-  ``X`` when adding the treatment column, instead of converting every column to ``object``
-  and renaming them to ``0..p``. ``BaseSRegressor`` and ``BaseSClassifier`` with LightGBM or
-  XGBoost no longer fail on such a DataFrame. The treatment column is named ``_w`` (as with
-  Polars), or the next unused negative integer if the column labels are not strings (#1125).
-* ``TMLELearner.estimate_ate`` with ``segment`` uses all rows of each segment. It dropped the
-  rows with the highest predicted outcomes, which also affects ``get_tmlegain`` and
-  ``get_tmleqini`` (#1149).
-* R-learners with ``p=None`` cross-fit the propensity model on the outcome model's folds and
-  fit a separate copy per treatment arm and learner, so their estimates change (#1073).
-* ``BaseDRLearner.estimate_ate`` computes the standard error from the doubly robust influence
-  function, weighting residuals by the propensity score instead of the overall treated share,
-  with the out-of-fold outcome predictions from ``fit()`` on the data it saw. Under
-  confounding the interval is wider and its coverage is close to nominal, also with an
-  overfitting outcome model. With ``pretrain=True`` on rows other than those ``fit()`` saw,
-  pass ``p``.
-* ``PolicyLearner`` creates its default outcome and policy models per instance. They were
-  shared, so fitting a second learner replaced the policy of the first.
-* The ``jax`` extra excludes jax 0.12.2, which the current flax release (0.12.12) cannot be
-  imported with.
-* ``CausalTreeRegressor`` and ``CausalRandomForestRegressor`` with
-  ``criterion="standard_mse"`` measure the error around each group's own mean. They divided
-  each group's outcome sum by the size of the whole node, so adding a constant to the outcome
-  changed the splits. Trees grown with this criterion change.
-* ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
-  half-sample draw back to the full sample size. The reported standard error was about half
-  the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
-* ``BaseDRIVLearner.estimate_ate`` with ``bootstrap_ci=True`` and several treatments returns
-  an interval for each treatment. It averaged the bootstrapped effects over all treatments,
-  so every treatment got the same interval, which could exclude its own estimate.
-* ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
-  ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
-  conversion in its ATE comparison.
-* ``SemiSynthDataGenerator`` fits the leaf values of each boosting step to the rows of their own
-  arm, given the previous prediction, so the generated data keep effects that differ between
-  segments. With a continuous outcome, the residuals of both arms were pooled and small
-  ``lambdas`` made the fit diverge. With a binary outcome, the previous prediction was ignored
-  and the last control leaf was fit to treated rows. The generated data change. The same
-  ``lambdas`` shrink the leaf values by a different amount, so choose custom values again.
-  The unused helper ``continuous_objective`` is removed (#1240).
-* Causal and uplift trees divide their weighted outcome sums by the group's weight total
-  instead of its row count, so ``sample_weight`` no longer scales the leaf values and split
-  scores, and integer weights grow the same tree as repeating the rows. Causal forests draw
-  their bootstrap as weights, so their predictions change, also without ``sample_weight``:
-  with ``honesty=False`` the effect was biased by about 1/0.632. Honest uplift trees weight
-  the re-estimated leaves too (#1130).
-* Causal and uplift trees place rows correctly when they split on a feature with missing
-  values. One row with a missing value and one without could end up in the wrong child, so some
-  leaf values came from rows that ``predict`` sends to another leaf. Trees and forests fitted
-  on data with missing values can change (#1209).
-* ``BaseXRegressor`` and ``BaseXClassifier`` fitted with ``p`` no longer keep the propensity
-  models and scores of an earlier fit without ``p``, which ``predict()`` and
-  ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
-  ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
-  ``AttributeError`` (#1129).
-* Causal and uplift trees find every feature with missing values. A feature that was missing
-  in only a few rows could be treated as complete if other features were missing in the same
-  rows. Rows could then end up in the wrong leaf, and a split could get the threshold ``NaN``.
-  Trees and forests fitted on such data can change and can take longer to fit (#1211).
-* Uplift trees and forests compute ``feature_importances_`` from the gains of the splits
-  again, so the values change. In 0.18.0 they came from placeholder node impurities, which
-  gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
-  ``CIT`` and ``IDDP`` (#1171).
-* ``decision_path`` of causal and uplift trees sends missing values in the direction learned
-  at each split, as ``predict`` does. It always sent them right, so the group counts and
-  p-values in ``plot_causal_tree`` and ``uplift_tree_plot`` could be wrong when ``X`` had
-  missing values. Predictions do not change (#1207).
-* ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
-  treatments as controls. The confidence interval was too narrow (#1157).
-* ``BaseTLearner.estimate_ate`` with ``pretrain=True`` and ``bootstrap_ci=True`` keeps the
-  bootstrap ensemble stored by ``fit(store_bootstraps=True)``. It discarded the ensemble, so
-  ``predict(return_ci=True)`` then raised a ``ValueError``.
-* ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
-  weighted by a term that contains the unit's own treatment, so with hidden confounding the
-  estimates matched the plain difference between treated and untreated units. Estimates change.
-  The ATE standard error is also divided by the square root of the sample size, and it is no
-  longer too small or ``NaN`` when the outcome model is biased (#1159).
-* ``BaseDRIVLearner`` keeps the sign of the estimated compliance, P(W=1|Z=1,X) - P(W=1|Z=0,X),
-  when it clips it, so the effect model also learns where the assignment makes the treatment less
-  likely. Before, those rows got a weight of about 0.000001. Estimates can change wherever the
-  estimated compliance is below 0, also where that comes only from noise in the estimated
-  propensities (#1190).
-* ``BaseDRIVLearner`` matches ``p`` and ``pZ`` passed as pandas Series to the rows by position, as
-  it does for the other inputs. It used their index labels. If your Series are in another order
-  than the rows of ``X``, reorder them first (#1190).
-* ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
-  fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
-  land in both halves of the honest split, so about 40% of the estimation rows also took
-  part in choosing the splits, which could bias uplift estimates. The predictions of these
-  forests change (#1173).
-* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` fit with the new criterion
-  after ``set_params(evaluationFunction=...)``. They silently kept the one passed to the
-  constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
-  constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
-  ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
-* ``UpliftTreeClassifier.prune`` and ``prune_fraction`` accept missing values in ``X``, and
-  fitting the same tree again with ``prune_fraction`` no longer raises an ``IndexError``
-  (#1172).
+* **Meta-learners & IV:** fix ``DRIVLearner.fit_predict`` argument order, ``pZ``
+  forwarding in ``estimate_ate``, and per-treatment bootstrap intervals in
+  ``BaseDRIVLearner`` (#1087, #1238); use outcome probabilities in ``BaseDRClassifier``
+  (#1100); reset/align propensities in ``BaseXRegressor``/``BaseXClassifier`` (#1129,
+  #1183); fix ``BaseRLearner`` pretrain missing treatments, stale propensities, and
+  weighted bootstraps (#1147, #1184, #1218); preserve pandas columns/dtypes in S-learners
+  (#1125); keep ``fit()`` state after bootstrap CIs (#1164), reproducible S/X-learner CIs
+  (#1041), ``get_params`` on ``XGBTRegressor``/``MLPTRegressor``/``XGBDRRegressor``
+  (#1101), current ``ate_alpha`` in ``LRSRegressor.estimate_ate`` (#1223), and
+  positional indexing when bootstrapping Series with custom index labels (#1236);
+  keep stored ``bootstrap_models_`` after
+  ``BaseTLearner.estimate_ate(pretrain=True, bootstrap_ci=True)`` (#1239).
+* **Trees & forests:** honor ``set_params(evaluationFunction=...)`` and fix
+  ``prune``/``prune_fraction`` with missing values or refit in uplift trees (#1172,
+  #1205); accept string labels, honor ``set_params``, and restore state after
+  ``predict(with_outcomes=True)`` in ``CausalRandomForestRegressor`` (#1155, #1162,
+  #1219); compute ``CausalTreeRegressor`` node p-values by row position (#1220); compute
+  uplift deltas before adding generated output columns (#1225).
+* **Metrics, propensity & matching:** cast ``pehe`` inputs to float to avoid integer
+  overflow (#1237); preserve small p-values in ``FilterSelect.filter_LR``, bootstrapped
+  RATE/Qini scores, and uplift trees (#1201); honor ``early_stopping_rounds`` in
+  ``GradientBoostedPropensityModel`` (#1230); apply ``clip_bounds`` to user propensity
+  models (#1043); apply ``normalize`` and ATE bounds in TMLE gain/Qini (#1114, #1122,
+  #1165); handle ties and constant targets in ``gini`` (#1061, #1142); fix
+  ``get_std_diffs`` for non-numeric and binary covariates (#1044, #1078, #1216); draw
+  ``plot_lift`` random baseline flat (#1175); fix ``SensitivitySelectionBias`` sign and
+  zero-alpha handling (#1085, #1153, #1214); fix ``NearestNeighborMatch`` candidate,
+  zero-caliper, duplicate-index, and small-group cases (#1076, #1161, #1163, #1192);
+  avoid mutating input and handle binary/constant features in ``FilterSelect`` (#1080,
+  #1191); skip ``MatchOptimizer`` trials without both arms (#1246).
+* **Optimization & datasets:** create per-instance default models, use supplied
+  ``treatment_learner``, honor ``clip_bounds < 0.001``, and accept pandas inputs in
+  ``PolicyLearner`` (#1089, #1177, #1195, #1222); order ``get_treatment_costs`` columns
+  by condition (#1065); fix ``CounterfactualUnitSelector`` zero-``sigma`` and per-arm
+  gain-equality cases (#1066, #1084); accept pandas Series for ``y_proba`` and
+  ``value`` in ``CounterfactualValueEstimator`` (#1244); reject boolean and
+  non-integer ``replication`` indices in ``fetch_ihdp`` (#1252); generate requested
+  decrease in ``make_uplift_classification`` (#1217).
+
+Performance
+~~~~~~~~~~~
+* Vectorize group counting in ``CausalTreeRegressor`` (#1132).
+* Speed up ``NearestNeighborMatch.match(replace=False)`` with NumPy arrays (#1143).
 
 0.18.0 (Oct 2026)
 -----------------
