@@ -68,6 +68,10 @@ Bug Fixes
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
   ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
   ``AttributeError`` (#1129).
+* Causal and uplift trees find every feature with missing values. A feature that was missing
+  in only a few rows could be treated as complete if other features were missing in the same
+  rows. Rows could then end up in the wrong leaf, and a split could get the threshold ``NaN``.
+  Trees and forests fitted on such data can change and can take longer to fit (#1211).
 * Uplift trees and forests compute ``feature_importances_`` from the gains of the splits
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
