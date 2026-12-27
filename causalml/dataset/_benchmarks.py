@@ -15,7 +15,7 @@ Which metrics apply depends on how the data was made:
 
 import numpy as np
 import pandas as pd
-from sklearn.utils import Bunch
+from sklearn.utils import Bunch, check_random_state
 
 from ._base import fetch_remote
 
@@ -235,7 +235,7 @@ def fetch_twins(
     y1 = (df["outcome(t=1)"].to_numpy() < TWINS_SURVIVED).astype(int)
     feature_names = [c for c in df.columns if not c.startswith("outcome(")]
 
-    rng = np.random.RandomState(random_state) if random_state is not None else np.random
+    rng = check_random_state(random_state)
     treatment = rng.binomial(1, 0.5, size=len(df)).astype(int)
 
     return _return(

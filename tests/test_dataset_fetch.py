@@ -3,14 +3,16 @@
 The tests here never reach the network: the cache, the digest check and the
 offline path are exercised against files written into ``tmp_path``. The loaders
 themselves are covered by ``test_benchmark_loaders.py``, which is marked
-``network`` and skipped unless the datasets are already cached.
+``network`` and skipped unless the datasets are already cached; their argument
+handling is checked here against a small stand-in file.
 """
 
 import hashlib
 
+import numpy as np
 import pytest
 
-from causalml.dataset import clear_data_dir, get_data_home
+from causalml.dataset import clear_data_dir, fetch_twins, get_data_home
 from causalml.dataset._base import DATA_HOME_ENV, DEFAULT_DATA_HOME, fetch_remote
 
 CONTENT = b"benchmark,data\n1,2\n"
@@ -133,3 +135,20 @@ def test_clear_data_dir_removes_the_cache(data_home):
     clear_data_dir()
 
     assert not (data_home / "cached.csv").exists()
+
+
+def test_fetch_twins_accepts_a_random_state_instance(tmp_path, monkeypatch):
+    """A RandomState reveals the same twins as the integer seed it was built from."""
+    rows = "\n".join(f"{i},{i % 2},9999,{i % 3}" for i in range(20))
+    csv = _seed(
+        tmp_path / "twins.csv",
+        f"gestat,sex,outcome(t=0),outcome(t=1)\n{rows}\n".encode(),
+    )
+    monkeypatch.setattr(
+        "causalml.dataset._benchmarks.fetch_remote", lambda **kwargs: csv
+    )
+
+    seeded = fetch_twins(random_state=0)
+    from_instance = fetch_twins(random_state=np.random.RandomState(0))
+
+    assert np.array_equal(from_instance.treatment, seeded.treatment)
