@@ -11,6 +11,10 @@ New Features
 ~~~~~~~~~~~~
 * Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
   joint indirect effect estimates from high-dimensional proxy panels (#1141).
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` accept
+  ``honesty_prune_leaves`` (default ``False``). An honest leaf without estimation rows for
+  a group reports a rate of 0 for it, so a treatment that helps can look harmful. With
+  ``True``, ``fit`` undoes the splits that create such leaves (#1206).
 
 Bug Fixes
 ~~~~~~~~~
