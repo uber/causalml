@@ -18,6 +18,8 @@ New Features
 
 Bug Fixes
 ~~~~~~~~~
+* ``MatchOptimizer.search_best_match`` skips trials without both treatment and
+  control rows so the search can continue (#1245).
 * ``GradientBoostedPropensityModel`` honors a custom ``early_stopping_rounds`` value
   when ``early_stop=True`` (#1229).
 * ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
