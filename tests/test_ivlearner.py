@@ -230,6 +230,32 @@ def test_drivlearner_ate_with_string_treatment():
     np.testing.assert_allclose(results[0], results[1])
 
 
+def test_drivlearner_bootstrap_ate_interval_per_treatment():
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 2000
+    X = rng.normal(size=(n, 2))
+    assignment = rng.integers(0, 2, size=n)
+    treated = (assignment == 1) & (rng.random(n) < 0.8)
+    treatment = np.where(treated, rng.choice(["a", "b"], size=n), "control")
+    y = X[:, 0] + (treatment == "a") + 5 * (treatment == "b") + rng.normal(size=n)
+    p = tuple({"a": np.full(n, e), "b": np.full(n, e)} for e in (1e-3, 0.4))
+    data = dict(
+        X=X, assignment=assignment, treatment=treatment, y=y, p=p, pZ=np.full(n, 0.5)
+    )
+
+    np.random.seed(RANDOM_SEED)
+    learner = _driv_learner(control_name="control")
+    learner.fit(**data)
+    ate, lb, ub = learner.estimate_ate(
+        **data, pretrain=True, bootstrap_ci=True, n_bootstraps=20, bootstrap_size=n
+    )
+
+    # Each arm has its own interval, around its own estimate
+    assert ate.shape == lb.shape == ub.shape == (2,)
+    assert (lb < ate).all() and (ate < ub).all()
+    assert ub[0] < lb[1]
+
+
 def test_drivlearner_pretrain_interval_unchanged_by_bootstrap():
     X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=600)
     data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
