@@ -483,9 +483,13 @@ and reports 0, which also enters the average of a forest.
 Double-sample causal trees :cite:`wager2018estimation` likewise need estimation
 rows of every group in each leaf. The tree stays honest, because only the groups
 of the estimation rows are used for this and not their outcomes. The option is
-off by default: such leaves are rare with the default leaf sizes, and a very rare
-group can remove many splits, which makes the estimates for the other groups
-coarser.
+off by default, so existing predictions do not change.
+
+``min_samples_treatment`` (default ``10``) also avoids most of these leaves: it
+requires that many rows of each group in both children of a split. It counts only
+the half that grows the tree, so it cannot rule them out. With a very rare group,
+both parameters can cost many splits, which makes the estimates for the other
+groups coarser.
 
 On ``CausalRandomForestRegressor``, honesty composes with the bootstrap: each
 tree's bootstrap counts weight both the structure fit and the leaf

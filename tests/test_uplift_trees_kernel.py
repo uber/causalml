@@ -734,6 +734,18 @@ def test_uplift_tree_honesty_prune_leaves(monkeypatch, case):
     assert len(tree._node_split_gains) == tree.tree_.node_count
 
 
+def test_uplift_tree_honesty_prune_leaves_without_splits():
+    """A tree that is a single leaf stays as it is."""
+    X, treatment, y = _rare_group_data(n=1000)
+    params = dict(SMALL_HONEST_LEAVES, min_samples_leaf=len(y))
+    expected = UpliftTreeClassifier(**params).fit(X=X, treatment=treatment, y=y)
+    tree = UpliftTreeClassifier(honesty_prune_leaves=True, **params)
+    tree.fit(X=X, treatment=treatment, y=y)
+
+    assert tree.tree_.node_count == 1
+    np.testing.assert_array_equal(tree.predict(X), expected.predict(X))
+
+
 def test_uplift_tree_honesty_prune_leaves_refit():
     """A second fit gives the same tree as a new estimator."""
     refitted = UpliftTreeClassifier(honesty_prune_leaves=True, **SMALL_HONEST_LEAVES)

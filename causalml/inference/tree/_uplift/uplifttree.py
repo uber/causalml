@@ -295,11 +295,13 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
 
         :meth:`_honest_reestimate` would store 0.0 for that group, so the parent
         becomes a leaf instead. As in the re-estimation, rows with zero weight do not
-        count. A group without any estimation rows is ignored, because no node could
-        provide its rate. Only the presence of the groups is read, not the outcomes,
-        so the tree stays honest.
+        count and ``X_est`` must be dense. A group without any estimation rows is
+        ignored, because no node could provide its rate. Only the presence of the
+        groups is read, not the outcomes, so the tree stays honest.
         """
         tree = self.tree_
+        if tree.node_count == 1:  # no split to undo
+            return
         leaf_ids = tree.apply(np.ascontiguousarray(X_est, dtype=DTYPE))
         in_group = ~np.isnan(y_est)
         if sample_weight is not None:
@@ -714,9 +716,13 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
     treatment that helps can look harmful there. With ``True``, ``fit`` undoes each split
     that leaves a child without estimation rows for some group. Such leaves are rare with
     the default leaf sizes and more common with smaller ones, a small group or a small
-    ``estimation_sample_size``. A larger ``min_samples_treatment`` also avoids most of
-    them. A very rare group can remove many splits, which makes the estimates for the
-    other groups coarser.
+    ``estimation_sample_size``.
+
+    ``min_samples_treatment`` (default ``10``) also avoids most of these leaves: it
+    requires that many rows of each group in both children of a split. An honest tree
+    counts only the rows that grow it, so this cannot rule them out. With a very rare
+    group, both parameters can cost many splits, which makes the estimates for the other
+    groups coarser.
 
     On ``make_uplift_classification`` (n=3000, 6 seeds, ``max_depth=None``,
     ``min_samples_leaf=20``), ``prune_fraction=0.3`` took held-out qini from -1.74 to
