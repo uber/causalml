@@ -15,6 +15,7 @@ from causalml.inference.meta import (
     BaseTLearner,
     BaseTRegressor,
     BaseTClassifier,
+    BaseDRRegressor,
     XGBTRegressor,
     MLPTRegressor,
     XGBTClassifier,
@@ -199,3 +200,27 @@ def test_bootstrap_positional_indexing_with_custom_series_index():
         X_df, treatment=w_s, y=y_s, p=p_dict, size=50, rng=np.random.RandomState(42)
     )
     assert boot_preds.shape[0] == len(X_df)
+
+
+def test_drlearner_bootstrap_matches_series_by_position():
+    """A shuffled Series index must not change which rows are drawn together."""
+    X, w, y, _ = make_dummy_data()
+    p = np.linspace(0.3, 0.7, len(y))
+    index = np.random.RandomState(0).permutation(len(y))
+    learner = BaseDRRegressor(LinearRegression())
+
+    def bootstrap(wrap):
+        return learner.bootstrap(
+            X,
+            treatment=wrap(w),
+            y=wrap(y),
+            p={1: wrap(p)},
+            size=len(y),
+            rng=np.random.default_rng(1),
+            seed=1,
+        )
+
+    np.testing.assert_allclose(
+        bootstrap(lambda values: pd.Series(values, index=index)),
+        bootstrap(np.asarray),
+    )

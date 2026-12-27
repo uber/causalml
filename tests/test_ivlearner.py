@@ -747,3 +747,30 @@ def test_drivlearner_accepts_zero_unassigned_propensity():
 
     assert te.shape == (600, 1)
     assert np.isfinite(te).all()
+
+
+def test_drivlearner_bootstrap_matches_series_by_position():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    index = np.random.RandomState(0).permutation(len(y))
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    def bootstrap(wrap):
+        np.random.seed(RANDOM_SEED)
+        return learner.bootstrap(
+            X,
+            assignment=wrap(assignment),
+            treatment=wrap(treatment),
+            y=wrap(y),
+            p=({1: wrap(p[0])}, {1: wrap(p[1])}),
+            pZ=wrap(np.full(len(y), 0.5)),
+            size=len(y),
+            seed=RANDOM_SEED,
+        )
+
+    np.testing.assert_allclose(
+        bootstrap(lambda values: pd.Series(values, index=index)),
+        bootstrap(np.asarray),
+    )

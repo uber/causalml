@@ -9,6 +9,7 @@ from causalml.inference.meta.utils import (
     check_treatment_vector,
     check_p_conditions,
     convert_pd_to_np,
+    filter_index,
 )
 from causalml.metrics import regression_metrics
 from causalml.propensity import compute_propensity_score
@@ -811,9 +812,9 @@ class BaseDRIVLearner(SerializableLearner):
             p1_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[1].items()}
 
         pZ_b = convert_pd_to_np(pZ)[idxs]
-        assignment_b = assignment[idxs]
-        treatment_b = treatment[idxs]
-        y_b = y[idxs]
+        assignment_b = filter_index(assignment, idxs)
+        treatment_b = filter_index(treatment, idxs)
+        y_b = filter_index(y, idxs)
         self.fit(
             X=X_b,
             assignment=assignment_b,
