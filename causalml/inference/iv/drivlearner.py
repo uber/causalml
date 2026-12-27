@@ -41,6 +41,44 @@ def _initial_effect(compliance, dr_y, dr_w):
     return np.sum(compliance * dr_y) / denominator
 
 
+def _pseudo_outcome(y, w, z, p_1, p_0, pZ, mu_t, mu_c, tau_init=None):
+    """Regression target and weight for the effect model.
+
+    Args:
+        y (np.array): outcome
+        w (np.array): 1 if the unit took the treatment, else 0
+        z (np.array): (0,1)-valued assignment
+        p_1 (np.array): P(W=1|Z=1,X)
+        p_0 (np.array): P(W=1|Z=0,X)
+        pZ (np.array): P(Z=1|X)
+        mu_t (np.array): E[Y|Z=1,X]
+        mu_c (np.array): E[Y|Z=0,X]
+        tau_init (np.array, optional): a preliminary effect for each unit, from models that did not
+            see these units. If None, one initial effect is computed for all units.
+    Returns:
+        (tuple): the doubly robust pseudo-outcome and its weight, (pZ * (1 - pZ) * compliance)**2 with
+            the clipped compliance and pZ * (1 - pZ) divided by its mean.
+    """
+    # Effects of the assignment on the outcome and on the treatment,
+    # each corrected with the residuals of the unit's own arm.
+    dr_y = z * (y - mu_t) / pZ - (1 - z) * (y - mu_c) / (1 - pZ) + mu_t - mu_c
+    dr_w = z * (w - p_1) / pZ - (1 - z) * (w - p_0) / (1 - pZ) + p_1 - p_0
+    # dr_w contains the unit's own treatment, which is confounded with
+    # the outcome, so it must not be a regressor or a weight. Only the
+    # compliance, a function of X, can take that role. Keep its sign, so
+    # rows where the assignment lowers the treatment count too.
+    compliance = p_1 - p_0
+    compliance = np.where(compliance < 0, -1, 1) * np.maximum(np.abs(compliance), 1e-3)
+    if tau_init is None:
+        tau_init = _initial_effect(compliance, dr_y, dr_w)
+    # With one treatment, Cov(Z, W | X) = pZ * (1 - pZ) * (p_1 - p_0) for the true probabilities.
+    # The first factor is divided by its mean, so that a constant pZ does not scale the weights,
+    # which would matter to regularized effect models.
+    overlap = pZ * (1 - pZ)
+    weight = (overlap / np.mean(overlap) * compliance) ** 2
+    return tau_init + (dr_y - tau_init * dr_w) / compliance, weight
+
+
 class BaseDRIVLearner(SerializableLearner):
     """A parent class for DRIV-learner regressor classes.
 
@@ -55,11 +93,28 @@ class BaseDRIVLearner(SerializableLearner):
     others. The estimated signed compliance, P(W=1|Z=1,X) - P(W=1|Z=0,X), keeps its sign and is
     clipped to at least 0.001 in absolute value.
 
-    The treatment effect model is weighted by the squared compliance, like ``IntentToTreatDRIV``
-    of EconML with ``opt_reweighted=True``. This is efficient if the model can represent the effect. If it
-    cannot, the model is the best fit for the weighted population, where units with a larger absolute
-    compliance count more, instead of for all units equally.
+    By default, the treatment effect model is weighted by ``(pZ * (1 - pZ) * compliance)**2``, with the
+    clipped compliance and with ``pZ * (1 - pZ)`` divided by its mean in each fit. With one treatment, this
+    estimates the squared covariance of the assignment and the treatment given X, up to scale, except where
+    the compliance is clipped. ``IntentToTreatDRIV`` of EconML with ``opt_reweighted=True`` also
+    uses the squared covariance, but clips the covariance itself. If the model cannot represent the effect,
+    it is the best fit for the weighted population instead of for all units equally. Set
+    ``opt_reweighted=False`` to weight all units equally.
+
+    The pseudo-outcome starts from an initial effect and corrects it. By default, this is one number for
+    all units. ``preliminary_effect_learner`` replaces it with a preliminary model of the effect given X, as
+    in `Syrgkanis et al (2019) <https://arxiv.org/abs/1905.10176>`_, so that errors in the estimated
+    compliance can matter less. The methodology page gives the bias and its conditions.
+
+    With several treatments, each one is compared with the control group on the rows of these two groups,
+    but ``pZ`` is the assignment probability among all rows. If the assignment changes the share of the
+    other treatments, it differs from the assignment probability in these two groups. The weight is then not
+    the squared covariance in them, and the pseudo-outcome can be biased.
     """
+
+    # Defaults for learners saved before these options existed
+    model_tau_init = None
+    opt_reweighted = True
 
     def _is_fitted(self):
         """DRIV learners set t_groups during fit()."""
@@ -73,6 +128,8 @@ class BaseDRIVLearner(SerializableLearner):
         treatment_effect_learner=None,
         ate_alpha=0.05,
         control_name=0,
+        preliminary_effect_learner=None,
+        opt_reweighted=True,
     ):
         """Initialize a DR-learner.
 
@@ -82,9 +139,16 @@ class BaseDRIVLearner(SerializableLearner):
             control_outcome_learner (optional): a model to estimate outcomes in the control group
             treatment_outcome_learner (optional): a model to estimate outcomes in the treatment group
             treatment_effect_learner (optional): a model to estimate treatment effects in the treatment group. It needs
-                to take `sample_weight` as an input argument in `fit()`.
+                to take `sample_weight` as an input argument in `fit()`, unless `opt_reweighted` is False.
             ate_alpha (float, optional): the confidence level alpha of the ATE estimate
             control_name (str or int, optional): name of control group
+            preliminary_effect_learner (optional): a model to estimate a preliminary treatment effect given X, which
+                the pseudo-outcome of the treatment effect model starts from. It is fit on other folds than the
+                treatment effect model and needs to take `sample_weight` as an input argument in `fit()`. If None,
+                the pseudo-outcome starts from one initial effect for all units.
+            opt_reweighted (bool, optional): whether to weight the treatment effect model by
+                `(pZ * (1 - pZ) * compliance)**2`. If False, all units have the same weight, and units with
+                a compliance close to 0 can dominate the fit.
         """
         assert (learner is not None) or (
             (control_outcome_learner is not None)
@@ -106,6 +170,9 @@ class BaseDRIVLearner(SerializableLearner):
             self.model_tau = deepcopy(learner)
         else:
             self.model_tau = treatment_effect_learner
+
+        self.model_tau_init = preliminary_effect_learner
+        self.opt_reweighted = opt_reweighted
 
         self.ate_alpha = ate_alpha
         self.control_name = control_name
@@ -205,7 +272,7 @@ class BaseDRIVLearner(SerializableLearner):
                 calibrate_p=calibrate,
             )
         else:
-            self.propensity_assign = pZ
+            self.propensity_assign = convert_pd_to_np(pZ)
 
         for ifold in range(3):
             treatment_idx = split_indices[ifold]
@@ -222,9 +289,12 @@ class BaseDRIVLearner(SerializableLearner):
                 assignment[outcome_idx],
                 assignment[tau_idx],
             )
-            y_out, y_tau = y[outcome_idx], y[tau_idx]
+            y_treat, y_out, y_tau = y[treatment_idx], y[outcome_idx], y[tau_idx]
             X_treat, X_out, X_tau = X[treatment_idx], X[outcome_idx], X[tau_idx]
+            pZ_treat = self.propensity_assign[treatment_idx]
             pZ_tau = self.propensity_assign[tau_idx]
+            # Propensity scores of the rows the preliminary effect model is fit on
+            init_p_1, init_p_0 = dict(), dict()
 
             if p is None:
                 logger.info("Generating propensity score")
@@ -239,7 +309,7 @@ class BaseDRIVLearner(SerializableLearner):
                         mask & (assignment_treat == 1),
                         mask & (assignment_treat == 0),
                     )
-                    cur_p_1[group], _ = compute_propensity_score(
+                    cur_p_1[group], p_model_1 = compute_propensity_score(
                         X=X_treat[mask_1],
                         treatment=(treatment_treat[mask_1] == group).astype(int),
                         X_pred=X_tau,
@@ -247,8 +317,9 @@ class BaseDRIVLearner(SerializableLearner):
                     )
                     if (treatment_treat[mask_0] == group).sum() == 0:
                         cur_p_0[group] = np.zeros(X_tau.shape[0])
+                        p_model_0 = None
                     else:
-                        cur_p_0[group], _ = compute_propensity_score(
+                        cur_p_0[group], p_model_0 = compute_propensity_score(
                             X=X_treat[mask_0],
                             treatment=(treatment_treat[mask_0] == group).astype(int),
                             X_pred=X_tau,
@@ -256,20 +327,33 @@ class BaseDRIVLearner(SerializableLearner):
                         )
                     self.propensity_1[group][tau_idx] = cur_p_1[group]
                     self.propensity_0[group][tau_idx] = cur_p_0[group]
+                    if self.model_tau_init is not None:
+                        init_p_1[group] = p_model_1.predict(X_treat)
+                        init_p_0[group] = (
+                            np.zeros(X_treat.shape[0])
+                            if p_model_0 is None
+                            else p_model_0.predict(X_treat)
+                        )
             else:
                 cur_p_1 = dict()
                 cur_p_0 = dict()
                 if isinstance(p[0], (np.ndarray, pd.Series)):
-                    cur_p_0 = {self.t_groups[0]: convert_pd_to_np(p[0][tau_idx])}
+                    p_0 = {self.t_groups[0]: convert_pd_to_np(p[0])}
                 else:
-                    cur_p_0 = {g: prop[tau_idx] for g, prop in p[0].items()}
+                    p_0 = {g: convert_pd_to_np(prop) for g, prop in p[0].items()}
+                cur_p_0 = {g: prop[tau_idx] for g, prop in p_0.items()}
                 check_p_conditions(cur_p_0, self.t_groups, allow_zero=True)
 
                 if isinstance(p[1], (np.ndarray, pd.Series)):
-                    cur_p_1 = {self.t_groups[0]: convert_pd_to_np(p[1][tau_idx])}
+                    p_1 = {self.t_groups[0]: convert_pd_to_np(p[1])}
                 else:
-                    cur_p_1 = {g: prop[tau_idx] for g, prop in p[1].items()}
+                    p_1 = {g: convert_pd_to_np(prop) for g, prop in p[1].items()}
+                cur_p_1 = {g: prop[tau_idx] for g, prop in p_1.items()}
                 check_p_conditions(cur_p_1, self.t_groups)
+
+                if self.model_tau_init is not None:
+                    init_p_0 = {g: prop[treatment_idx] for g, prop in p_0.items()}
+                    init_p_1 = {g: prop[treatment_idx] for g, prop in p_1.items()}
 
             logger.info("Generate outcome regressions")
             for group in self.t_groups:
@@ -293,36 +377,43 @@ class BaseDRIVLearner(SerializableLearner):
                 p_0_filt = cur_p_0[group][mask]
                 z_filt = assignment_tau[mask]
                 pZ_filt = pZ_tau[mask]
-                mu_t = self.models_mu_t[group][ifold].predict(X_filt)
-                mu_c = self.models_mu_c[group][ifold].predict(X_filt)
-                # Effects of the assignment on the outcome and on the treatment,
-                # each corrected with the residuals of the unit's own arm.
-                dr_y = (
-                    z_filt * (y_filt - mu_t) / pZ_filt
-                    - (1 - z_filt) * (y_filt - mu_c) / (1 - pZ_filt)
-                    + mu_t
-                    - mu_c
+                tau_init = None
+                if self.model_tau_init is not None:
+                    # The outcome models did not see these rows, and the effect model is fit on others.
+                    init = (treatment_treat == group) | (
+                        treatment_treat == self.control_name
+                    )
+                    X_init = X_treat[init]
+                    init_outcome, init_weight = _pseudo_outcome(
+                        y=y_treat[init],
+                        w=(treatment_treat[init] == group).astype(int),
+                        z=assignment_treat[init],
+                        p_1=init_p_1[group][init],
+                        p_0=init_p_0[group][init],
+                        pZ=pZ_treat[init],
+                        mu_t=self.models_mu_t[group][ifold].predict(X_init),
+                        mu_c=self.models_mu_c[group][ifold].predict(X_init),
+                    )
+                    model_tau_init = deepcopy(self.model_tau_init)
+                    model_tau_init.fit(X_init, init_outcome, sample_weight=init_weight)
+                    tau_init = np.ravel(model_tau_init.predict(X_filt))
+                pseudo_outcome, weight = _pseudo_outcome(
+                    y=y_filt,
+                    w=w_filt,
+                    z=z_filt,
+                    p_1=p_1_filt,
+                    p_0=p_0_filt,
+                    pZ=pZ_filt,
+                    mu_t=self.models_mu_t[group][ifold].predict(X_filt),
+                    mu_c=self.models_mu_c[group][ifold].predict(X_filt),
+                    tau_init=tau_init,
                 )
-                dr_w = (
-                    z_filt * (w_filt - p_1_filt) / pZ_filt
-                    - (1 - z_filt) * (w_filt - p_0_filt) / (1 - pZ_filt)
-                    + p_1_filt
-                    - p_0_filt
-                )
-                # dr_w contains the unit's own treatment, which is confounded with
-                # the outcome, so it must not be a regressor or a weight. Only the
-                # compliance, a function of X, can take that role. Keep its sign, so
-                # rows where the assignment lowers the treatment count too.
-                compliance = p_1_filt - p_0_filt
-                compliance = np.where(compliance < 0, -1, 1) * np.maximum(
-                    np.abs(compliance), 1e-3
-                )
-                weight = compliance**2
-                tau_init = _initial_effect(compliance, dr_y, dr_w)
-                pseudo_outcome = tau_init + (dr_y - tau_init * dr_w) / compliance
-                self.models_tau[group][ifold].fit(
-                    X_filt, pseudo_outcome, sample_weight=weight
-                )
+                if self.opt_reweighted:
+                    self.models_tau[group][ifold].fit(
+                        X_filt, pseudo_outcome, sample_weight=weight
+                    )
+                else:
+                    self.models_tau[group][ifold].fit(X_filt, pseudo_outcome)
 
     def predict(self, X, treatment=None, y=None, return_components=False, verbose=True):
         """Predict treatment effects.
@@ -508,6 +599,9 @@ class BaseDRIVLearner(SerializableLearner):
         pretrain=False,
     ):
         """Estimate the Average Treatment Effect (ATE) for compliers.
+
+        This is the mean of the predicted effects. If the treatment effect model cannot represent the effect,
+        its predictions, and so this mean, depend on the weights chosen with ``opt_reweighted``.
 
         Args:
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
@@ -708,15 +802,15 @@ class BaseDRIVLearner(SerializableLearner):
         X_b = X[idxs]
 
         if isinstance(p[0], (np.ndarray, pd.Series)):
-            p0_b = {self.t_groups[0]: convert_pd_to_np(p[0][idxs])}
+            p0_b = {self.t_groups[0]: convert_pd_to_np(p[0])[idxs]}
         else:
-            p0_b = {g: prop[idxs] for g, prop in p[0].items()}
+            p0_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[0].items()}
         if isinstance(p[1], (np.ndarray, pd.Series)):
-            p1_b = {self.t_groups[0]: convert_pd_to_np(p[1][idxs])}
+            p1_b = {self.t_groups[0]: convert_pd_to_np(p[1])[idxs]}
         else:
-            p1_b = {g: prop[idxs] for g, prop in p[1].items()}
+            p1_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[1].items()}
 
-        pZ_b = pZ[idxs]
+        pZ_b = convert_pd_to_np(pZ)[idxs]
         assignment_b = assignment[idxs]
         treatment_b = treatment[idxs]
         y_b = y[idxs]
@@ -964,6 +1058,8 @@ class BaseDRIVRegressor(BaseDRIVLearner):
         treatment_effect_learner=None,
         ate_alpha=0.05,
         control_name=0,
+        preliminary_effect_learner=None,
+        opt_reweighted=True,
     ):
         """Initialize a DRIV-learner regressor.
 
@@ -973,9 +1069,16 @@ class BaseDRIVRegressor(BaseDRIVLearner):
             control_outcome_learner (optional): a model to estimate outcomes in the control group
             treatment_outcome_learner (optional): a model to estimate outcomes in the treatment group
             treatment_effect_learner (optional): a model to estimate treatment effects in the treatment group. It needs
-                to take `sample_weight` as an input argument in `fit()`.
+                to take `sample_weight` as an input argument in `fit()`, unless `opt_reweighted` is False.
             ate_alpha (float, optional): the confidence level alpha of the ATE estimate
             control_name (str or int, optional): name of control group
+            preliminary_effect_learner (optional): a model to estimate a preliminary treatment effect given X, which
+                the pseudo-outcome of the treatment effect model starts from. It is fit on other folds than the
+                treatment effect model and needs to take `sample_weight` as an input argument in `fit()`. If None,
+                the pseudo-outcome starts from one initial effect for all units.
+            opt_reweighted (bool, optional): whether to weight the treatment effect model by
+                `(pZ * (1 - pZ) * compliance)**2`. If False, all units have the same weight, and units with
+                a compliance close to 0 can dominate the fit.
         """
         super().__init__(
             learner=learner,
@@ -984,14 +1087,30 @@ class BaseDRIVRegressor(BaseDRIVLearner):
             treatment_effect_learner=treatment_effect_learner,
             ate_alpha=ate_alpha,
             control_name=control_name,
+            preliminary_effect_learner=preliminary_effect_learner,
+            opt_reweighted=opt_reweighted,
         )
 
 
 class XGBDRIVRegressor(BaseDRIVRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, *args, **kwargs):
-        """Initialize a DRIV-learner with two XGBoost models."""
+    def __init__(
+        self,
+        ate_alpha=0.05,
+        control_name=0,
+        *args,
+        preliminary_effect_learner=None,
+        opt_reweighted=True,
+        **kwargs,
+    ):
+        """Initialize a DRIV-learner with XGBoost models.
+
+        `preliminary_effect_learner` and `opt_reweighted` are the options of `BaseDRIVLearner`. The other
+        arguments are passed to `XGBRegressor`.
+        """
         super().__init__(
             learner=XGBRegressor(*args, **kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
+            preliminary_effect_learner=preliminary_effect_learner,
+            opt_reweighted=opt_reweighted,
         )

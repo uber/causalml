@@ -15,6 +15,11 @@ New Features
   ``honesty_prune_leaves`` (default ``False``). An honest leaf without estimation rows for
   a group reports a rate of 0 for it, so a treatment that helps can look harmful. With
   ``True``, ``fit`` undoes the splits that create such leaves (#1206).
+* ``BaseDRIVLearner`` and its subclasses accept ``preliminary_effect_learner``, a
+  cross-fitted model of the effect given ``X`` that replaces the single initial effect, and
+  ``opt_reweighted`` (default ``True``). The effect model is now weighted in
+  proportion to ``(pZ * (1 - pZ) * compliance)**2`` instead of ``compliance**2``, so estimates
+  can change if the assignment probability ``pZ`` varies with ``X`` (#1190).
 
 Bug Fixes
 ~~~~~~~~~
@@ -105,6 +110,9 @@ Bug Fixes
   likely. Before, those rows got a weight of about 0.000001. Estimates can change wherever the
   estimated compliance is below 0, also where that comes only from noise in the estimated
   propensities (#1190).
+* ``BaseDRIVLearner`` matches ``p`` and ``pZ`` passed as pandas Series to the rows by position, as
+  it does for the other inputs. It used their index labels. If your Series are in another order
+  than the rows of ``X``, reorder them first (#1190).
 * ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
   fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
   land in both halves of the honest split, so about 40% of the estimation rows also took
