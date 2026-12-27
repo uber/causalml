@@ -39,7 +39,10 @@ def pehe(tau, tau_hat, squared=True):
     Returns:
         float, the (root) mean squared error of the individual effect
     """
-    tau, tau_hat = np.asarray(tau).ravel(), np.asarray(tau_hat).ravel()
+    tau, tau_hat = (
+        np.asarray(tau, dtype=float).ravel(),
+        np.asarray(tau_hat, dtype=float).ravel(),
+    )
     if tau.shape != tau_hat.shape:
         raise ValueError(
             f"tau and tau_hat must have the same length, got {tau.shape} and "
