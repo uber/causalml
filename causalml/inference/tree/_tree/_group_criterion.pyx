@@ -414,23 +414,30 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
             dest[k] = self.state.node.outcome_mean(k)
 
     cdef float64_t get_groups_penalty(self, NodeState node) noexcept nogil:
-        """Compute penalty for sample size differences across multiple treatment groups.
-        Penalizes imbalance of average absolute difference.
+        """Penalty for unequal sizes of the treatment groups and the control group.
+
+        ``groups_penalty`` times ``|n_k - n_0| / (n_k + n_0)``, averaged over the
+        treatment groups k: 0 if they are all as large as the control group, and at most
+        ``groups_penalty``. It has no units, so the criteria that are in squared units of
+        the outcome multiply it by the outcome variance of the node.
         """
         cdef intp_t k
         cdef int32_t groups_total = self.n_outputs
         cdef int32_t num_treatments = groups_total - 1
-        cdef float64_t fabs_diff_sum = 0.0
+        cdef float64_t imbalance_sum = 0.0
 
-        if num_treatments <= 0:
+        if num_treatments <= 0 or self.groups_penalty == 0:
             return 0.0
 
         for k in range(groups_total):
             if k == node.control_idx:
                 continue
-            fabs_diff_sum += fabs(node.w_count_1d[k] - node.w_count_1d[CONTROL_GROUP_IDX])
+            # count_1d is exact, w_count_1d can keep a rounding error in an empty group
+            if node.count_1d[k] + node.count_1d[CONTROL_GROUP_IDX] > 0:
+                imbalance_sum += (fabs(node.w_count_1d[k] - node.w_count_1d[CONTROL_GROUP_IDX]) /
+                                  (node.w_count_1d[k] + node.w_count_1d[CONTROL_GROUP_IDX]))
 
-        return self.groups_penalty * (fabs_diff_sum / <float64_t> num_treatments)
+        return self.groups_penalty * (imbalance_sum / <float64_t> num_treatments)
 
 
 

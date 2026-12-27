@@ -9,16 +9,33 @@ Unreleased
 
 New Features
 ~~~~~~~~~~~~
-* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
-  joint indirect effect estimates from high-dimensional proxy panels (#1141).
 * Add experimental odds-ratio and Beta-Bernoulli Thompson samplers in
   ``causalml.optimize.bandit`` for allocating traffic across batches of a
   randomized experiment with binary outcomes (#1058).
+* Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
+  joint indirect effect estimates from high-dimensional proxy panels (#1141).
+* ``UpliftTreeClassifier`` and ``UpliftRandomForestClassifier`` accept
+  ``honesty_prune_leaves`` (default ``False``). An honest leaf without estimation rows for
+  a group reports a rate of 0 for it, so a treatment that helps can look harmful. With
+  ``True``, ``fit`` undoes the splits that create such leaves (#1206).
+* ``BaseDRIVLearner`` and its subclasses accept ``preliminary_effect_learner``, a
+  cross-fitted model of the effect given ``X`` that replaces the single initial effect, and
+  ``opt_reweighted`` (default ``True``). The effect model is now weighted in
+  proportion to ``(pZ * (1 - pZ) * compliance)**2`` instead of ``compliance**2``, so estimates
+  can change if the assignment probability ``pZ`` varies with ``X`` (#1190).
 
 Bug Fixes
 ~~~~~~~~~
+* ``MatchOptimizer.search_best_match`` skips trials without both treatment and
+  control rows so the search can continue (#1245).
+* ``GradientBoostedPropensityModel`` honors a custom ``early_stopping_rounds`` value
+  when ``early_stop=True`` (#1229).
 * ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
   grid when plotting partial R-squared markers (#1213).
+* ``get_std_diffs`` classifies binary covariates only once when the numeric
+  threshold is 1 or 2, avoiding a shape mismatch (#1215).
+* ``CounterfactualValueEstimator`` accepts pandas Series for ``y_proba`` and ``value``. It
+  raised ``ValueError: Multi-dimensional indexing`` with pandas 2 and later (#1243).
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
   lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
@@ -48,6 +65,9 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``BaseDRIVLearner.estimate_ate`` with ``bootstrap_ci=True`` and several treatments returns
+  an interval for each treatment. It averaged the bootstrapped effects over all treatments,
+  so every treatment got the same interval, which could exclude its own estimate.
 * ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
   ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
   conversion in its ATE comparison.
@@ -66,6 +86,10 @@ Bug Fixes
   ``estimate_ate(pretrain=True)`` used to apply to the new data. Without a propensity model,
   ``predict()`` with ``p=None`` raises a ``ValueError`` asking for ``p`` instead of an
   ``AttributeError`` (#1129).
+* Causal and uplift trees find every feature with missing values. A feature that was missing
+  in only a few rows could be treated as complete if other features were missing in the same
+  rows. Rows could then end up in the wrong leaf, and a split could get the threshold ``NaN``.
+  Trees and forests fitted on such data can change and can take longer to fit (#1211).
 * Uplift trees and forests compute ``feature_importances_`` from the gains of the splits
   again, so the values change. In 0.18.0 they came from placeholder node impurities, which
   gave negative scores in forests and ignored all splits but the first with ``DDP``, ``IT``,
@@ -76,11 +100,22 @@ Bug Fixes
   missing values. Predictions do not change (#1207).
 * ``BaseRLearner.estimate_ate`` with several treatments no longer counts the rows of the other
   treatments as controls. The confidence interval was too narrow (#1157).
+* ``BaseTLearner.estimate_ate`` with ``pretrain=True`` and ``bootstrap_ci=True`` keeps the
+  bootstrap ensemble stored by ``fit(store_bootstraps=True)``. It discarded the ensemble, so
+  ``predict(return_ci=True)`` then raised a ``ValueError``.
 * ``BaseDRIVLearner`` uses the assignment as an instrument. The treatment effect model was
   weighted by a term that contains the unit's own treatment, so with hidden confounding the
   estimates matched the plain difference between treated and untreated units. Estimates change.
   The ATE standard error is also divided by the square root of the sample size, and it is no
   longer too small or ``NaN`` when the outcome model is biased (#1159).
+* ``BaseDRIVLearner`` keeps the sign of the estimated compliance, P(W=1|Z=1,X) - P(W=1|Z=0,X),
+  when it clips it, so the effect model also learns where the assignment makes the treatment less
+  likely. Before, those rows got a weight of about 0.000001. Estimates can change wherever the
+  estimated compliance is below 0, also where that comes only from noise in the estimated
+  propensities (#1190).
+* ``BaseDRIVLearner`` matches ``p`` and ``pZ`` passed as pandas Series to the rows by position, as
+  it does for the other inputs. It used their index labels. If your Series are in another order
+  than the rows of ``X``, reorder them first (#1190).
 * ``UpliftRandomForestClassifier`` with ``honesty=True`` or ``evaluationFunction="IDDP"``
   fits each tree on every row once instead of on a bootstrap sample. Copies of a row could
   land in both halves of the honest split, so about 40% of the estimation rows also took
@@ -91,6 +126,9 @@ Bug Fixes
   constructor. ``UpliftTreeClassifier`` also no longer sets ``honesty=True`` in the
   constructor for ``evaluationFunction="IDDP"``, which made ``clone()`` fail after
   ``set_params(evaluationFunction="IDDP")``. IDDP trees are still always honest (#1199).
+* ``UpliftTreeClassifier.prune`` and ``prune_fraction`` accept missing values in ``X``, and
+  fitting the same tree again with ``prune_fraction`` no longer raises an ``IndexError``
+  (#1172).
 
 0.18.0 (Oct 2026)
 -----------------

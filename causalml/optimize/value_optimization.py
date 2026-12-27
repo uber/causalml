@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 
 
 class CounterfactualValueEstimator:
@@ -62,9 +63,11 @@ class CounterfactualValueEstimator:
         self.treatment = treatment
         self.control_name = control_name
         self.treatment_names = treatment_names
-        self.y_proba = y_proba
+        # The helpers index control_outcome (derived from y_proba) and value
+        # with [:, None], which a pandas Series rejects, so convert Series inputs.
+        self.y_proba = y_proba.to_numpy() if isinstance(y_proba, pd.Series) else y_proba
         self.cate = cate
-        self.value = value
+        self.value = value.to_numpy() if isinstance(value, pd.Series) else value
         self.conversion_cost = conversion_cost
         self.impression_cost = impression_cost
 

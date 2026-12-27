@@ -53,6 +53,16 @@ def test_pehe_rejects_mismatched_lengths(tau):
         pehe(tau, tau[:-1])
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_pehe_does_not_overflow_on_8bit_arrays(dtype):
+    """8-bit integer inputs must not wrap modulo 256 when subtracted or squared."""
+    truth = np.array([0, 16], dtype=dtype)
+    reversed_pred = np.array([16, 0], dtype=dtype)
+
+    assert pehe(truth, reversed_pred) == pytest.approx(256.0)
+    assert pehe(truth, reversed_pred, squared=False) == pytest.approx(16.0)
+
+
 def test_ate_error_is_the_shift_of_a_shifted_estimate(tau):
     """Shifting every prediction by a constant moves the ATE error by exactly it."""
     assert ate_error(tau, tau + 0.75) == pytest.approx(0.75)

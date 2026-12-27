@@ -70,6 +70,9 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
     ``(X, treatment, y)``, so sklearn's ``fit(X, y)``-shaped checks cannot run.
     """
 
+    # Models saved before this parameter existed do not store it.
+    honesty_prune_leaves = False
+
     def __init__(
         self,
         *,
@@ -83,6 +86,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         normalization: bool = True,
         honesty: bool = False,
         estimation_sample_size: float = 0.5,
+        honesty_prune_leaves: bool = False,
         prune_fraction: float = None,
         min_gain: float = 0.0001,
         prune_rule: str = "maxAbsDiff",
@@ -96,6 +100,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         self.normalization = normalization
         self.honesty = honesty
         self.estimation_sample_size = estimation_sample_size
+        self.honesty_prune_leaves = honesty_prune_leaves
         self.prune_fraction = prune_fraction
         self.min_gain = min_gain
         self.prune_rule = prune_rule
@@ -195,6 +200,9 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         sw_est = split[5] if sample_weight is not None else None
 
         super().fit(X=X_tr, y=y_tr, sample_weight=sw_tr, check_input=check_input)
+        if self.honesty_prune_leaves:
+            # Before `_maybe_prune`, which then also checks the splits above new leaves.
+            self._prune_unestimated_leaves(X_est, y_est, sample_weight=sw_est)
         # Prune first: `_honest_reestimate` only writes leaves, so a node promoted
         # to a leaf afterwards would keep the value it held as an internal node.
         self._maybe_prune()
@@ -268,6 +276,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if holdout is None:
             return
         X_prune, w_prune, y_prune = holdout
+        # Left by an earlier fit; the counts of this tree are not computed yet.
+        self._node_group_counts = None
         self.n_nodes_before_pruning_ = self.tree_.node_count
         self.prune(
             X=X_prune,
@@ -276,6 +286,48 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             minGain=self.min_gain,
             rule=self.prune_rule,
         )
+
+    def _prune_unestimated_leaves(
+        self,
+        X_est: np.ndarray,
+        y_est: np.ndarray,
+        sample_weight: Union[np.ndarray, None] = None,
+    ) -> None:
+        """Undo each split with a child that has no estimation rows for some group.
+
+        :meth:`_honest_reestimate` would store 0.0 for that group, so the parent
+        becomes a leaf instead. As in the re-estimation, rows with zero weight do not
+        count and ``X_est`` must be dense. A group without any estimation rows is
+        ignored, because no node could provide its rate. Only the presence of the
+        groups is read, not the outcomes, so the tree stays honest.
+        """
+        tree = self.tree_
+        if tree.node_count == 1:  # no split to undo
+            return
+        leaf_ids = tree.apply(np.ascontiguousarray(X_est, dtype=DTYPE))
+        in_group = ~np.isnan(y_est)
+        if sample_weight is not None:
+            in_group &= np.asarray(sample_weight)[:, None] > 0
+        rows, groups = np.nonzero(in_group)
+        has_rows = np.zeros((tree.node_count, self.n_outputs_), dtype=bool)
+        has_rows[leaf_ids[rows], groups] = True
+
+        left, right = tree.children_left, tree.children_right
+        is_leaf = left == -1
+        # Children have larger ids than their parent, so this fills them first.
+        for node in np.flatnonzero(~is_leaf)[::-1]:
+            has_rows[node] = has_rows[left[node]] | has_rows[right[node]]
+        complete = (has_rows | ~has_rows[0]).all(axis=1)
+        leaves_in_subtree = is_leaf | ~(complete[left] & complete[right])
+        if np.array_equal(leaves_in_subtree, is_leaf):
+            return
+
+        pruned = Tree(self.n_features_, tree.n_classes, self.n_outputs_)
+        build_pruned_tree_from_mask(pruned, tree, leaves_in_subtree.astype(np.uint8))
+        # An earlier fit left the counts of its own tree; fit sets them again.
+        self._node_group_counts = None
+        self._remap_node_arrays(leaves_in_subtree)
+        self.tree_ = pruned
 
     def _honest_reestimate(
         self,
@@ -349,9 +401,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if n_t > 0 and n_c > 0:
             variance = p_t * (1 - p_t) / n_t + p_c * (1 - p_c) / n_c
             p_value = (
-                (1.0 - norm.cdf(abs(p_c - p_t) / np.sqrt(variance))) * 2
-                if variance > 0
-                else 1.0
+                norm.sf(abs(p_c - p_t) / np.sqrt(variance)) * 2 if variance > 0 else 1.0
             )
         else:
             p_value = 1.0
@@ -381,7 +431,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             "group_size": "".join(
                 " %s: %d" % (cls, cnt) for cls, cnt in zip(self.classes_, n)
             ),
-            "upliftScore": [round(float(max_diff), 4), round(float(p_value), 4)],
+            # significant digits, so that a small p-value is not shown as 0
+            "upliftScore": [round(float(max_diff), 4), float(f"{p_value:.4g}")],
             "matchScore": round(float(max_diff), 4),
         }
 
@@ -437,7 +488,9 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if rule not in ("maxAbsDiff", "bestUplift"):
             raise ValueError(f"rule must be 'maxAbsDiff' or 'bestUplift'; got {rule!r}")
 
-        X = check_array(X, dtype=DTYPE, accept_sparse="csc")
+        X = check_array(
+            X, dtype=DTYPE, accept_sparse="csc", ensure_all_finite="allow-nan"
+        )
         treatment = np.asarray(treatment)
         y = (np.asarray(y).ravel() > 0).astype(np.float64)
         t_idx = np.fromiter(
@@ -661,6 +714,19 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
     ``estimation_sample_size`` are held-out fractions, so ``fit`` rejects anything
     outside ``(0, 1)`` — including ``0.0``, which would otherwise read as off.
 
+    ``honesty_prune_leaves`` (default ``False``) applies to honest trees. A leaf without
+    estimation rows for a group has no estimate for it and reports a rate of 0, so a
+    treatment that helps can look harmful there. With ``True``, ``fit`` undoes each split
+    that leaves a child without estimation rows for some group. Such leaves are rare with
+    the default leaf sizes and more common with smaller ones, a small group or a small
+    ``estimation_sample_size``.
+
+    ``min_samples_treatment`` (default ``10``) also avoids most of these leaves: it
+    requires that many rows of each group in both children of a split. An honest tree
+    counts only the rows that grow it, so this cannot rule them out. With a very rare
+    group, both parameters can cost many splits, which makes the estimates for the other
+    groups coarser.
+
     On ``make_uplift_classification`` (n=3000, 6 seeds, ``max_depth=None``,
     ``min_samples_leaf=20``), ``prune_fraction=0.3`` took held-out qini from -1.74 to
     -1.44, and to 0.83 combined with ``honesty=True``; an unpruned tree at that depth
@@ -685,6 +751,7 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
         min_gain=0.0001,
         prune_rule="maxAbsDiff",
         random_state=None,
+        honesty_prune_leaves=False,
     ):
         # Retained verbatim for the sklearn get_params / clone contract on the
         # legacy signature (mapped to the kernel ``criterion`` below).
@@ -702,6 +769,7 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
             normalization=normalization,
             honesty=honesty,
             estimation_sample_size=estimation_sample_size,
+            honesty_prune_leaves=honesty_prune_leaves,
             prune_fraction=prune_fraction,
             min_gain=min_gain,
             prune_rule=prune_rule,
