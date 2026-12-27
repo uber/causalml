@@ -42,9 +42,13 @@ def _fit_bootstrap_clone(learner_template, X, treatment, y, p, seed, bootstrap_s
     idxs = rng.choice(np.arange(n_rows(X)), size=bootstrap_size)
 
     X_b = filter_index(X, idxs)
-    treatment_b = treatment[idxs]
-    y_b = y[idxs]
-    p_b = {group: _p[idxs] for group, _p in p.items()} if p is not None else None
+    treatment_b = filter_index(treatment, idxs)
+    y_b = filter_index(y, idxs)
+    p_b = (
+        {group: filter_index(_p, idxs) for group, _p in p.items()}
+        if p is not None
+        else None
+    )
     learner_b = clone(learner_template)  # safe=True works now via get_params/set_params
     learner_b.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b)
     return learner_b
@@ -159,12 +163,12 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
         X_b = filter_index(X, idxs)
 
         if p is not None:
-            p_b = {group: _p[idxs] for group, _p in p.items()}
+            p_b = {group: filter_index(_p, idxs) for group, _p in p.items()}
         else:
             p_b = None
 
-        treatment_b = treatment[idxs]
-        y_b = y[idxs]
+        treatment_b = filter_index(treatment, idxs)
+        y_b = filter_index(y, idxs)
         fit_kwargs = {}
         if sample_weight is not None:
             fit_kwargs["sample_weight"] = filter_index(sample_weight, idxs)
