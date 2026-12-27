@@ -182,6 +182,19 @@ def test_get_std_diffs_is_invariant_to_binary_coding():
         )
 
 
+@pytest.mark.parametrize("threshold", [1, 2, 5])
+def test_get_std_diffs_classifies_binary_covariates_once(threshold):
+    from causalml.metrics.visualize import get_std_diffs
+
+    X = pd.DataFrame({"flag": [0, 1, 1, 1, 0, 0, 0, 1], "continuous": np.arange(8)})
+    w = pd.Series([1, 1, 1, 1, 0, 0, 0, 0])
+
+    result = get_std_diffs(X, w, numeric_threshold=threshold)
+
+    assert list(result.index) == ["continuous", "flag"]
+    assert result.loc["flag", 0] == pytest.approx(0.5 / np.sqrt(0.1875))
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
