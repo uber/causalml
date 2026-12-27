@@ -48,6 +48,13 @@ Bug Fixes
 * ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
   ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
   conversion in its ATE comparison.
+* ``SemiSynthDataGenerator`` fits the leaf values of each boosting step to the rows of their own
+  arm, given the previous prediction, so the generated data keep effects that differ between
+  segments. With a continuous outcome, the residuals of both arms were pooled and small
+  ``lambdas`` made the fit diverge. With a binary outcome, the previous prediction was ignored
+  and the last control leaf was fit to treated rows. The generated data change. The same
+  ``lambdas`` shrink the leaf values by a different amount, so choose custom values again.
+  The unused helper ``continuous_objective`` is removed (#1240).
 * Causal and uplift trees divide their weighted outcome sums by the group's weight total
   instead of its row count, so ``sample_weight`` no longer scales the leaf values and split
   scores, and integer weights grow the same tree as repeating the rows. Causal forests draw
