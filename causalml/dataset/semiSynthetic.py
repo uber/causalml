@@ -62,10 +62,10 @@ class SemiSynthDataGenerator:
             lm_tau = lm.coef_[0]
             # x_learner_tau
             x_learner = BaseXRegressor(DecisionTreeRegressor())
-            x_learner_tau = x_learner.estimate_ate(X=X, treatment=w, y=y)[0]
+            x_learner_tau = x_learner.estimate_ate(X=X, treatment=w, y=y)[0][0]
             # t_learner_tau
             t_learner = BaseTRegressor(RandomForestRegressor())
-            t_learner_tau = t_learner.estimate_ate(X=X, treatment=w, y=y)[0]
+            t_learner_tau = t_learner.estimate_ate(X=X, treatment=w, y=y)[0][0]
             initial_taus = [
                 float(raw_tau),
                 float(lm_tau),

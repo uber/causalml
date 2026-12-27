@@ -521,7 +521,7 @@ def make_uplift_classification(
         Dictionary of {treatment_key: increase_delta}.
     delta_uplift_decrease_dict: dictionary, optional (default: {'treatment1': 0., 'treatment2': 0., 'treatment3': 0.})
         Negative treatment effect created by the negative uplift features on the base classification label.
-        Dictionary of {treatment_key: increase_delta}.
+        It cannot exceed positive_class_proportion. Dictionary of {treatment_key: decrease_delta}.
     n_uplift_increase_mix_informative_dict: dictionary, optional
         Number of positive mix features for each treatment. The positive mix feature is defined as a linear combination
         of a randomly selected informative classification feature and a randomly selected positive uplift feature.
@@ -662,8 +662,14 @@ def make_uplift_classification(
             and n_uplift_decrease_dict[treatment_key_i] > 0
         ):
             x_uplift_decrease_name = []
-            adjust_class_proportion = (delta_uplift_decrease_dict[treatment_key_i]) / (
-                1 - positive_class_proportion
+            if delta_uplift_decrease_dict[treatment_key_i] > positive_class_proportion:
+                raise ValueError(
+                    f"delta_uplift_decrease_dict[{treatment_key_i!r}] cannot exceed "
+                    f"positive_class_proportion ({positive_class_proportion})"
+                )
+            # Only a positive label can decrease, so scale by the positive share.
+            adjust_class_proportion = (
+                delta_uplift_decrease_dict[treatment_key_i] / positive_class_proportion
             )
             X_decrease, Y_decrease = make_classification(
                 n_samples=n_all,

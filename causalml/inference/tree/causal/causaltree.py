@@ -944,6 +944,10 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         """
         check_is_fitted(self)
 
+        # Rows are looked up by position below, which a pandas Series would treat
+        # as index labels.
+        treatment, y = np.asarray(treatment), np.asarray(y)
+
         groups = sorted(set(treatment))
         control = self.control_name
         treatments = [g for g in groups if g != control]

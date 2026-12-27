@@ -531,3 +531,28 @@ def test_match_uses_all_controls_when_fewer_than_ratio(replace):
     assert sorted(matched.index) == [0, 1, 2]
     pairs = matcher.matched_indexes_.values.tolist()
     assert sorted(pairs) == [[0, 1], [0, 2]]
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_nearest_neighbor_match_with_duplicate_index(replace):
+    """match() should return only the matched rows when the index has duplicates.
+
+    See uber/causalml#1154.
+    """
+    treated = pd.DataFrame({"who": ["T0", "T1", "T2"], "w": 1, "p": [0.90, 0.50, 0.10]})
+    control = pd.DataFrame(
+        {
+            "who": ["C0", "C1", "C2", "C3", "C4", "C5"],
+            "w": 0,
+            "p": [0.89, 0.30, 0.70, 0.51, 0.11, 0.99],
+        }
+    )
+
+    matched = {}
+    for ignore_index in (True, False):
+        df = pd.concat([treated, control], ignore_index=ignore_index)
+        psm = NearestNeighborMatch(replace=replace, random_state=RANDOM_SEED)
+        matched[ignore_index] = sorted(psm.match(df, "w", ["p"])["who"])
+
+    assert matched[False] == matched[True]
+    assert matched[False] == ["C0", "C3", "C4", "T0", "T1", "T2"]

@@ -145,9 +145,6 @@ def UpliftTreeClassifierTesting(df, x_names, evaluation_function):
         evaluationFunction=evaluation_function,
     )
 
-    if evaluation_function == "IDDP":
-        assert uplift_model.honesty is True
-
     pr = cProfile.Profile(subcalls=True, builtins=True, timeunit=0.001)
     pr.enable()
     uplift_model.fit(

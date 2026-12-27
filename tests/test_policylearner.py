@@ -1,7 +1,9 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeClassifier
 
 from causalml.optimize.policylearner import PolicyLearner
@@ -145,3 +147,29 @@ def test_default_models_are_not_shared_between_learners():
 
     assert first.model_mu is not second.model_mu
     np.testing.assert_array_equal(first.predict(X), policy)
+
+
+@pytest.mark.parametrize("given", [[], ["p"], ["p", "dhat"]])
+def test_pandas_input_matches_arrays(given):
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame(rng.randn(600, 2), columns=["x0", "x1"])
+    df["treatment"] = rng.randint(0, 2, len(df))
+    df["y"] = df["x1"] + df["x0"] * df["treatment"] + rng.randn(len(df))
+    df["p"], df["dhat"] = 0.5, df["x0"]
+    # Shuffling and dropping rows leaves an index that does not match positions.
+    df = df.sample(frac=0.8, random_state=RANDOM_SEED)
+
+    probas = []
+    for convert in (lambda data: data, np.asarray):
+        learner = PolicyLearner(
+            outcome_learner=LinearRegression(),
+            policy_learner=DecisionTreeClassifier(
+                max_depth=2, random_state=RANDOM_SEED
+            ),
+            random_state=RANDOM_SEED,
+        )
+        X = convert(df[["x0", "x1"]])
+        columns = {name: convert(df[name]) for name in ["treatment", "y", *given]}
+        probas.append(learner.fit(X=X, **columns).predict_proba(X))
+
+    np.testing.assert_allclose(probas[0], probas[1])

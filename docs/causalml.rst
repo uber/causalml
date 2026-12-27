@@ -32,6 +32,12 @@ causalml.inference.iv module
     :undoc-members:
     :show-inheritance:
 
+causalml.inference.mediation module
+-----------------------------------
+
+.. automodule:: causalml.inference.mediation
+    :members:
+
 causalml.inference.torch module
 -------------------------------
 

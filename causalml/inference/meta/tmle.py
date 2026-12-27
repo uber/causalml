@@ -216,7 +216,7 @@ class TMLELearner:
                 _ate_ub = []
                 for s in sorted(segments):
                     logger.info("Training the TMLE learner for segment {}.".format(s))
-                    filt = (segment_group == s) & (yhat_c < np.quantile(yhat_c, q=0.99))
+                    filt = segment_group == s
                     _ate_s, se = simple_tmle(
                         y_group[filt],
                         w_group[filt],
