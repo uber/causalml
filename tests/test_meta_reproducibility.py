@@ -196,6 +196,6 @@ def test_bootstrap_positional_indexing_with_custom_series_index():
     # Also verify BaseLearner.bootstrap with custom integer index.
     learner = BaseSRegressor(LinearRegression(), random_state=42)
     boot_preds = learner.bootstrap(
-        X_df, w_s, y_s, p=p_dict, size=50, rng=np.random.RandomState(42)
+        X_df, treatment=w_s, y=y_s, p=p_dict, size=50, rng=np.random.RandomState(42)
     )
     assert boot_preds.shape[0] == len(X_df)
