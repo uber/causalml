@@ -12,11 +12,10 @@ binary uplift outcome encoded as the causal-style ``(n_samples, n_groups)``
 NaN-masked matrix (control at column 0), ``NodeState.outcome_mean(g)`` is exactly
 ``P(Y=1 | T=g)`` -- which is all the KL / Euclidean / Chi-squared divergences need.
 
-Growth is driven entirely by ``impurity_improvement`` (the uplift split *gain*),
-following the ``TTest`` criterion pattern: ``node_impurity`` is a positive
-constant so the kernel builder's ``impurity <= EPSILON`` early-leaf never fires
-(an uplift node with zero treatment/control divergence must still be allowed to
-split), and the real work happens in ``children_impurity`` /
+Growth is driven entirely by ``impurity_improvement`` (the uplift split *gain*).
+``node_impurity`` is a positive constant that carries no meaning (an uplift node
+with zero treatment/control divergence must still be allowed to split), and the
+real work happens in ``children_impurity`` /
 ``impurity_improvement``.
 
 Regularization (issue #947)
@@ -55,11 +54,8 @@ from .._tree._typedefs cimport int32_t, intp_t
 cdef float64_t EPS = 1e-6
 
 # Constant node impurity. Uplift trees are grown by maximizing the split gain in
-# ``impurity_improvement``; the node's own "impurity" carries no meaning, so we
-# return a fixed positive value purely to keep every node splittable (the kernel
-# ``DepthFirstTreeBuilder`` turns a node into a leaf when ``impurity <= EPSILON``,
-# which would wrongly stop growth at any node whose treatment and control
-# outcomes happen to coincide).
+# ``impurity_improvement``; the node's own "impurity" carries no meaning, so it is
+# a fixed positive value. The builders do not use it to decide whether to split.
 cdef float64_t NODE_IMPURITY = 1.0
 
 # Weight balancing the parts of the Rzepakowski normalization factor (legacy

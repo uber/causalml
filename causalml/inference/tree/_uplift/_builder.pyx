@@ -15,12 +15,10 @@ map: the parent summary is threaded into the criterion before each split search
 (``_before_node_split``) and this node's summary is recorded after its value is
 computed (``_after_node_value``), for its children to shrink toward.
 
-The stock traversal (depth-/best-first) lives in ``_tree/_group_builder``. Note
-the shared builders leaf a node on the stock ``impurity <= EPSILON`` rule in
-best-first; for uplift ``node_impurity`` is a constant placeholder (``1.0``) so
-that rule never fires, and it is absent from depth-first -- growth is driven by
-the split gain, matching the legacy tree. Only the depth-first builder is
-reachable from the public uplift API (``_KernelUpliftTreeClassifier`` fixes
+The stock traversal (depth-/best-first) lives in ``_tree/_group_builder``. The
+shared builders do not stop at the node impurity, which for uplift is a constant
+placeholder (``1.0``) -- growth is driven by the split gain, matching the legacy
+tree. Only the depth-first builder is reachable from the public uplift API (``_KernelUpliftTreeClassifier`` fixes
 ``max_leaf_nodes=None``); the best-first subclass is kept for symmetry with the
 causal trees.
 """
