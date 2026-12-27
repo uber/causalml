@@ -42,6 +42,27 @@ def test_min_share_reserves_exploration_for_every_arm(sampler_cls):
     np.testing.assert_allclose(sampler.allocate(), [0.05, 0.9, 0.05])
 
 
+@pytest.mark.parametrize("sampler_cls", SAMPLERS)
+def test_allocation_floor_preserves_relative_weights_and_cached_draws(sampler_cls):
+    sampler = sampler_cls(3, random_state=42, min_share=0.1)
+    sampler.update(**_batch([100] * 3, [5, 20, 24]))
+    raw = sampler.allocate(floor=0)
+    shares = sampler.allocate()
+    assert shares[0] == 0.1
+    np.testing.assert_allclose(shares[1:], 0.9 * raw[1:] / raw[1:].sum())
+    # Raising arm 0 to 23% leaves too little mass for arm 1 to stay above 23%.
+    np.testing.assert_allclose(sampler.allocate(floor=0.23), [0.23, 0.23, 0.54])
+    np.testing.assert_allclose(sampler.allocate(floor=1 / 3), 1 / 3)
+    np.testing.assert_array_equal(sampler.allocate(floor=0), raw)
+    np.testing.assert_array_equal(sampler.allocate(), shares)
+
+
+@pytest.mark.parametrize("floor", [-0.1, 0.4, np.nan])
+def test_allocate_rejects_invalid_floor(floor):
+    with pytest.raises(ValueError, match="floor"):
+        BatchedEffectThompsonSampler(3).allocate(floor=floor)
+
+
 def test_beta_bernoulli_counts_and_win_probability():
     sampler = BetaBernoulliThompsonSampler(2, random_state=0, n_draws=50_000)
     sampler.update(treatment=[0, 1], y=[0, 1])

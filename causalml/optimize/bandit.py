@@ -3,9 +3,11 @@
 Keep the returned probabilities fixed throughout a randomized batch. Log the
 actual assignment probability for each observation before updating the sampler.
 Use a separate generator for assignments so they do not affect posterior draws.
+Positive assignment probabilities preserve overlap. Inference from the logged
+data still needs to account for adaptive allocation across batches.
 
 >>> sampler = BatchedEffectThompsonSampler(n_arms=3, control_name=0, random_state=0)
->>> shares = sampler.allocate()
+>>> shares = sampler.allocate(floor=0.05)
 >>> rng = np.random.default_rng(1)
 >>> treatment = rng.choice(3, size=1000, p=shares)
 >>> p = shares[treatment]
@@ -32,27 +34,43 @@ class _BatchedThompsonSampler:
                 or value < lower
             ):
                 raise ValueError(f"{name} must be an integer >= {lower}")
-        if not isinstance(min_share, Real) or not 0 <= float(min_share) <= 1 / n_arms:
-            raise ValueError("min_share must be between 0 and 1 / n_arms")
-
         self.n_arms = int(n_arms)
         self.n_draws = int(n_draws)
-        self.min_share = float(min_share)
+        self.min_share = self._validate_floor(min_share)
         self._rng = np.random.default_rng(random_state)
         self._shares = np.full(self.n_arms, 1 / self.n_arms)
 
-    def allocate(self):
+    def _validate_floor(self, floor):
+        if not isinstance(floor, Real) or not 0 <= float(floor) <= 1 / self.n_arms:
+            raise ValueError("The allocation floor must be between 0 and 1 / n_arms")
+        return float(floor)
+
+    def allocate(self, *, floor=None):
         """Return an array of assignment probabilities indexed by integer arm ID.
 
-        The first batch is uniform. Repeated calls return the same probabilities
-        until an informative update. With a positive minimum share, reserve that
-        fraction for each arm and distribute the rest by posterior win frequency.
+        The first batch is uniform. Calls with the same floor return identical
+        probabilities until an informative update. Use the returned shares for
+        both assignment and logging.
+
+        Args:
+            floor: Minimum probability per arm for this batch, between zero and
+                1 / n_arms. Defaults to the sampler's min_share. Arms above the
+                floor retain their relative weights.
         """
+        floor = self.min_share if floor is None else self._validate_floor(floor)
         if self._shares is None:
             winners = self._sample_scores().argmax(axis=1)
-            wins = np.bincount(winners, minlength=self.n_arms) / self.n_draws
-            self._shares = self.min_share + (1 - self.n_arms * self.min_share) * wins
-        return self._shares.copy()
+            self._shares = np.bincount(winners, minlength=self.n_arms) / self.n_draws
+        shares = self._shares.copy()
+        # Rescaling the remaining arms can push another arm below the floor.
+        while np.any(shares < floor):
+            free = shares > floor
+            shares[~free] = floor
+            if not free.any():
+                break
+            remaining = 1 - floor * np.count_nonzero(~free)
+            shares[free] *= remaining / shares[free].sum()
+        return shares
 
     def update(self, *, treatment, y):
         """Update from one complete randomized batch and return this sampler.
