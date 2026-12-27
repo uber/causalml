@@ -24,6 +24,8 @@ Bug Fixes
   grid when plotting partial R-squared markers (#1213).
 * ``get_std_diffs`` classifies binary covariates only once when the numeric
   threshold is 1 or 2, avoiding a shape mismatch (#1215).
+* ``CounterfactualValueEstimator`` accepts pandas Series for ``y_proba`` and ``value``. It
+  raised ``ValueError: Multi-dimensional indexing`` with pandas 2 and later (#1243).
 * ``plot_lift`` and ``plot(kind="lift")`` draw the random baseline flat at the overall
   lift. It was drawn from zero up to the overall lift, as for gain and Qini (#1150).
 * S-learners keep the column names and dtypes (e.g. ``bool`` and ``category``) of a pandas
