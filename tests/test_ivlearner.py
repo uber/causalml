@@ -8,7 +8,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeRegressor
 from xgboost import XGBRegressor
 
-from causalml.inference.iv import BaseDRIVLearner
+from causalml.inference.iv import BaseDRIVLearner, XGBDRIVRegressor
 from causalml.inference.iv.drivlearner import _initial_effect
 from causalml.metrics import ape, auuc_score
 
@@ -233,6 +233,218 @@ def test_drivlearner_cate_unchanged_with_positive_compliance():
     np.testing.assert_allclose(
         cate, [0.9211636781236742, 3.0677474277628605], rtol=0, atol=1e-9
     )
+
+
+def test_drivlearner_preliminary_effect_reduces_compliance_error_bias():
+    # True compliance is 0.6, but the propensities passed say 0.8. The error of the
+    # initial effect is then scaled by 1 - 0.6 / 0.8 = 0.25.
+    X, assignment, treatment, y, _ = _heterogeneous_iv_data(
+        reverse_on_left=False, n=20000
+    )
+    n = len(y)
+    errors = {}
+    for preliminary in (None, LinearRegression()):
+        learner = _driv_learner(preliminary_effect_learner=preliminary)
+        learner.fit(
+            X=X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=(np.full(n, 0.1), np.full(n, 0.9)),
+            pZ=np.full(n, 0.5),
+            seed=RANDOM_SEED,
+        )
+        left, right = learner.predict(np.array([[-1.0], [1.0]])).ravel()
+        # The true difference between the two effects is 2.
+        errors[preliminary is None] = abs(right - left - 2)
+
+    assert errors[True] > 0.35
+    assert errors[False] < 0.2
+
+
+class _RecordingRegressor(LinearRegression):
+    """Keeps the data of every fit, also through deepcopy."""
+
+    calls = []
+
+    def fit(self, X, y, sample_weight=None):
+        self.calls.append((X, sample_weight))
+        return super().fit(X, y, sample_weight)
+
+
+@pytest.mark.parametrize("known_p", [True, False])
+def test_drivlearner_preliminary_effect_is_cross_fitted(known_p):
+    class Preliminary(_RecordingRegressor):
+        calls = []
+
+    class Final(_RecordingRegressor):
+        calls = []
+
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED)
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=Final(),
+        preliminary_effect_learner=Preliminary(),
+    )
+    te = learner.fit_predict(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p if known_p else None,
+        seed=RANDOM_SEED,
+    )
+
+    assert np.isfinite(te).all()
+    assert te.mean() == pytest.approx(1, abs=0.4)
+    assert len(Preliminary.calls) == len(Final.calls) == 3
+    for (X_preliminary, _), (X_final, _) in zip(Preliminary.calls, Final.calls):
+        assert not set(X_preliminary[:, 0]) & set(X_final[:, 0])
+
+
+@pytest.mark.parametrize("known_p", [True, False])
+def test_drivlearner_effect_model_options_with_two_treatments(known_p):
+    class Preliminary(_RecordingRegressor):
+        calls = []
+
+    class Final(_RecordingRegressor):
+        calls = []
+
+    # The assignment raises the share of both treatments, by different amounts.
+    n = 3000
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(n, 2))
+    pZ = np.where(X[:, 0] < 0, 0.5, 0.2)
+    assignment = rng.binomial(1, pZ)
+    u = rng.uniform(size=n)
+    treatment = np.where(
+        assignment == 1,
+        np.where(u < 0.4, 1, np.where(u < 0.7, 2, 0)),
+        np.where(u < 0.1, 1, np.where(u < 0.2, 2, 0)),
+    )
+    y = X[:, 1] + treatment + rng.normal(size=n)
+    # Shares of a treatment among the rows with that treatment or the control
+    p = (
+        {1: np.full(n, 0.1 / 0.9), 2: np.full(n, 0.1 / 0.9)},
+        {1: np.full(n, 0.4 / 0.7), 2: np.full(n, 0.3 / 0.6)},
+    )
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=Final(),
+        preliminary_effect_learner=Preliminary(),
+    )
+    te = learner.fit_predict(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p if known_p else None,
+        pZ=pZ if known_p else None,
+        seed=RANDOM_SEED,
+    )
+    assert te.shape == (n, 2)
+    assert np.isfinite(te).all()
+
+    p_0, p_1 = p if known_p else (learner.propensity_0, learner.propensity_1)
+    overlap = learner.propensity_assign * (1 - learner.propensity_assign)
+    row = {value: i for i, value in enumerate(X[:, 0])}
+    groups = [1, 2] * 3
+    assert len(Preliminary.calls) == len(Final.calls) == len(groups)
+    for group, preliminary, final in zip(groups, Preliminary.calls, Final.calls):
+        rows_preliminary = [row[value] for value in preliminary[0][:, 0]]
+        rows = [row[value] for value in final[0][:, 0]]
+        assert not set(rows_preliminary) & set(rows)
+        assert set(treatment[rows_preliminary]) == set(treatment[rows]) == {0, group}
+
+        compliance = np.abs(p_1[group] - p_0[group])[rows].clip(1e-3)
+        weight = (overlap[rows] / overlap[rows].mean() * compliance) ** 2
+        np.testing.assert_allclose(final[1], weight)
+
+
+@pytest.mark.parametrize("opt_reweighted, expected", [(True, 1.23), (False, 2.0)])
+def test_drivlearner_weights_with_varying_assignment_probability(
+    opt_reweighted, expected
+):
+    # The effect is 1 where pZ is 0.5 and 3 where pZ is 0.1. A constant effect model
+    # returns their average, weighted by (pZ * (1 - pZ) * compliance)**2 or equally:
+    # (0.25**2 * 1 + 0.09**2 * 3) / (0.25**2 + 0.09**2) = 1.23, or 2.
+    n = 60000
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = np.resize([[-1.0], [1.0]], (n, 1))
+    pZ = np.where(X[:, 0] < 0, 0.5, 0.1)
+    assignment = rng.binomial(1, pZ)
+    treatment = rng.binomial(1, np.where(assignment, 0.8, 0.2))
+    y = X[:, 0] + (2 + X[:, 0]) * treatment + rng.normal(scale=0.5, size=n)
+
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=DummyRegressor(),
+        opt_reweighted=opt_reweighted,
+    )
+    learner.fit(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=(np.full(n, 0.2), np.full(n, 0.8)),
+        pZ=pZ,
+        seed=RANDOM_SEED,
+    )
+    assert learner.predict(X[:1])[0, 0] == pytest.approx(expected, abs=0.1)
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_drivlearner_propensity_series_match_rows_by_position(as_dict):
+    X, assignment, treatment, y, p = _heterogeneous_iv_data(reverse_on_left=True, n=900)
+    pZ = np.where(X[:, 0] < 0, 0.4, 0.5)
+    index = np.random.default_rng(RANDOM_SEED).permutation(len(y))
+
+    def estimate(convert):
+        np.random.seed(RANDOM_SEED)
+        propensity = [convert(p_z) for p_z in p]
+        if as_dict:
+            propensity = [{1: p_z} for p_z in propensity]
+        return _driv_learner().fit_predict(
+            X=X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=tuple(propensity),
+            pZ=convert(pZ),
+            return_ci=True,
+            n_bootstraps=2,
+            bootstrap_size=900,
+            seed=RANDOM_SEED,
+        )
+
+    expected = estimate(np.asarray)
+    for shuffled in (index, index + 10000):
+        result = estimate(lambda values: pd.Series(values, index=shuffled))
+        np.testing.assert_allclose(result, expected)
+
+
+def test_xgbdrivregressor_forwards_effect_model_options():
+    preliminary = LinearRegression()
+    learner = XGBDRIVRegressor(
+        preliminary_effect_learner=preliminary, opt_reweighted=False, n_estimators=5
+    )
+    assert learner.model_tau_init is preliminary
+    assert learner.opt_reweighted is False
+    assert learner.model_tau.get_params()["n_estimators"] == 5
+
+
+def test_drivlearner_without_reweighting_passes_no_sample_weight():
+    class Final(_RecordingRegressor):
+        calls = []
+
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED)
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(),
+        treatment_effect_learner=Final(),
+        opt_reweighted=False,
+    )
+    learner.fit(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
+    assert [weight for _, weight in Final.calls] == [None] * 3
 
 
 @pytest.mark.parametrize(

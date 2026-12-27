@@ -196,9 +196,11 @@ Compute the doubly robust effects of the assignment on the outcome and on the tr
 and use machine learning to fit the conditional :ref:`LATE <methodology:LATE>` model, :math:`\hat{\tau}(X)` by minimizing the following loss function
 
 .. math::
-   L(\hat{\tau}(X)) = \hat{E} \left[\hat{\delta}(X)^2 \left(\hat{\tau}_0 + \frac{\hat{\psi}_Y - \hat{\tau}_0 \hat{\psi}_W}{\hat{\delta}(X)} - \hat{\tau}(X) \right)^2\right]
+   L(\hat{\tau}(X)) = \hat{E} \left[\left(p_Z (1 - p_Z) \hat{\delta}(X)\right)^2 \left(\hat{\tau}_0 + \frac{\hat{\psi}_Y - \hat{\tau}_0 \hat{\psi}_W}{\hat{\delta}(X)} - \hat{\tau}(X) \right)^2\right]
 
-where :math:`\hat{\delta}(X) = \hat{e}_1(X)-\hat{e}_0(X)` is the share of compliers and :math:`\hat{\tau}_0` is an initial estimate of the average effect, the ratio of the averages of :math:`\hat{\psi}_Y` and :math:`\hat{\psi}_W` weighted by :math:`\hat{\delta}(X)`. :math:`\hat{\psi}_W` contains the treatment the user actually took, which is confounded with the outcome, so it is not used as a regressor or a weight. The loss is minimized with :math:`\{Y^3, X^3, W^3\}`
+where :math:`\hat{\delta}(X)` is the estimated signed compliance, :math:`\hat{e}_1(X)-\hat{e}_0(X)`, clipped to at least 0.001 in absolute value with its sign kept, and :math:`\hat{\tau}_0` is an initial estimate of the average effect, the ratio of the averages of :math:`\hat{\psi}_Y` and :math:`\hat{\psi}_W` weighted by :math:`\hat{\delta}(X)`. In the weight, :math:`p_Z (1 - p_Z)` is divided by its mean over the rows of the fit, so a constant :math:`p_Z` does not scale the weights. With ``opt_reweighted=False`` all units have the same weight in this loss. :math:`\hat{\psi}_W` contains the treatment the user actually took, which is confounded with the outcome, so it is not used as a regressor or a weight. The loss is minimized with :math:`\{Y^3, X^3, W^3\}`
+
+With ``preliminary_effect_learner``, :math:`\hat{\tau}_0(X)` is instead a model of the effect given :math:`X`, fit with the weighted loss and the single initial estimate on :math:`\{Y^1, X^1, W^1, Z^1\}` :cite:`syrgkanis2019machine`. For a fixed :math:`\hat{\tau}_0(X)`, a :math:`p_Z` that is correct for the rows used, and the true signed compliance :math:`\delta(X)`, the pseudo-outcome has the conditional bias :math:`(\hat{\tau}_0(X) - \tau(X)) (1 - \delta(X) / \hat{\delta}(X))`. Where the clip does not apply, this is a product of two errors, so near the true models a small error in only one of them does not bias the pseudo-outcome. The final model can still have an error of its own. Estimated :math:`\hat{e}_0` and :math:`\hat{e}_1` are in-sample for this preliminary model, and an estimated :math:`p_Z` uses all rows.
 
 **Stage 3**
 
