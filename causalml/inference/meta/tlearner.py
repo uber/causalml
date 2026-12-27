@@ -395,6 +395,7 @@ class BaseTLearner(BaseLearner):
             _classes_global = self._classes
             model_c_global = deepcopy(self.model_c)
             models_t_global = deepcopy(self.models_t)
+            bootstrap_models_global = getattr(self, "bootstrap_models_", None)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -419,6 +420,7 @@ class BaseTLearner(BaseLearner):
             self.model_c = deepcopy(model_c_global)
             self.models_c = {group: self.model_c for group in self.t_groups}
             self.models_t = deepcopy(models_t_global)
+            self.bootstrap_models_ = bootstrap_models_global
 
             return ate, ate_lower, ate_upper
 
