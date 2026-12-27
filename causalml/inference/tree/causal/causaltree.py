@@ -521,6 +521,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
     ):
         """
         Run a pool of bootstraps
+
         Args:
             X (np.ndarray):  a feature matrix
             treatment (np.ndarray): a treatment vector
