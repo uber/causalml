@@ -14,6 +14,8 @@ New Features
 
 Bug Fixes
 ~~~~~~~~~
+* ``GradientBoostedPropensityModel`` honors a custom ``early_stopping_rounds`` value
+  when ``early_stop=True`` (#1229).
 * ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
   grid when plotting partial R-squared markers (#1213).
 * ``get_std_diffs`` classifies binary covariates only once when the numeric
