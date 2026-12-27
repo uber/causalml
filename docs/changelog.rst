@@ -11,6 +11,9 @@ New Features
 ~~~~~~~~~~~~
 * Add ``causalml.inference.mediation.estimate_farma`` for natural direct and
   joint indirect effect estimates from high-dimensional proxy panels (#1141).
+* Add experimental odds-ratio and Beta-Bernoulli Thompson samplers in
+  ``causalml.optimize.bandit`` for allocating traffic across batches of a
+  randomized experiment with binary outcomes (#1058).
 
 Bug Fixes
 ~~~~~~~~~
