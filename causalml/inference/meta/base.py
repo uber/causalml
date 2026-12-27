@@ -11,10 +11,10 @@ from tqdm import tqdm
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.serialization import SerializableLearner
 from causalml.inference.meta.utils import (
+    _bootstrap_indices,
     check_p_conditions,
     filter_mask,
     filter_index,
-    n_rows,
     to_numpy,
 )
 from causalml.propensity import compute_propensity_score
@@ -34,12 +34,12 @@ def _fit_bootstrap_clone(learner_template, X, treatment, y, p, seed, bootstrap_s
         y: outcome vector
         p: propensity scores or None
         seed (int): random seed for this bootstrap iteration
-        bootstrap_size (int): number of samples to draw
+        bootstrap_size (int or None): draws per bootstrap, defaulting to the row count.
     Returns:
         A fitted clone of learner_template trained on a bootstrap sample.
     """
     rng = check_random_state(seed)
-    idxs = rng.choice(np.arange(n_rows(X)), size=bootstrap_size)
+    idxs = _bootstrap_indices(X, bootstrap_size, rng)
 
     X_b = filter_index(X, idxs)
     treatment_b = treatment[idxs]
@@ -110,7 +110,7 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
     ):
@@ -127,12 +127,12 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
     ):
         pass
 
     def bootstrap(
-        self, X, treatment, y, p=None, size=10000, rng=None, sample_weight=None
+        self, X, treatment, y, p=None, size=None, rng=None, sample_weight=None
     ):
         """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population.
 
@@ -143,7 +143,7 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             treatment (np.array): a treatment vector (numpy)
             y (np.array): an outcome vector (numpy)
             p (dict, optional): a dict of {treatment group: propensity scores (numpy)}
-            size (int, optional): number of samples to draw with replacement
+            size (int, optional): draws with replacement. None uses the number of rows in X.
             rng (np.random.Generator or np.random.RandomState, optional): random number generator for
                 deterministic resampling
             sample_weight (np.array, pd.Series, or pl.Series, optional): R-learner
@@ -152,10 +152,7 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             (numpy.ndarray): Predictions of treatment effects on the full X
                 from a model trained on the resampled subset.
         """
-        if rng is not None:
-            idxs = rng.choice(np.arange(0, n_rows(X)), size=size)
-        else:
-            idxs = np.random.choice(np.arange(0, n_rows(X)), size=size)
+        idxs = _bootstrap_indices(X, size, rng)
         X_b = filter_index(X, idxs)
 
         if p is not None:
@@ -178,7 +175,7 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
         y,
         p=None,
         n_bootstraps=200,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         random_state=None,
         n_jobs=1,
     ):
@@ -200,7 +197,8 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             y (np.array or pd.Series): an outcome vector
             p: propensity scores, passed through to fit() if provided
             n_bootstraps (int, optional): number of bootstrap iterations. Default: 200.
-            bootstrap_size (int, optional): number of samples per bootstrap. Default: 10000.
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             random_state (int, RandomState instance, or None, optional): random seed for reproducibility.
             n_jobs (int, optional): number of parallel jobs. -1 uses all cores. Default: 1.
         """

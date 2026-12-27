@@ -261,7 +261,7 @@ class BaseXLearner(BaseLearner):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
     ):
@@ -276,7 +276,8 @@ class BaseXLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
         Returns:
@@ -348,7 +349,7 @@ class BaseXLearner(BaseLearner):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         pretrain=False,
     ):
         """Estimate the Average Treatment Effect (ATE).
@@ -362,7 +363,8 @@ class BaseXLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.

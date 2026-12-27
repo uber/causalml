@@ -82,7 +82,7 @@ class BaseTLearner(BaseLearner):
         p=None,
         store_bootstraps=False,
         n_bootstraps=200,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         random_state=None,
         n_jobs=1,
     ):
@@ -101,7 +101,8 @@ class BaseTLearner(BaseLearner):
             n_bootstraps (int, optional): number of bootstrap iterations. Default: 200.
             n_jobs (int, optional): number of parallel jobs for bootstrap fitting.
                 -1 uses all available cores. Default: 1.
-            bootstrap_size (int, optional): number of samples per bootstrap. Default: 10000.
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             random_state (int, optional): random seed for reproducible bootstrap sampling.
         """
         X = collect_if_lazy(X)
@@ -259,7 +260,7 @@ class BaseTLearner(BaseLearner):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
     ):
@@ -271,7 +272,8 @@ class BaseTLearner(BaseLearner):
             y (np.array, pd.Series, or pl.Series): an outcome vector
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
         Returns:
@@ -327,7 +329,7 @@ class BaseTLearner(BaseLearner):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         pretrain=False,
     ):
         """Estimate the Average Treatment Effect (ATE).
@@ -338,7 +340,8 @@ class BaseTLearner(BaseLearner):
             y (np.array, pd.Series, or pl.Series): an outcome vector
             bootstrap_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.

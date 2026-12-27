@@ -16,6 +16,7 @@ except ValueError as exc:
 
 from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
+    _bootstrap_indices,
     check_treatment_vector,
     check_p_conditions,
     collect_if_lazy,
@@ -270,7 +271,7 @@ class BaseDRLearner(BaseLearner):
                 )
         return yhat_c, yhat_ts
 
-    def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None, seed=None):
+    def bootstrap(self, X, treatment, y, p=None, size=None, rng=None, seed=None):
         """Runs a single bootstrap with optional deterministic cross-fit seed.
 
         Args:
@@ -279,7 +280,7 @@ class BaseDRLearner(BaseLearner):
             treatment (np.array): a treatment vector (numpy)
             y (np.array): an outcome vector (numpy)
             p (dict, optional): a dict of {treatment group: propensity scores (numpy)}
-            size (int, optional): number of samples to draw with replacement
+            size (int, optional): draws with replacement. None uses the number of rows in X.
             rng (np.random.Generator, optional): random number generator for
                 deterministic resampling
             seed (int, optional): random seed for cross-fitting within the
@@ -288,10 +289,7 @@ class BaseDRLearner(BaseLearner):
             (numpy.ndarray): Predictions of treatment effects on the full X
                 from a model trained on the resampled subset.
         """
-        if rng is not None:
-            idxs = rng.choice(np.arange(0, n_rows(X)), size=size)
-        else:
-            idxs = np.random.choice(np.arange(0, n_rows(X)), size=size)
+        idxs = _bootstrap_indices(X, size, rng)
         X_b = filter_index(X, idxs)
 
         if p is not None:
@@ -361,7 +359,7 @@ class BaseDRLearner(BaseLearner):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
         seed=None,
@@ -377,7 +375,8 @@ class BaseDRLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
             seed (int): random seed for cross-fitting
@@ -461,7 +460,7 @@ class BaseDRLearner(BaseLearner):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         seed=None,
         pretrain=False,
     ):
@@ -476,7 +475,8 @@ class BaseDRLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             seed (int): random seed for cross-fitting
             pretrain (bool): whether a model has been fit, default False.
         Returns:

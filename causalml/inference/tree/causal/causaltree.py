@@ -14,7 +14,7 @@ from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.utils import check_array
 from sklearn.utils.validation import check_is_fitted
 
-from causalml.inference.meta.utils import check_treatment_vector
+from causalml.inference.meta.utils import _bootstrap_indices, check_treatment_vector
 from causalml.inference.serialization import SerializableLearner
 
 from ._tree import BaseCausalDecisionTree
@@ -374,7 +374,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         y: np.ndarray,
         return_ci: bool = False,
         n_bootstraps: int = 1000,
-        bootstrap_size: int = 10000,
+        bootstrap_size: Union[int, None] = None,
         n_jobs: int = 1,
         verbose: bool = False,
     ) -> tuple:
@@ -386,7 +386,8 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             y (np.array): an outcome vector
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             n_jobs (int): the number of jobs for bootstrap
             verbose (str): whether to output progress logs
 
@@ -514,7 +515,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         treatment: np.ndarray,
         y: np.ndarray,
         n_bootstraps: int,
-        bootstrap_size: int,
+        bootstrap_size: Union[int, None],
         n_jobs: int,
         verbose: bool,
     ):
@@ -525,7 +526,8 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             treatment (np.ndarray): a treatment vector
             y (np.ndarray): an outcome vector
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int or None): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             n_jobs (int): number of processes
             verbose (bool): whether to output progress logs
 
@@ -561,7 +563,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         X: np.ndarray,
         treatment: np.ndarray,
         y: np.ndarray,
-        sample_size: int,
+        sample_size: Union[int, None],
         seed: int,
     ) -> np.ndarray:
         """Runs a single bootstrap.
@@ -572,14 +574,14 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             X (np.ndarray): a feature matrix
             treatment (np.ndarray): a treatment vector
             y (np.ndarray): an outcome vector
-            sample_size (int): bootstrap sample size
+            sample_size (int or None): draws with replacement. None uses the number of rows in X.
             seed: (int): bootstrap seed
 
         Returns:
             (np.ndarray): bootstrap predictions
         """
         _rnd = np.random.RandomState(seed=seed)
-        idxs = _rnd.choice(np.arange(0, X.shape[0]), size=sample_size)
+        idxs = _bootstrap_indices(X, sample_size, _rnd)
         X_b, y_b, treatment_b = X[idxs], y[idxs], treatment[idxs]
         self.fit(X=X_b, treatment=treatment_b, y=y_b)
         te_b = self.predict(X=X)
