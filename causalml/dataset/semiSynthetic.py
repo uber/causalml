@@ -146,29 +146,6 @@ class SemiSynthDataGenerator:
         return ans
 
 
-def continuous_objective(x, Q, a, d):
-    """
-    Compute the continuous objective function for quadratic optimization.
-
-    Parameters:
-    -----------
-    x : np.ndarray
-        The variable vector to optimize over.
-    Q : np.ndarray
-        The quadratic coefficient matrix.
-    a : np.ndarray
-        The linear coefficient vector.
-    d : float
-        The constant term.
-
-    Returns:
-    --------
-    float
-        The value of the objective function: x^T Q x + a^T x + d
-    """
-    return np.dot(x, Q @ x) + np.dot(a, x) + d
-
-
 def deviance(y, pred):
     """
     Compute the binomial deviance loss function.
@@ -304,7 +281,7 @@ def miu_m(
     max_depth : Union[int, float], default=3
         Maximum depth of the decision trees used in this iteration.
     lambda_ : float, default=0.0
-        L2 regularization parameter for the leaf values.
+        L2 penalty on the leaf values, per row in the leaf.
     **tree_args
         Additional arguments passed to DecisionTreeRegressor.
 
@@ -344,27 +321,10 @@ def miu_m(
         # m == 1
         if real_tau is None:
             raise ValueError("For m=1 (first call to miu_m) real_tau must be supplied")
-        x0 = np.zeros(2)
         if not binary_y:
-            n0 = (w == 0).sum()
-            n1 = (w == 1).sum()
-            Q = np.array([[n0, 0], [0, n1]])
-            a = np.array(
-                [
-                    -2 * y[w == 0].sum(),
-                    -2 * y[w == 1].sum(),
-                ]
-            )
-            d = (y**2).sum()
-
-            constraints = {"type": "eq", "fun": lambda x: x[1] - x[0] - real_tau}
-            res = minimize(
-                fun=continuous_objective,
-                x0=x0,
-                args=(Q, a, d),
-                constraints=constraints,
-                method="SLSQP",
-            )
+            # Least squares fit of two constants that differ by real_tau
+            res01 = (y - real_tau * w).mean()
+            res11 = res01 + real_tau
         else:
             constraints = {
                 "type": "eq",
@@ -372,13 +332,12 @@ def miu_m(
             }
             res = minimize(
                 fun=binary_objective,
-                x0=x0,
+                x0=np.zeros(2),
                 args=(w, y),
                 constraints=constraints,
                 method="SLSQP",
             )
-
-        res01, res11 = res.x[0], res.x[1]
+            res01, res11 = res.x[0], res.x[1]
 
         def miu_01(x):
             return np.repeat(res01, len(x))
@@ -408,64 +367,36 @@ def miu_m(
         R0 = b_0m.apply(X)
         R1 = b_1m.apply(X)
         if not binary_y:
-            # Group sizes and residuals
+            # Size and residual sum of each leaf, over the rows of its own arm
             resid0 = (
-                pd.Series(resid)
-                .groupby(R0)
+                pd.Series(resid[~treat])
+                .groupby(R0[~treat])
                 .agg(["count", "sum"])
                 .reset_index()
                 .rename(columns={"index": "leaf_node"})
             )
             resid1 = (
-                pd.Series(resid)
-                .groupby(R1)
+                pd.Series(resid[treat])
+                .groupby(R1[treat])
                 .agg(["count", "sum"])
                 .reset_index()
                 .rename(columns={"index": "leaf_node"})
             )
-            num_params = len(resid0) + len(resid1)
-            Q = np.diag(
-                np.concatenate([resid0["count"].to_numpy(), resid1["count"].to_numpy()])
-                * lambda_
-            )
-            a = -2 * np.concatenate(
-                [resid0["sum"].to_numpy(), resid1["sum"].to_numpy()]
-            )
-            d = (resid**2).sum()
             if val_X is not None and val_y is not None and val_w is not None:
-                # Optionally add validation data
+                # Count the validation rows in the constraint too - this is still honest
                 X_full = pd.concat([X, val_X], ignore_index=True, axis=0)
                 R0 = b_0m.apply(X_full)
                 R1 = b_1m.apply(X_full)
-                # Making the constraint apply over the entire dataset - this is still honest
-                resid0 = (
-                    pd.Series(R0)
-                    .groupby(R0)
-                    .agg(["count"])
-                    .reset_index()
-                    .rename(columns={"index": "leaf_node"})
-                )
-                resid1 = (
-                    pd.Series(R1)
-                    .groupby(R1)
-                    .agg(["count"])
-                    .reset_index()
-                    .rename(columns={"index": "leaf_node"})
-                )
-
-            constraints = {
-                "type": "eq",
-                "fun": lambda x: np.dot(resid1["count"].to_numpy(), x[len(resid0) :])
-                - np.dot(resid0["count"].to_numpy(), x[: len(resid0)]),
-            }
-            x0 = np.zeros(num_params)
-            res = minimize(
-                continuous_objective,
-                x0,
-                args=(Q, a, d),
-                constraints=constraints,
-                method="SLSQP",
-            )
+            # Minimize sum(n * v**2 - 2 * s * v + lambda_ * n * v**2) over the leaf
+            # values v, subject to sum(c * v) = 0. c counts the rows of both arms, so
+            # the average effect does not change.
+            n = np.concatenate([resid0["count"], resid1["count"]])
+            s = np.concatenate([resid0["sum"], resid1["sum"]])
+            c0 = np.unique(R0, return_counts=True)[1]
+            c1 = np.unique(R1, return_counts=True)[1]
+            c = np.concatenate([-c0, c1])
+            v = s / (n * (1 + lambda_))
+            leaf_values = v - c / n * (c @ v) / (c @ (c / n))
         else:
             resid0 = pd.DataFrame({"leaf_node": np.unique(R0)})
             resid1 = pd.DataFrame({"leaf_node": np.unique(R1)})
@@ -477,12 +408,13 @@ def miu_m(
                 r1 = np.unique(R1)
                 ctrl_nodes = len(r0)
                 for i in range(len(x)):
-                    if i < ctrl_nodes - 1:
+                    if i < ctrl_nodes:
                         idx = (R0 == r0[i]) & (w == 0)
                     else:
                         idx = (R1 == r1[i - ctrl_nodes]) & (w == 1)
-                    pred = np.full(sum(idx), x[i])
-                    loss.append(deviance(y[idx], pred) + sum(idx) * lambda_ * x[i] ** 2)
+                    pred = y_hat[idx] + x[i]
+                    leaf_loss = deviance(y[idx], pred) + lambda_ * x[i] ** 2
+                    loss.append(idx.sum() * leaf_loss)
                 return np.array(loss).sum()
 
             if val_X is not None and val_y is not None and val_w is not None:
@@ -533,10 +465,11 @@ def miu_m(
                 constraints=constraints,
                 method="SLSQP",
             )
+            leaf_values = res.x
 
         # Assign fitted values to leaves
-        resid0["leaf_value"] = res.x[: len(resid0)]
-        resid1["leaf_value"] = res.x[len(resid0) :]
+        resid0["leaf_value"] = leaf_values[: len(resid0)]
+        resid1["leaf_value"] = leaf_values[len(resid0) :]
 
         def miu_0m(x):
             prev = miu_0_m_minus_1(x)
@@ -603,7 +536,7 @@ def miu(
     max_depth : Union[int, float], default=3
         Maximum depth of the decision trees used in each iteration.
     lambda_ : float, default=0.0
-        L2 regularization parameter for the leaf values in each iteration.
+        L2 penalty on the leaf values in each iteration, per row in the leaf.
     M : int, default=10
         Maximum number of ensemble iterations to perform.
     early_stopping_rounds : Union[int, float], default=float('inf')
