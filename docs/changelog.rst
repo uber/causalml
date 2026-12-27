@@ -47,6 +47,9 @@ Bug Fixes
 * ``auuc_score`` and ``qini_score`` with ``normalize=False`` and ``return_ci=True`` scale each
   half-sample draw back to the full sample size. The reported standard error was about half
   the true one, so the intervals were too narrow and the Qini p-value too small (#1104).
+* ``BaseDRIVLearner.estimate_ate`` with ``bootstrap_ci=True`` and several treatments returns
+  an interval for each treatment. It averaged the bootstrapped effects over all treatments,
+  so every treatment got the same interval, which could exclude its own estimate.
 * ``SemiSynthDataGenerator.fit`` no longer raises a ``TypeError`` on NumPy 2.4 and later when
   ``initial_taus`` is not given. The semi-synthetic benchmark notebook had the same
   conversion in its ATE comparison.
