@@ -333,6 +333,8 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         else:
             super().fit(X=X, y=y, sample_weight=sample_weight, check_input=check_input)
 
+        # Drop the counts of an earlier fit when they are not collected again.
+        self._groups_cnt = {}
         if self.groups_cnt:
             self._groups_cnt = self._count_groups_distribution(X=X, treatment=treatment)
         if self.node_pvalues:
