@@ -84,6 +84,14 @@ def test_fetch_ihdp_validates_its_arguments():
         fetch_ihdp(split="validation", download_if_missing=False)
 
 
+@pytest.mark.parametrize("replication", [True, False, np.bool_(True), 0.5, "1"])
+def test_fetch_ihdp_rejects_invalid_indices_before_fetching(replication, tmp_path):
+    with pytest.raises(ValueError, match="replication"):
+        fetch_ihdp(
+            replication=replication, data_home=tmp_path, download_if_missing=False
+        )
+
+
 def test_fetch_twins_mortality_matches_the_published_rate():
     """The 9999 sentinel decides whether this dataset means anything.
 

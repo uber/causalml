@@ -137,10 +137,13 @@ def fetch_ihdp(
         ``DESCR``; or the triple if ``return_X_y_t``
 
     Raises:
-        ValueError: if ``split`` is not train/test or ``replication`` is out of range
+        ValueError: if ``split`` is not train/test or ``replication`` is invalid
     """
     if split not in IHDP_URLS:
         raise ValueError(f"split must be 'train' or 'test', got {split!r}")
+    # NumPy treats boolean indices as masks, preserving the replication axis.
+    if isinstance(replication, bool) or not isinstance(replication, (int, np.integer)):
+        raise ValueError(f"replication must be an integer, got {replication!r}")
     if not 0 <= replication < IHDP_N_REPLICATIONS:
         raise ValueError(
             f"replication must be in [0, {IHDP_N_REPLICATIONS}), got {replication!r}"
