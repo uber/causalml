@@ -206,6 +206,15 @@ With ``preliminary_effect_learner``, :math:`\hat{\tau}_0(X)` is instead a model 
 
 Similar to the DR-Learner Repeat Stage 1 and Stage 2 again twice with different permutations of partitions for estimation. The final conditional LATE model is the average of the 3 conditional LATE models.
 
+**Average effect**
+
+``estimate_ate`` returns the :ref:`LATE <methodology:LATE>` of the doubly robust score :cite:`10.1111/ectj.12097`, computed with out-of-fold outcome predictions for the rows the models were fit on:
+
+.. math::
+   \hat{\theta} = \frac{\hat{E}[\hat{\psi}_Y]}{\hat{E}[\hat{\psi}_W]}, \qquad \widehat{Var}(\hat{\theta}) = \frac{\widehat{Var}(\hat{\psi}_Y - \hat{\theta} \hat{\psi}_W)}{n \, \hat{E}[\hat{\psi}_W]^2}
+
+It weights units by their compliance, so it can differ from the mean of :math:`\hat{\tau}(X)` over all units if the effect varies together with the compliance.
+
 CATE Model Evaluation
 ----------------------
 

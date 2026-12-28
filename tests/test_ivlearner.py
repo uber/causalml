@@ -117,35 +117,30 @@ def _driv_data(n=1000, p=8, sigma=1.0):
 def test_drivlearner_estimate_ate_pretrain():
     """`pretrain=True` estimates from the fitted models instead of refitting.
 
-    The propensity has to be passed: the one `fit` stored is indexed by the rows it
-    was fit on, and the standard error indexes `p` by the rows passed here, so
-    reusing it on held-out rows would silently read the wrong values.
+    The propensities have to be passed: the ones `fit` stored are indexed by the rows
+    it was fit on, and the estimate indexes them by the rows passed here, so
+    reusing them on held-out rows would silently read the wrong values.
     """
     X, assignment, treatment, y, p = _driv_data()
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
+    data["pZ"] = np.full(len(y), 0.5)
     learner = BaseDRIVLearner(
         learner=XGBRegressor(), treatment_effect_learner=LinearRegression()
     )
 
-    refit = learner.estimate_ate(
-        X=X, assignment=assignment, treatment=treatment, y=y, p=p
-    )
-    pretrained = learner.estimate_ate(
-        X=X, assignment=assignment, treatment=treatment, y=y, p=p, pretrain=True
-    )
+    refit = learner.estimate_ate(**data)
+    pretrained = learner.estimate_ate(**data, pretrain=True)
 
     assert all(np.allclose(a, b) for a, b in zip(refit, pretrained))
 
-    with pytest.raises(ValueError, match="requires p"):
-        learner.estimate_ate(
-            X=X, assignment=assignment, treatment=treatment, y=y, pretrain=True
-        )
+    for name in ("assignment", "p", "pZ"):
+        with pytest.raises(ValueError, match=f"requires {name} of the rows"):
+            learner.estimate_ate(**{**data, name: None}, pretrain=True)
 
     with pytest.raises(ValueError, match="No fitted model found"):
         BaseDRIVLearner(
             learner=XGBRegressor(), treatment_effect_learner=LinearRegression()
-        ).estimate_ate(
-            X=X, assignment=assignment, treatment=treatment, y=y, p=p, pretrain=True
-        )
+        ).estimate_ate(**data, pretrain=True)
 
 
 def _confounded_iv_data(seed, n=1500):
@@ -473,9 +468,88 @@ def test_drivlearner_ate_with_hidden_confounding(learner):
     assert se.mean() == pytest.approx(ate.std(), rel=0.35)
 
 
+def _varying_compliance_data(seed, n=1500):
+    """Units with a larger effect comply more often, so LATE is above the average effect of 1."""
+    rng = np.random.default_rng(seed)
+    X = rng.uniform(-1, 1, size=(n, 2))
+    u = rng.uniform(size=n)
+    assignment = rng.integers(0, 2, size=n)
+    compliance = 0.1 + 0.4 * (X[:, 0] + 1)
+    always = 0.1 * (1 - compliance)
+    treatment = np.where(
+        u < always, 1, np.where(u < always + compliance, assignment, 0)
+    )
+    y = X[:, 0] + (1 + X[:, 0]) * treatment + 4 * (u - 0.5) + rng.normal(size=n)
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y)
+    return dict(data, p=(always, always + compliance), pZ=np.full(n, 0.5))
+
+
+# E[(1 + x) * compliance(x)] / E[compliance(x)] for x uniform on [-1, 1]
+_VARYING_COMPLIANCE_LATE = 1 + (0.4 / 3) / 0.5
+
+
+@pytest.mark.parametrize(
+    "learner", [LinearRegression(), DecisionTreeRegressor(random_state=0)]
+)
+def test_drivlearner_ate_is_late_when_effect_varies_with_compliance(learner):
+    estimates, cate_means = [], []
+    for seed in range(60):
+        data = _varying_compliance_data(seed)
+        model = _driv_learner(learner)
+        estimates.append(model.estimate_ate(**data, seed=1))
+        cate_means.append(model.predict(data["X"]).mean())
+    ate, lb, ub = np.array(estimates)[:, :, 0].T
+
+    assert ate.mean() == pytest.approx(_VARYING_COMPLIANCE_LATE, abs=0.08)
+    assert np.mean(cate_means) == pytest.approx(1, abs=0.12)
+    se = (ub - lb) / (2 * norm.ppf(0.975))
+    assert se.mean() == pytest.approx(ate.std(), rel=0.25)
+
+
+def test_drivlearner_ate_bootstrap_interval_is_for_late():
+    n = 6000
+    data = _varying_compliance_data(RANDOM_SEED, n=n)
+    np.random.seed(RANDOM_SEED)
+    learner = _driv_learner()
+    ate, lb, ub = learner.estimate_ate(**data)
+    _, boot_lb, boot_ub = learner.estimate_ate(
+        **data, pretrain=True, bootstrap_ci=True, n_bootstraps=100, bootstrap_size=n
+    )
+    assert (boot_lb + boot_ub) / 2 == pytest.approx(ate, abs=0.05)
+    assert boot_ub - boot_lb == pytest.approx(ub - lb, rel=0.35)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_drivlearner_ate_without_covariates_is_the_wald_estimate(reverse):
+    """With constant models the score reduces to the ratio of two differences in means."""
+    X, z, w, y, p = _confounded_iv_data(RANDOM_SEED)
+    if reverse:  # the assignment makes the treatment less likely
+        z, p = 1 - z, p[::-1]
+    n, n1 = len(y), z.sum()
+    ate, lb, ub = _driv_learner(
+        DummyRegressor(strategy="constant", constant=0)
+    ).estimate_ate(X=X, assignment=z, treatment=w, y=y, p=p, pZ=np.full(n, z.mean()))
+
+    effect_w = w[z == 1].mean() - w[z == 0].mean()
+    wald = (y[z == 1].mean() - y[z == 0].mean()) / effect_w
+    assert ate[0] == pytest.approx(wald)
+    assert lb[0] < ate[0] < ub[0]
+
+    # Var(dr_y - LATE * dr_w) / (n * E[dr_w]**2), with the constant models written out
+    residual = y - wald * (w - np.where(z == 1, p[1], p[0]))
+    score = np.where(z == 1, residual * n / n1, -residual * n / (n - n1))
+    score = score - wald * (p[1] - p[0])
+    se = np.sqrt(score.var() / n) / abs(effect_w)
+    assert (ub[0] - lb[0]) / (2 * norm.ppf(0.975)) == pytest.approx(se)
+
+
 @pytest.mark.parametrize("shift", [2, 10])
 def test_drivlearner_ate_interval_with_biased_outcome_model(shift):
-    """The outcome model predicts 0 for outcomes around `shift`."""
+    """The outcome model predicts 0 for outcomes around `shift`.
+
+    `pZ` is known: the standard error does not account for estimating it, which makes
+    the estimate more precise when the outcome model is biased.
+    """
     estimates = []
     for seed in range(20):
         X, assignment, treatment, y, p = _confounded_iv_data(seed)
@@ -483,7 +557,12 @@ def test_drivlearner_ate_interval_with_biased_outcome_model(shift):
         learner = _driv_learner(DummyRegressor(strategy="constant", constant=0))
         estimates.append(
             learner.estimate_ate(
-                X=X, assignment=assignment, treatment=treatment, y=y + shift, p=p
+                X=X,
+                assignment=assignment,
+                treatment=treatment,
+                y=y + shift,
+                p=p,
+                pZ=np.full(len(y), 0.5),
             )
         )
     ate, lb, ub = np.array(estimates)[:, :, 0].T
@@ -547,11 +626,11 @@ def test_drivlearner_bootstrap_ate_interval_per_treatment():
 def test_drivlearner_pretrain_interval_unchanged_by_bootstrap():
     X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=600)
     data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
+    data["pZ"] = np.full(len(y), 0.5)
     learner = _driv_learner(DecisionTreeRegressor(random_state=0))
     before = learner.estimate_ate(**data)
     learner.estimate_ate(
         **data,
-        pZ=np.full(len(y), 0.5),
         pretrain=True,
         bootstrap_ci=True,
         n_bootstraps=2,
@@ -634,7 +713,7 @@ def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
     yhat_ts = {1: np.ones(n)}
 
     learner.fit_predict = Mock(return_value=(te, yhat_cs, yhat_ts))
-    learner.bootstrap = Mock(return_value=np.ones((n, 1)))
+    learner._bootstrap_late = Mock(return_value=np.ones(1))
 
     learner.estimate_ate(
         X=X,
@@ -649,7 +728,7 @@ def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
     )
 
     assert learner.fit_predict.call_args.kwargs["pZ"] is pZ
-    assert learner.bootstrap.call_args.args[5] is pZ
+    assert learner._bootstrap_late.call_args.args[5] is pZ
 
 
 def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
@@ -680,7 +759,7 @@ def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
     yhat_ts = {1: np.ones(n)}
 
     learner.fit_predict = Mock(return_value=(te, yhat_cs, yhat_ts))
-    learner.bootstrap = Mock(return_value=np.ones((n, 1)))
+    learner._bootstrap_late = Mock(return_value=np.ones(1))
 
     learner.estimate_ate(
         X=X,
@@ -693,7 +772,7 @@ def test_drivlearner_estimate_ate_bootstrap_uses_default_pZ():
         bootstrap_size=n,
     )
 
-    bootstrap_pZ = learner.bootstrap.call_args.args[5]
+    bootstrap_pZ = learner._bootstrap_late.call_args.args[5]
     assert np.array_equal(bootstrap_pZ, learner.propensity_assign)
 
 
