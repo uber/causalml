@@ -3,8 +3,10 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from importlib import import_module
+from sklearn.base import clone
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
 
 from causalml.inference._arg_order import shim_arg_order
@@ -268,58 +270,58 @@ class Sensitivity:
     # Unknown learner types are rejected rather than assumed compatible.
 
     def get_potential_outcome_predictions(self, X, p, treatment, y):
-        """Return separate potential-outcome predictions mu1_hat, mu0_hat.
+        """Return out-of-fold potential outcomes (mu1_hat, mu0_hat).
 
-        Only supported for S/T/DR-learner-style objects, whose
-        fit_predict(..., return_components=True) returns the fitted
-        outcome regressions (mu0_hat, mu1_hat) directly. X-learner and
-        R-learner are explicitly unsupported: X-learner's "components"
-        are two CATE estimates from its second-stage tau models, not
-        potential outcomes, and R-learner has no outcome-regression
-        decomposition to extract.
+        DR-learners reuse their fitted folds. S- and T-learners are fitted
+        on up to three folds stratified by treatment, requiring at least
+        two rows per group.
 
         Args:
             X, p, treatment, y: same as get_prediction()
         Returns:
-            (tuple of np.array): (mu1_hat, mu0_hat)
+            (tuple of np.array): treated and control predictions in input order.
         Raises:
-            NotImplementedError: if the learner does not expose
-                potential-outcome regressions via return_components.
+            NotImplementedError: if the learner does not expose potential outcomes.
+            ValueError: if the S- or T-learner cannot form two stratified folds.
         """
-        learner = self.learner
-        learner_name = type(learner).__name__
-        mro_names = {cls.__name__ for cls in type(learner).__mro__}
+        # Meta-learners import metrics, so defer these imports.
+        from causalml.inference.meta import BaseDRLearner, BaseSLearner, BaseTLearner
+        from causalml.inference.meta.utils import filter_index
 
-        if not (
-            "BaseSLearner" in mro_names
-            or "BaseTLearner" in mro_names
-            or "BaseDRLearner" in mro_names
-        ):
+        learner = self.learner
+        if isinstance(learner, BaseDRLearner):
+            learner.fit(X=X, p=p, treatment=treatment, y=y)
+            mu0, mu1_by_group = learner._out_of_fold_outcomes(X)
+            return mu1_by_group[learner.t_groups[0]], mu0
+
+        if not isinstance(learner, (BaseSLearner, BaseTLearner)):
             raise NotImplementedError(
                 "SensitivityMSM does not support {} yet: it needs potential-"
                 "outcome regressions (mu0_hat, mu1_hat), which this learner's "
                 "return_components does not expose. Use an S-learner, "
-                "T-learner, or DR-learner instead.".format(learner_name)
+                "T-learner, or DR-learner instead.".format(type(learner).__name__)
             )
 
-        try:
-            _, yhat_cs, yhat_ts = learner.fit_predict(
-                X=X, p=p, treatment=treatment, y=y, return_components=True
+        treatment, y = np.asarray(treatment), np.asarray(y)
+        _, counts = np.unique(treatment, return_counts=True)
+        if len(counts) != 2 or counts.min() < 2:
+            raise ValueError(
+                "Cross-fitting requires at least two rows each for treatment and control."
             )
-        except TypeError:
-            try:
-                _, yhat_cs, yhat_ts = learner.fit_predict(
-                    X=X, treatment=treatment, y=y, return_components=True
-                )
-            except TypeError:
-                raise NotImplementedError(
-                    "SensitivityMSM could not extract potential-outcome "
-                    "predictions from {}: fit_predict() does not support "
-                    "return_components=True.".format(learner_name)
-                )
-        # yhat_cs/yhat_ts are dicts keyed by treatment group; binary case → one group
-        group = list(yhat_cs.keys())[0]
-        return yhat_ts[group], yhat_cs[group]
+        cv = StratifiedKFold(
+            n_splits=min(3, counts.min()), shuffle=True, random_state=42
+        )
+        mu0, mu1 = np.empty(len(y)), np.empty(len(y))
+        for train, test in cv.split(X, treatment):
+            model = clone(learner)
+            model.fit(X=filter_index(X, train), treatment=treatment[train], y=y[train])
+            _, controls, treated = model.predict(
+                X=filter_index(X, test), return_components=True
+            )
+            group = model.t_groups[0]
+            mu0[test] = controls[group]
+            mu1[test] = treated[group]
+        return mu1, mu0
 
     def summary(self, method):
         """Summary report
@@ -741,9 +743,8 @@ class SensitivityMSM(Sensitivity):
         tooling, not a license for observational causal inference; see
         causalml's HTE-for-experiments framing (issue #725).
 
-        Supported learners: S-learner, T-learner, DR-learner (any learner
-        whose fit_predict(return_components=True) returns potential-outcome
-        regressions mu0_hat, mu1_hat). X-learner and R-learner are not yet
+        Supported learners: S-learner, T-learner, DR-learner. Bounds use
+        out-of-fold outcome predictions. X-learner and R-learner are not yet
         supported and will raise NotImplementedError.
     """
 
@@ -827,7 +828,7 @@ class SensitivityMSM(Sensitivity):
         control_name = getattr(self.learner, "control_name", 0)
         t = self._treatment_indicator(treatment_raw, control_name)
 
-        # Fit once — mu1_hat/mu0_hat don't depend on gamma.
+        # Cross-fit once — mu1_hat/mu0_hat don't depend on gamma.
         mu1_hat, mu0_hat = self.get_potential_outcome_predictions(
             X=X, p=p, treatment=treatment_raw, y=y
         )
