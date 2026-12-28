@@ -66,6 +66,21 @@ def test_mape_ignores_zero_targets_but_keeps_the_rest():
     assert isclose(mape(y, p), 0.1125)
 
 
+def test_mape_keeps_minimum_signed_target():
+    y = np.array([-128, 1], dtype=np.int8)
+    p = np.array([0, 1], dtype=np.int8)
+    assert isclose(mape(y, p), 0.5)
+
+
+@pytest.mark.parametrize(
+    "target, prediction, expected", [(0, 1, 2.0), (200, 56, 1.125)]
+)
+def test_smape_unsigned_inputs(target, prediction, expected):
+    y = np.array([target], dtype=np.uint8)
+    p = np.array([prediction], dtype=np.uint8)
+    assert isclose(smape(y, p), expected)
+
+
 def test_smape_is_zero_when_target_and_prediction_are_both_zero():
     y = np.zeros(100)
     p = np.zeros(100)
