@@ -8,6 +8,7 @@ from scipy import stats
 from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
 from causalml.propensity import compute_propensity_score, compute_r_residuals
+from causalml.propensity import _validate_clip_bounds
 
 logger = logging.getLogger("causalml")
 
@@ -107,7 +108,8 @@ def compute_dr_pseudo_outcomes(
             in the treatment group
         n_folds (int, optional): number of cross-fitting folds. Default 5.
         p_clip_bounds (tuple, optional): lower and upper bounds for clipping
-            propensity scores before they're used as AIPW weights. The default
+            propensity scores before they're used as AIPW weights. Must satisfy
+            ``0 < lower < upper < 1``. The default
             ``ElasticNetPropensityModel`` clips to ``(1e-3, 1 - 1e-3)`` internally
             for numerical stability of the model itself, but that's too permissive
             once the score is *inverted* here: a handful of near-boundary,
@@ -126,6 +128,7 @@ def compute_dr_pseudo_outcomes(
     Returns:
         (numpy.ndarray): the cross-fitted DR pseudo-outcomes, one per row of ``X``
     """
+    p_clip_bounds = _validate_clip_bounds(p_clip_bounds)
     _control_outcome_learner, _treatment_outcome_learner = _resolve_outcome_learners(
         learner, control_outcome_learner, treatment_outcome_learner
     )
@@ -178,7 +181,7 @@ def compute_dr_pseudo_outcomes(
         # Trim regardless of source (estimated or user-supplied): see the
         # p_clip_bounds docstring above for why this is tighter than the
         # propensity model's own internal clipping.
-        p_test = np.clip(p_test, p_clip_bounds[0], p_clip_bounds[1])
+        p_test = np.clip(p_test, *p_clip_bounds)
 
         y_test = y[test_idx]
         mu_w_pred = np.where(w_test == 1, mu_t_pred, mu_c_pred)
@@ -349,7 +352,8 @@ def dr_score(
             estimation. Default 5
         p_clip_bounds (tuple, optional): bounds for clipping propensity scores
             used as AIPW weights when pseudo-outcomes are computed internally.
-            See ``compute_dr_pseudo_outcomes()`` for why this is tighter than a
+            Must satisfy ``0 < lower < upper < 1``. See
+            ``compute_dr_pseudo_outcomes()`` for why this is tighter than a
             propensity model's own internal clipping. Ignored if
             ``pseudo_outcome_col`` is provided. Default (0.02, 0.98)
         return_ci (bool, optional): whether to return bootstrap confidence
