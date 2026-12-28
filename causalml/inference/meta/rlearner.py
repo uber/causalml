@@ -146,6 +146,9 @@ class BaseRLearner(BaseLearner):
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+            # Propensity models and scores from an earlier fit belong to other data.
+            self.propensity_model = None
+            self.propensity = {}
 
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 
@@ -246,7 +249,7 @@ class BaseRLearner(BaseLearner):
             return te
 
         if p is None:
-            if not hasattr(self, "propensity_model"):
+            if getattr(self, "propensity_model", None) is None:
                 raise ValueError(
                     "No propensity model is available. Please provide `p` or fit the learner with p=None."
                 )
@@ -344,6 +347,8 @@ class BaseRLearner(BaseLearner):
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
             vars_c_global, vars_t_global = self.vars_c, self.vars_t
+            propensity_global = getattr(self, "propensity", {})
+            propensity_model_global = getattr(self, "propensity_model", None)
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -376,6 +381,8 @@ class BaseRLearner(BaseLearner):
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
             self.vars_c, self.vars_t = vars_c_global, vars_t_global
+            self.propensity = propensity_global
+            self.propensity_model = propensity_model_global
 
             return (te, te_lower, te_upper)
 
@@ -471,6 +478,13 @@ class BaseRLearner(BaseLearner):
             model_mu_global = deepcopy(self.model_mu)
             models_tau_global = deepcopy(self.models_tau)
             vars_c_global, vars_t_global = self.vars_c, self.vars_t
+            propensity_global = getattr(self, "propensity", {})
+            propensity_model_global = getattr(self, "propensity_model", None)
+
+            if p is None and not propensity_global:
+                raise ValueError(
+                    "No propensity score is available. Please provide `p` or fit the learner with p=None."
+                )
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -504,6 +518,8 @@ class BaseRLearner(BaseLearner):
             self.model_mu = deepcopy(model_mu_global)
             self.models_tau = deepcopy(models_tau_global)
             self.vars_c, self.vars_t = vars_c_global, vars_t_global
+            self.propensity = propensity_global
+            self.propensity_model = propensity_model_global
             return ate, ate_lower, ate_upper
 
 
@@ -614,6 +630,9 @@ class BaseRClassifier(BaseRLearner):
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+            # Propensity models and scores from an earlier fit belong to other data.
+            self.propensity_model = None
+            self.propensity = {}
 
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 
@@ -691,7 +710,7 @@ class BaseRClassifier(BaseRLearner):
             return te
 
         if p is None:
-            if not hasattr(self, "propensity_model"):
+            if getattr(self, "propensity_model", None) is None:
                 raise ValueError(
                     "No propensity model is available. Please provide `p` or fit the learner with p=None."
                 )
@@ -815,6 +834,9 @@ class XGBRRegressor(BaseRRegressor):
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+            # Propensity models and scores from an earlier fit belong to other data.
+            self.propensity_model = None
+            self.propensity = {}
 
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 

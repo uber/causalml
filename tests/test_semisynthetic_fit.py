@@ -1,0 +1,101 @@
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.special import expit
+
+from causalml.dataset.semiSynthetic import SemiSynthDataGenerator, miu_m
+
+from .const import RANDOM_SEED
+
+
+def test_semi_synth_fit_estimates_the_initial_taus():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = pd.DataFrame(rng.uniform(size=(200, 2)), columns=["a", "b"])
+    w = pd.Series(rng.integers(0, 2, 200), name="w")
+    y = X["a"] + w + rng.normal(size=200)
+
+    generator = SemiSynthDataGenerator(
+        Q=2, B=1, M=2, maxdepths=[1], lambdas=[1.0], n_jobs=1
+    )
+    generator.fit(X, w, y)
+
+    datasets = generator.generate(K=1)
+    assert len(datasets) == 2
+    for tau, (data,) in zip(generator.taus, datasets):
+        np.testing.assert_allclose(data["tau_i"].mean(), tau, atol=0.05)
+
+
+def _two_segment_trial(rows, ones):
+    """Return X, w and a 0/1 outcome with these counts, by arm (row) and segment."""
+    w, segment = np.repeat([[0, 0, 1, 1], [0, 1, 0, 1]], np.ravel(rows), axis=1)
+    y = np.concatenate([np.arange(n) < k for n, k in zip(np.ravel(rows), ones.flat)])
+    return pd.DataFrame({"segment": segment}), pd.Series(w), pd.Series(y.astype(int))
+
+
+def test_first_model_is_the_least_squares_fit_for_large_outcomes():
+    X, w, y = _two_segment_trial(np.full((2, 2), 300), np.array([[60, 120], [60, 240]]))
+    y, effect = 1e6 * (y + 10), 1e5
+    control, treated = miu_m(y, w, X, real_tau=effect)
+    np.testing.assert_allclose(control(X), np.mean(y - effect * w))
+    np.testing.assert_allclose(treated(X), np.mean(y - effect * w) + effect)
+
+
+@pytest.mark.parametrize("with_validation_data", [False, True])
+@pytest.mark.parametrize("lambda_", [0.0, 1.0])
+@pytest.mark.parametrize("binary", [True, False])
+def test_leaf_values_minimize_the_penalized_loss(binary, lambda_, with_validation_data):
+    # Only 9% of the rows are treated, and 1% to 10% of the outcomes are 1.
+    rows = np.array([[1500, 500], [120, 80]])
+    totals = np.array([[15, 15], [3, 8]])
+    X, w, y = _two_segment_trial(rows, totals)
+    constraint_rows = rows.sum(axis=0)
+    validation_data = {}
+    if with_validation_data:
+        validation_data = {"val_X": X[:400], "val_w": w[:400], "val_y": y[:400]}
+        constraint_rows = constraint_rows + [400, 0]
+    if binary:
+        mean, slope = expit, lambda pred: expit(pred) * expit(-pred)
+    else:
+        y, totals = 50 * y, 50 * totals
+        mean, slope = np.asarray, np.ones_like
+
+    def predict(model):
+        return np.array([model[arm](X.drop_duplicates()) for arm in (0, 1)])
+
+    def average_effect(pred):
+        return np.average(mean(pred[1]) - mean(pred[0]), weights=constraint_rows)
+
+    first = miu_m(y, w, X, real_tau=0.03)
+    second = miu_m(
+        y, w, X, miu_m_minus_1=first, max_depth=1, lambda_=lambda_, **validation_data
+    )
+    pred = predict(second)
+    leaf_values = pred - predict(first)
+
+    assert average_effect(pred) == pytest.approx(
+        average_effect(predict(first)), abs=1e-6
+    )
+    # Lagrange condition for the lowest loss with that effect held fixed: for every leaf
+    # value, the slope of the loss (over the rows of the leaf's own arm) is the same
+    # multiple of the slope of the average effect.
+    loss_slope = rows * (mean(pred) + lambda_ * leaf_values) - totals
+    constraint_slope = constraint_rows * np.array([[-1], [1]]) * slope(pred)
+    multiple = loss_slope / constraint_slope
+    np.testing.assert_allclose(multiple, multiple[0, 0], atol=1e-3)
+
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_semi_synth_data_keep_the_segment_effects(binary):
+    # The treatment does nothing in segment 0 and raises the rate by 0.4 in segment 1.
+    X, w, y = _two_segment_trial(np.full((2, 2), 300), np.array([[60, 120], [60, 240]]))
+    scale = 1 if binary else 10
+    y = scale * y
+
+    generator = SemiSynthDataGenerator(
+        Q=1, B=3, M=5, maxdepths=[1], lambdas=[0.1], n_jobs=1
+    )
+    generator.fit(X, w, y, initial_taus=[y[w == 1].mean() - y[w == 0].mean()])
+    ((data,),) = generator.generate(K=1)
+
+    effects = data.groupby("segment")["tau_i"].mean()
+    np.testing.assert_allclose(effects / scale, [0, 0.4], atol=0.05)

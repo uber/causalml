@@ -105,3 +105,59 @@ def test_get_treatment_costs_column_order_matches_conditions():
 
     expected = np.array([100.0 - costs[group] for group in treatment])
     np.testing.assert_allclose(np.asarray(actual_value), expected)
+
+
+def test_counterfactual_value_estimator_accepts_pandas_series():
+    # y_proba and value are often columns of a DataFrame. They must give the
+    # same result as the equivalent NumPy arrays, whatever their index.
+    treatment = pd.Series(["control", "treatment1", "treatment2", "control"])
+    conditions = ["control", "treatment1", "treatment2"]
+    y_proba = np.array([0.2, 0.5, 0.4, 0.3])
+    cate = np.array([[0.1, -0.05], [0.0, 0.2], [0.3, 0.1], [-0.1, -0.2]])
+    value = np.array([10.0, 20.0, 5.0, 8.0])
+    conversion_cost = np.tile([0.0, 1.0, 2.0], (4, 1))
+    impression_cost = np.tile([0.0, 0.1, 0.2], (4, 1))
+
+    def estimate(y_proba, value):
+        cve = CounterfactualValueEstimator(
+            treatment=treatment,
+            control_name="control",
+            treatment_names=conditions[1:],
+            y_proba=y_proba,
+            cate=cate,
+            value=value,
+            conversion_cost=conversion_cost,
+            impression_cost=impression_cost,
+        )
+        return cve.predict_best(), cve.predict_counterfactuals()
+
+    expected_best, expected_values = estimate(y_proba, value)
+    index = [10, 11, 12, 13]
+    best, values = estimate(
+        pd.Series(y_proba, index=index), pd.Series(value, index=index)
+    )
+
+    np.testing.assert_array_equal(best, expected_best)
+    np.testing.assert_allclose(values, expected_values)
+
+
+def test_counterfactual_value_estimator_keeps_masked_arrays():
+    # Only pandas Series are converted: a masked value array keeps its mask.
+    treatment = pd.Series(["control", "treatment1", "treatment2", "control"])
+    value = np.ma.masked_array([10.0, 20.0, 5.0, 8.0], mask=[True, False, False, False])
+    cve = CounterfactualValueEstimator(
+        treatment=treatment,
+        control_name="control",
+        treatment_names=["treatment1", "treatment2"],
+        y_proba=np.array([0.2, 0.5, 0.4, 0.3]),
+        cate=np.array([[0.1, -0.05], [0.0, 0.2], [0.3, 0.1], [-0.1, -0.2]]),
+        value=value,
+        conversion_cost=np.tile([0.0, 1.0, 2.0], (4, 1)),
+        impression_cost=np.tile([0.0, 0.1, 0.2], (4, 1)),
+    )
+
+    best = cve.predict_best()
+    values = cve.predict_counterfactuals()
+
+    assert np.ma.getmaskarray(values)[0].all()
+    np.testing.assert_array_equal(best, [0, 2, 1, 0])

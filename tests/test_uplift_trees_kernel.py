@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from joblib import effective_n_jobs, parallel_backend
-from numpy.testing import assert_array_almost_equal
+from numpy.testing import assert_array_almost_equal, assert_array_equal
 from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
@@ -590,24 +590,27 @@ def test_kernel_uplift_forest_honest_halves_share_no_row(
     monkeypatch.setattr(
         _KernelUpliftTreeClassifier, "_honest_reestimate", record_reestimate
     )
-    forest = _KernelUpliftRandomForestClassifier(
+    params = dict(
         control_name=CONTROL_NAME,
-        n_estimators=5,
-        criterion=criterion,
+        evaluationFunction=criterion,
         honesty=honesty,
         min_samples_leaf=20,
         random_state=RANDOM_SEED,
-    ).fit(X=X, treatment=treatment, y=y)
+    )
+    forest = UpliftRandomForestClassifier(n_estimators=5, **params)
+    for model in (forest, UpliftTreeClassifier(**params)):
+        model.fit(X=X, treatment=treatment, y=y)
+        assert model.honesty is honesty  # IDDP does not change it (#1199)
 
-    assert len(structure) == len(estimation) == 5
+    assert len(structure) == len(estimation) == 6
     for halves in zip(structure, estimation):
         assert np.intersect1d(*halves).size == 0
         np.testing.assert_array_equal(np.sort(np.concatenate(halves)), row_ids)
-    assert len({np.sort(rows).tobytes() for rows in estimation}) == 5
+    assert len({np.sort(rows).tobytes() for rows in estimation}) == 6
 
     # A shuffle before the split would repeat its permutation, as both use one seed.
     clone(forest.estimators_[0]).fit(X=X, treatment=treatment, y=y)
-    np.testing.assert_array_equal(structure[0], structure[5])
+    np.testing.assert_array_equal(structure[0], structure[6])
 
 
 def test_kernel_uplift_honest_reestimate_group_without_rows():
@@ -624,6 +627,166 @@ def test_kernel_uplift_honest_reestimate_group_without_rows():
     is_leaf = tree.tree_.children_left == -1
     assert (tree.tree_.value[is_leaf, 1, 0] == 0.0).all()
     assert (tree.tree_.value[is_leaf, 0, 0] > 0.0).all()
+
+
+def _rare_group_data(n=4000, seed=RANDOM_SEED):
+    """Data with 2% treated rows, so small honest leaves often have none to estimate."""
+    rng = np.random.RandomState(seed)
+    X = rng.uniform(size=(n, 5))
+    treated = rng.rand(n) < 0.02
+    y = (rng.rand(n) < 0.2 + 0.3 * X[:, 0] + 0.2 * treated).astype(int)
+    return X, np.where(treated, "treatment1", CONTROL_NAME), y
+
+
+SMALL_HONEST_LEAVES = dict(
+    control_name=CONTROL_NAME,
+    honesty=True,
+    max_depth=6,
+    min_samples_leaf=20,
+    min_samples_treatment=1,
+    random_state=RANDOM_SEED,
+)
+
+
+@pytest.mark.parametrize(
+    "missing, by_weight, n_nodes",
+    [("leaf", False, 5), ("leaf", True, 5), ("everywhere", False, 7)],
+)
+def test_kernel_uplift_prune_unestimated_leaves(missing, by_weight, n_nodes):
+    """Only the split above a leaf without treated estimation rows is undone.
+
+    Rows with zero weight do not count. A group without any estimation rows is
+    ignored, since pruning cannot provide its rate.
+    """
+    X, treatment, y = _make_binary_feature_data()
+    tree = _KernelUpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=2, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    grown, gains = tree.tree_, tree._node_split_gains
+    assert grown.node_count == 7  # nodes 5 and 6 are the leaves below node 4
+
+    y_2dim = _group_outcome_matrix(tree, treatment, y.astype(np.float64))
+    dropped = treatment != CONTROL_NAME
+    if missing == "leaf":
+        dropped &= grown.apply(X) == 6
+    sample_weight = None
+    if by_weight:
+        sample_weight = np.where(dropped, 0.0, 1.0)
+    else:
+        y_2dim[dropped, 1] = np.nan
+    tree._prune_unestimated_leaves(X, y_2dim, sample_weight=sample_weight)
+
+    assert tree.tree_.node_count == n_nodes
+    np.testing.assert_array_equal(tree.tree_.threshold[:4], grown.threshold[:4])
+    np.testing.assert_array_equal(tree._node_split_gains[:4], gains[:4])
+    assert (tree.tree_.children_left[4] == -1) == (n_nodes == 5)
+
+
+@pytest.mark.parametrize("case", ["plain", "sample_weight", "nan", "prune_fraction"])
+def test_uplift_tree_honesty_prune_leaves(monkeypatch, case):
+    """With the option, every leaf has estimation rows for every group (#1206)."""
+    X, treatment, y = _rare_group_data()
+    params, sample_weight = dict(SMALL_HONEST_LEAVES), None
+    if case == "sample_weight":
+        rng = np.random.RandomState(RANDOM_SEED)
+        sample_weight = rng.randint(0, 3, size=len(y)).astype(np.float64)
+    elif case == "nan":
+        X = _inject_nan(X, cols=range(X.shape[1]))
+    elif case == "prune_fraction":
+        params["prune_fraction"] = 0.3
+
+    estimation = []
+    reestimate = _KernelUpliftTreeClassifier._honest_reestimate
+
+    def record_reestimate(self, X_est, y_est, sample_weight=None):
+        estimation.append((X_est, y_est, sample_weight))
+        return reestimate(self, X_est, y_est, sample_weight=sample_weight)
+
+    monkeypatch.setattr(
+        _KernelUpliftTreeClassifier, "_honest_reestimate", record_reestimate
+    )
+
+    n_incomplete, n_before_pruning = [], []
+    for honesty_prune_leaves in (False, True):
+        tree = UpliftTreeClassifier(honesty_prune_leaves=honesty_prune_leaves, **params)
+        tree.fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
+        X_est, y_est, weight = estimation.pop()
+        counted = ~np.isnan(y_est)
+        if weight is not None:
+            counted &= weight[:, None] > 0
+        leaf_ids = tree.tree_.apply(X_est)
+        leaves = np.flatnonzero(tree.tree_.children_left == -1)
+        complete = [counted[leaf_ids == leaf].any(axis=0).all() for leaf in leaves]
+        n_incomplete.append(complete.count(False))
+        n_before_pruning.append(getattr(tree, "n_nodes_before_pruning_", None))
+
+    if case == "prune_fraction":
+        # The validation pruning comes second, so it starts from a smaller tree.
+        assert n_before_pruning[1] < n_before_pruning[0]
+    else:
+        assert n_incomplete[0] > 0
+    assert n_incomplete[1] == 0
+    # The new leaves hold rates of the estimation rows: estimating again changes nothing.
+    value = tree.tree_.value.copy()
+    tree._honest_reestimate(X_est, y_est, sample_weight=weight)
+    np.testing.assert_array_equal(tree.tree_.value, value)
+    assert len(tree._node_group_counts) == tree.tree_.node_count
+    assert len(tree._node_split_gains) == tree.tree_.node_count
+
+
+def test_uplift_tree_honesty_prune_leaves_without_splits():
+    """A tree that is a single leaf stays as it is."""
+    X, treatment, y = _rare_group_data(n=1000)
+    params = dict(SMALL_HONEST_LEAVES, min_samples_leaf=len(y))
+    expected = UpliftTreeClassifier(**params).fit(X=X, treatment=treatment, y=y)
+    tree = UpliftTreeClassifier(honesty_prune_leaves=True, **params)
+    tree.fit(X=X, treatment=treatment, y=y)
+
+    assert tree.tree_.node_count == 1
+    np.testing.assert_array_equal(tree.predict(X), expected.predict(X))
+
+
+def test_uplift_tree_honesty_prune_leaves_refit():
+    """A second fit gives the same tree as a new estimator."""
+    refitted = UpliftTreeClassifier(honesty_prune_leaves=True, **SMALL_HONEST_LEAVES)
+    for n, seed in ((1000, 1), (4000, 2)):
+        X, treatment, y = _rare_group_data(n=n, seed=seed)
+        refitted.fit(X=X, treatment=treatment, y=y)
+    fresh = clone(refitted).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(refitted.predict(X), fresh.predict(X))
+    np.testing.assert_array_equal(refitted._node_group_counts, fresh._node_group_counts)
+
+
+def test_uplift_forest_honesty_prune_leaves():
+    """Leaves without treated estimation rows no longer pull the rate down (#1206)."""
+    X, treatment, y = _rare_group_data()
+    y[treatment != CONTROL_NAME] = 1  # every treated row responds
+    forest = UpliftRandomForestClassifier(n_estimators=10, **SMALL_HONEST_LEAVES)
+    forest.fit(X=X, treatment=treatment, y=y)
+    assert forest.predict(X, full_output=True)["treatment1"].min() < 0.9
+
+    forest.set_params(honesty_prune_leaves=True).fit(X=X, treatment=treatment, y=y)
+    assert (forest.predict(X, full_output=True)["treatment1"] == 1.0).all()
+
+
+@pytest.mark.parametrize("cls", [UpliftTreeClassifier, UpliftRandomForestClassifier])
+def test_uplift_honesty_prune_leaves_saved_before(cls):
+    """Models saved before the option existed can be cloned and refitted with it."""
+    X, treatment, y = _rare_group_data(n=1000)
+    model = cls(**SMALL_HONEST_LEAVES)
+    assert model.honesty_prune_leaves is False
+    del model.__dict__["honesty_prune_leaves"]
+    if cls is UpliftRandomForestClassifier:
+        del model.estimator.__dict__["honesty_prune_leaves"]
+        model.estimator_params = tuple(
+            name for name in model.estimator_params if name != "honesty_prune_leaves"
+        )
+    assert clone(model).honesty_prune_leaves is False
+
+    model.set_params(honesty_prune_leaves=True).fit(X=X, treatment=treatment, y=y)
+    assert clone(model).honesty_prune_leaves is True
+    assert all(t.honesty_prune_leaves for t in getattr(model, "uplift_forest", [model]))
 
 
 def test_kernel_uplift_forest_full_output():
@@ -658,6 +821,24 @@ def test_kernel_uplift_forest_full_output():
     assert_array_almost_equal(
         delta, full[[f"delta_{g}" for g in model.classes_[1:]]].values
     )
+
+
+def test_uplift_forest_delta_independent_of_recommendation_column_name():
+    X = np.arange(600).reshape(-1, 1)
+    y = np.tile([0, 1, 0, 0], 150)
+
+    def predict_for(label):
+        forest = UpliftRandomForestClassifier(
+            control_name="control", n_estimators=3, random_state=42
+        )
+        forest.fit(X, treatment=np.tile(["control", label], 300), y=y)
+        return forest.predict(X), forest.predict(X, full_output=True)
+
+    expected, _ = predict_for("test")
+    actual, full = predict_for("recommended_treatment")
+    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(full["delta_recommended_treatment"], expected[:, 0])
+    np.testing.assert_allclose(full["max_delta"], expected[:, 0])
 
 
 def test_kernel_uplift_forest_feature_importances():
@@ -886,6 +1067,31 @@ def test_kernel_uplift_init_stores_args_verbatim():
         assert params[name] == value
 
 
+@pytest.mark.parametrize("old, new", [("KL", "IDDP"), ("IDDP", "KL"), ("KL", "DDP")])
+@pytest.mark.parametrize(
+    "uplift_class", [UpliftTreeClassifier, UpliftRandomForestClassifier]
+)
+def test_uplift_set_params_evaluation_function(uplift_class, old, new):
+    """``clone`` and ``fit`` follow ``set_params(evaluationFunction=...)`` (#1199)."""
+    X, treatment, y = _make_binary_feature_data()
+    params = dict(control_name=CONTROL_NAME, random_state=RANDOM_SEED)
+
+    def fit_predict(model):
+        return model.fit(X=X, treatment=treatment, y=y).predict(X)
+
+    pred_new = fit_predict(uplift_class(evaluationFunction=new, **params))
+    model = uplift_class(evaluationFunction=old, **params)
+    pred_old = fit_predict(model)
+    assert not np.array_equal(pred_old, pred_new)
+
+    model.set_params(evaluationFunction=new)
+    assert clone(model).get_params() == model.get_params()
+    np.testing.assert_array_equal(fit_predict(model), pred_new)
+
+    model.evaluationFunction = old  # a plain assignment works too
+    np.testing.assert_array_equal(fit_predict(model), pred_old)
+
+
 # ---------------------------------------------------------------------------
 # Native missing-value (NaN) support (prerequisite for issue #955)
 #
@@ -938,6 +1144,36 @@ def test_kernel_uplift_fit_predict_with_nan(criterion):
     assert est.tree_.max_depth >= 1
 
 
+@pytest.mark.parametrize("rule", ["maxAbsDiff", "bestUplift"])
+def test_uplift_tree_prune_with_nan(rule):
+    """Pruning accepts NaNs in X, standalone and through ``prune_fraction``."""
+    X, treatment, y = _make_binary_feature_data(
+        n_samples=3000, n_features=6, seed=RANDOM_SEED
+    )
+    Xn = _inject_nan(X, cols=(0, 2, 4), frac=0.15)
+    params = dict(
+        control_name=CONTROL_NAME,
+        max_depth=6,
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    )
+
+    tree = UpliftTreeClassifier(**params)
+    tree.fit(X=Xn[:2000], treatment=treatment[:2000], y=y[:2000])
+    n_nodes = tree.tree_.node_count
+    # The validation rows follow the same path as in predict, NaN or not.
+    tree.prune(
+        X=Xn[2000:], treatment=treatment[2000:], y=y[2000:], minGain=0.01, rule=rule
+    )
+    assert 1 < tree.tree_.node_count < n_nodes
+    assert np.isfinite(tree.predict(Xn)).all()
+
+    tree = UpliftTreeClassifier(prune_fraction=0.3, prune_rule=rule, **params)
+    tree.fit(X=Xn, treatment=treatment, y=y)
+    assert tree.tree_.node_count <= tree.n_nodes_before_pruning_
+    assert np.isfinite(tree.predict(Xn)).all()
+
+
 def test_kernel_uplift_all_nan_column_and_row():
     """An entirely-missing feature and an all-NaN prediction row are handled."""
     X, treatment, y = _make_binary_feature_data(
@@ -952,6 +1188,35 @@ def test_kernel_uplift_all_nan_column_and_row():
     proba = est.predict_proba_by_group(all_nan)
     assert proba.shape == (1, 2)
     assert np.isfinite(proba).all()
+
+
+def test_uplift_tree_leaf_rates_match_rows_with_nan():
+    """Leaf rates come from the rows that ``predict`` sends to the leaf (#1209).
+
+    A row with NaN and one without could be swapped if another feature was searched
+    after the split feature. The seed sets that order, so several seeds are tried. The
+    data are adapted from scikit-learn's test for the same bug
+    (scikit-learn/scikit-learn#32351).
+    """
+    missing = [[np.nan, 1], [np.nan, 2], [np.nan, 1], [np.nan, 2]]
+    observed = [[1, 1], [2, 2], [3, 1], [4, 2]]
+    X = np.array((missing + observed) * 2)
+    treatment = np.repeat([CONTROL_NAME, "treatment1"], 8)
+    # Only treated rows with a missing value respond.
+    y = ((treatment == "treatment1") & np.isnan(X[:, 0])).astype(int)
+
+    for seed in range(20):
+        tree = UpliftTreeClassifier(
+            control_name=CONTROL_NAME,
+            evaluationFunction="ED",
+            max_depth=1,
+            min_samples_leaf=1,
+            min_samples_treatment=1,
+            n_reg=0,
+            random_state=seed,
+        ).fit(X=X, treatment=treatment, y=y)
+        rates = tree.predict(np.array([[1, 1], [np.nan, 1]]))
+        np.testing.assert_array_equal(rates, [[0, 0], [0, 1]])
 
 
 def test_kernel_uplift_learns_missing_routing():
@@ -990,6 +1255,28 @@ def test_kernel_uplift_learns_missing_routing():
     assert uplift_missing - uplift_observed > 0.25
 
 
+@pytest.mark.parametrize("nan_like", [0, 1])
+def test_uplift_tree_group_counts_follow_missing_routing(nan_like):
+    """``fit`` and ``fill`` count NaN rows in the leaf ``apply`` returns (#1207)."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = np.tile([0, np.nan, 1], 1000).reshape(-1, 1)
+    treatment = rng.choice([CONTROL_NAME, "treatment1"], size=3000)
+    # Rows with NaN behave like rows with 0 (NaN goes left) or with 1 (NaN goes right).
+    leaves = 1 + np.nan_to_num(X[:, 0], nan=nan_like)
+    lift = 0.5 * ((leaves == 1) & (treatment == "treatment1"))
+    y = (rng.rand(3000) < 0.2 + lift).astype(int)
+
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, max_depth=1, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    assert_array_equal(tree.apply(X), leaves)
+    assert_array_equal(tree._node_group_counts[1:], pd.crosstab(leaves, treatment))
+
+    tree.fill(X=X[:900], treatment=treatment[:900], y=y[:900])
+    counts = pd.crosstab(leaves[:900], treatment[:900])
+    assert_array_equal(tree._node_group_counts[1:], counts)
+
+
 def test_kernel_uplift_rejects_inf():
     """Non-NaN, non-finite values (inf) are still rejected."""
     X, treatment, y = _make_binary_feature_data(n_samples=500, seed=RANDOM_SEED)
@@ -1019,6 +1306,25 @@ def test_kernel_uplift_forest_with_nan():
     delta = model.predict(Xn)
     assert delta.shape == (len(Xn), 1)
     assert np.isfinite(delta).all()
+
+
+def test_uplift_tree_finds_every_feature_with_nan():
+    """One row with NaN in every feature is enough to find NaN in all of them (#1211).
+
+    Only the first feature of the row was found. NaN in the last one went through the
+    sort, so the split had the threshold NaN and all rows with data got the same rates.
+    """
+    x = np.repeat([0.0, 1.0], 200)
+    treatment = np.tile([CONTROL_NAME, "treatment1"], 200)
+    y = ((treatment == "treatment1") & (x == 1)).astype(int)
+    X = np.column_stack([np.zeros((400, 3)), x])
+    X[-1] = np.nan
+
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    rates = tree.predict(np.array([[0, 0, 0, 0], [0, 0, 0, 1]]))
+    assert_array_almost_equal(rates, [[0, 0], [0, 1]])
 
 
 def test_kernel_uplift_forest_n_jobs_defaults_to_serial():
@@ -1213,6 +1519,29 @@ def test_uplift_tree_standalone_prune_remaps_node_group_counts():
     assert_array_almost_equal(
         model._node_group_counts, model._compute_node_group_counts(X_enc, y_2dim)
     )
+
+
+def test_uplift_tree_prune_fraction_refit():
+    """A second fit works and gives the same tree as a new estimator."""
+    datasets = [
+        _make_binary_feature_data(n_samples=n, n_features=8, seed=seed)
+        for n, seed in ((1000, 1), (4000, 2))
+    ]
+    params = dict(
+        control_name=CONTROL_NAME,
+        max_depth=6,
+        min_samples_leaf=20,
+        prune_fraction=0.3,
+        random_state=RANDOM_SEED,
+    )
+    refitted = UpliftTreeClassifier(**params)
+    for X, treatment, y in datasets:
+        refitted.fit(X=X, treatment=treatment, y=y)
+    X, treatment, y = datasets[-1]
+    fresh = UpliftTreeClassifier(**params).fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(refitted.predict(X), fresh.predict(X))
+    np.testing.assert_array_equal(refitted._node_group_counts, fresh._node_group_counts)
 
 
 def test_uplift_tree_prune_fraction_survives_clone():
@@ -1411,3 +1740,26 @@ def test_uplift_tree_plot_escapes_names():
     assert "age_&lt;= p10 &ge; 0.5" in dot
     # In the group sizes of all three nodes and the means of the two leaves.
     assert dot.count("R&amp;D &lt;b&gt;:") == 5
+
+
+@pytest.mark.parametrize("field", ["treatment", "y", "sample_weight"])
+def test_uplift_forest_checks_lengths_before_sampling(field):
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    inputs = dict(treatment=treatment, y=y, sample_weight=np.ones(len(X)))
+    inputs[field] = np.append(inputs[field], inputs[field][0])
+    forest = UpliftRandomForestClassifier(
+        control_name=CONTROL_NAME, n_estimators=1, random_state=RANDOM_SEED
+    )
+
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        forest.fit(X, **inputs)
+
+
+def test_kernel_uplift_tree_summary_keeps_small_p_values():
+    rng = np.random.default_rng(RANDOM_SEED)
+    treatment = rng.choice(["control", "treatment1"], size=400)
+    y = rng.binomial(1, np.where(treatment == "control", 0.1, 0.9))
+    tree = UpliftTreeClassifier(control_name="control", max_depth=1)
+    tree.fit(rng.normal(size=(400, 2)), treatment=treatment, y=y)
+    p_value = tree.fitted_uplift_tree.summary["upliftScore"][1]
+    assert 0 < p_value < 1e-20

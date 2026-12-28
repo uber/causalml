@@ -198,7 +198,7 @@ class GradientBoostedPropensityModel(PropensityModel):
         kwargs.update(self.model_kwargs)
 
         if self.early_stop:
-            kwargs.update({"early_stopping_rounds": 10})
+            kwargs.setdefault("early_stopping_rounds", 10)
 
         return xgb.XGBClassifier(**kwargs)
 

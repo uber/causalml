@@ -32,7 +32,7 @@ cdef class StandardMSE(CausalRegressionCriterion):
         """
         cdef float64_t impurity = _within_group_mse(self.state.node, self.n_outputs)
 
-        impurity += self.get_groups_penalty(self.state.node)
+        impurity *= 1. + self.get_groups_penalty(self.state.node)
 
         return impurity / self.n_outputs
 
@@ -50,6 +50,7 @@ cdef class StandardMSE(CausalRegressionCriterion):
         where n_L and n_R count the samples of group k only.
         Neglecting constant terms, this gives:
             - 1/n_L * sum_{i left}(y_i)^2 - 1/n_R * sum_{i right}(y_i)^2
+        The groups penalty enters as in children_impurity, times the child weights.
         """
         cdef intp_t k
         cdef float64_t proxy = 0.0
@@ -60,9 +61,13 @@ cdef class StandardMSE(CausalRegressionCriterion):
             if self.state.right.w_count_1d[k] > 0:
                 proxy += self.sum_right[k] * self.sum_right[k] / self.state.right.w_count_1d[k]
 
-        return proxy - self.n_outputs * (
-            self.get_groups_penalty(self.state.left) / self.weighted_n_left +
-            self.get_groups_penalty(self.state.right) / self.weighted_n_right)
+        if self.groups_penalty != 0:
+            proxy -= (self.weighted_n_left * _within_group_mse(self.state.left, self.n_outputs) *
+                      self.get_groups_penalty(self.state.left))
+            proxy -= (self.weighted_n_right * _within_group_mse(self.state.right, self.n_outputs) *
+                      self.get_groups_penalty(self.state.right))
+
+        return proxy
 
     cdef void children_impurity(
         self,
@@ -76,8 +81,8 @@ cdef class StandardMSE(CausalRegressionCriterion):
         impurity_left[0] = _within_group_mse(self.state.left, self.n_outputs)
         impurity_right[0] = _within_group_mse(self.state.right, self.n_outputs)
 
-        impurity_left[0] += self.get_groups_penalty(self.state.left)
-        impurity_right[0] += self.get_groups_penalty(self.state.right)
+        impurity_left[0] *= 1. + self.get_groups_penalty(self.state.left)
+        impurity_right[0] *= 1. + self.get_groups_penalty(self.state.right)
 
         impurity_left[0] /= self.n_outputs
         impurity_right[0] /= self.n_outputs
@@ -127,7 +132,7 @@ cdef class CausalMSE(CausalRegressionCriterion):
                 impurity += honest_scale * (tr_var / tr_count + ct_var / ct_count) - node_tau * node_tau
 
         impurity /= (self.n_outputs - 1)
-        impurity += self.get_groups_penalty(self.state.node)
+        impurity += self.get_groups_penalty(self.state.node) * _within_group_mse(self.state.node, self.n_outputs)
 
         return impurity
 
@@ -169,8 +174,8 @@ cdef class CausalMSE(CausalRegressionCriterion):
 
         impurity_right[0] /= (self.n_outputs - 1)
         impurity_left[0] /= (self.n_outputs - 1)
-        impurity_right[0] += self.get_groups_penalty(self.state.right)
-        impurity_left[0] += self.get_groups_penalty(self.state.left)
+        impurity_right[0] += self.get_groups_penalty(self.state.right) * _within_group_mse(self.state.right, self.n_outputs)
+        impurity_left[0] += self.get_groups_penalty(self.state.left) * _within_group_mse(self.state.left, self.n_outputs)
 
 
 cdef class TTest(CausalRegressionCriterion):
@@ -274,7 +279,14 @@ cdef class TTest(CausalRegressionCriterion):
                 tdiff = ((left_tau - right_tau) / (( sqrt(pooled_var_t) ) * ( sqrt(inv_n_sum) )))
                 tdiff_sq_sum += (tdiff * tdiff)
 
-        self.state.left.split_metric = (tdiff_sq_sum / <float64_t> num_treatments) + self.get_groups_penalty(self.state.node)
+        # The squared t statistic has no units, so neither has the penalty: how much more
+        # unequal the group sizes are in the children than in the node.
+        self.state.left.split_metric = (
+            tdiff_sq_sum / <float64_t> num_treatments
+            + self.get_groups_penalty(self.state.node)
+            - (self.weighted_n_left * self.get_groups_penalty(self.state.left)
+               + self.weighted_n_right * self.get_groups_penalty(self.state.right)) / self.weighted_n_node_samples
+        )
         
         impurity_left[0] = t_left_sum / <float64_t> num_treatments
         impurity_right[0] = t_right_sum / <float64_t> num_treatments

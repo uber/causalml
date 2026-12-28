@@ -488,5 +488,4 @@ def _any_isnan_axis0(const float32_t[:, :] X):
                     continue
                 if isnan(X[i, j]):
                     isnan_out[j] = True
-                    break
     return np.asarray(isnan_out)

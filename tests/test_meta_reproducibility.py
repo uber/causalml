@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.base import clone
 from sklearn.linear_model import LinearRegression
@@ -14,6 +15,7 @@ from causalml.inference.meta import (
     BaseTLearner,
     BaseTRegressor,
     BaseTClassifier,
+    BaseDRRegressor,
     XGBTRegressor,
     MLPTRegressor,
     XGBTClassifier,
@@ -172,3 +174,53 @@ def test_positional_args_backward_compatibility():
 
     reg_seeded = MLPTRegressor(0.05, 0, random_state=42)
     assert reg_seeded.random_state == 42
+
+
+def test_bootstrap_positional_indexing_with_custom_series_index():
+    """Bootstrap helpers must index Series positionally when index labels are offset."""
+    from causalml.inference.meta.base import _fit_bootstrap_clone
+
+    X, w, y, p = make_dummy_data()
+    custom_index = np.arange(100, 100 + len(y))
+    X_df = pd.DataFrame(X, index=custom_index)
+    w_s = pd.Series(w, index=custom_index)
+    y_s = pd.Series(y, index=custom_index)
+    p_dict = {1: pd.Series(p, index=custom_index)}
+
+    template = BaseSRegressor(LinearRegression(), random_state=42)
+    fitted = _fit_bootstrap_clone(
+        template, X_df, w_s, y_s, p_dict, seed=42, bootstrap_size=50
+    )
+    preds = fitted.predict(X_df)
+    assert preds.shape[0] == len(X_df)
+
+    # Also verify BaseLearner.bootstrap with custom integer index.
+    learner = BaseSRegressor(LinearRegression(), random_state=42)
+    boot_preds = learner.bootstrap(
+        X_df, treatment=w_s, y=y_s, p=p_dict, size=50, rng=np.random.RandomState(42)
+    )
+    assert boot_preds.shape[0] == len(X_df)
+
+
+def test_drlearner_bootstrap_matches_series_by_position():
+    """A shuffled Series index must not change which rows are drawn together."""
+    X, w, y, _ = make_dummy_data()
+    p = np.linspace(0.3, 0.7, len(y))
+    index = np.random.RandomState(0).permutation(len(y))
+    learner = BaseDRRegressor(LinearRegression())
+
+    def bootstrap(wrap):
+        return learner.bootstrap(
+            X,
+            treatment=wrap(w),
+            y=wrap(y),
+            p={1: wrap(p)},
+            size=len(y),
+            rng=np.random.default_rng(1),
+            seed=1,
+        )
+
+    np.testing.assert_allclose(
+        bootstrap(lambda values: pd.Series(values, index=index)),
+        bootstrap(np.asarray),
+    )

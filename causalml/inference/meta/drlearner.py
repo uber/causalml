@@ -295,12 +295,12 @@ class BaseDRLearner(BaseLearner):
         X_b = filter_index(X, idxs)
 
         if p is not None:
-            p_b = {group: _p[idxs] for group, _p in p.items()}
+            p_b = {group: filter_index(_p, idxs) for group, _p in p.items()}
         else:
             p_b = None
 
-        treatment_b = treatment[idxs]
-        y_b = y[idxs]
+        treatment_b = filter_index(treatment, idxs)
+        y_b = filter_index(y, idxs)
         self.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b, seed=seed)
         return self.predict(X=X, p=p)
 
