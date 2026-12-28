@@ -230,6 +230,13 @@ def test_make_uplift_classification_effect_size(
     assert effect == pytest.approx(sign * 0.05, abs=0.01)
 
 
-def test_make_uplift_classification_rejects_decrease_above_base_rate():
+def test_make_uplift_classification_accepts_negative_decrease_delta():
+    effect = _single_uplift("decrease", -0.05, 0.5)
+
+    assert effect == pytest.approx(-0.05, abs=0.01)
+
+
+@pytest.mark.parametrize("delta", [0.2, -0.2])
+def test_make_uplift_classification_rejects_decrease_above_base_rate(delta):
     with pytest.raises(ValueError, match="positive_class_proportion"):
-        _single_uplift("decrease", 0.2, 0.1)
+        _single_uplift("decrease", delta, 0.1)
