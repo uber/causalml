@@ -517,7 +517,6 @@ cdef class GroupBestFirstTreeBuilder(TreeBuilder):
                    n_node_samples < self.min_samples_split or
                    n_node_samples < 2 * self.min_samples_leaf or
                    weighted_n_node_samples < 2 * self.min_weight_leaf or
-                   parent_record.impurity <= EPSILON or
                    self._node_is_leaf_extra(splitter)
                    )
 
