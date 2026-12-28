@@ -162,7 +162,7 @@ class CounterfactualUnitSelector:
         """
         proba = model.predict_proba(X)
         if len(model.classes_) == 1:
-            # Column 1 is missing (scikit-learn) or not reliable (LightGBM).
+            # Column 1 can be missing (random forest) or wrong (LightGBM).
             return np.full((len(proba), 1), float(model.classes_[0] == 1))
         return proba[:, [1]]
 
