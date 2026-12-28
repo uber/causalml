@@ -261,14 +261,23 @@ def estimate_farma(
         <https://doi.org/10.1111/1468-0262.00273>`_, searched up to half of the
         smaller dimension of the training panel. This search limit assumes the
         number of relevant factors does not exceed half the smaller training
-        dimension. ICp1 can select too many if measurement errors are strongly
-        correlated across columns or differ much in size. Every direction is
-        kept if fewer than 12 are linearly independent. If no factor is found,
-        one direction is used, with a warning. An automatic rank is at most a
-        quarter of the smallest treatment arm of a fold, less next to a large
-        given rank, with a warning if this leaves out directions. Directions
-        that are zero up to roundoff are ignored, so standardize columns whose
-        scales differ by more than ten orders of magnitude.
+        dimension. ICp1 assumes comparable idiosyncratic error scales across
+        columns. In an unstandardized panel, even moderate scale differences
+        can skew rank selection well before roundoff becomes a concern.
+        Strongly correlated measurement errors can also lead ICp1 to select
+        too many factors.
+
+        When fewer than 12 directions are numerically independent, CausalML
+        keeps them all, subject to the rank limit below. The cutoff of 12
+        is a finite-sample safeguard specific to this implementation.
+        Bai and Ng (2002) do not prescribe it.
+
+        If ICp1 selects no factors, one direction is used, with a warning.
+        An automatic rank is at most a quarter of the smallest treatment
+        arm of a fold, less next to a large given rank, with a warning if
+        this leaves out directions. Directions that are zero up to roundoff
+        are ignored, so standardize columns whose scales differ by more than
+        ten orders of magnitude.
 
         If the columns of ``X`` are themselves the confounders rather than
         proxies of a few factors, directions left out by ICp1 can bias the
