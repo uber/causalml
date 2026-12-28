@@ -1,3 +1,4 @@
+from copy import deepcopy
 from unittest.mock import Mock
 import pandas as pd
 import pytest
@@ -853,3 +854,111 @@ def test_drivlearner_bootstrap_matches_series_by_position():
         bootstrap(lambda values: pd.Series(values, index=index)),
         bootstrap(np.asarray),
     )
+
+
+@pytest.mark.parametrize("method", ["estimate_ate", "fit_predict"])
+def test_drivlearner_bootstrap_keeps_fitted_state(method):
+    """After the bootstrap the learner is the one fit on the data, also if a resample fails."""
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    names = ("propensity_assign", "propensity_1", "propensity_0", "_cv_seed")
+    ci = {"bootstrap_ci" if method == "estimate_ate" else "return_ci": True}
+
+    def state(learner):
+        return [deepcopy(getattr(learner, name)) for name in names]
+
+    def run(learner, **kwargs):
+        return getattr(learner, method)(
+            X, assignment, treatment, y, seed=RANDOM_SEED, **kwargs
+        )
+
+    plain = _driv_learner(LinearRegression())
+    run(plain)
+
+    learner = _driv_learner(LinearRegression())
+    run(learner, n_bootstraps=2, bootstrap_size=400, **ci)
+    np.testing.assert_equal(state(learner), state(plain))
+    np.testing.assert_array_equal(learner.predict(X), plain.predict(X))
+
+    learner = _driv_learner(LinearRegression())
+    fit_sample = learner._fit_bootstrap_sample
+
+    def fail_after_fit(*args, **kwargs):
+        fit_sample(*args, **kwargs)
+        raise RuntimeError("stop")
+
+    learner._fit_bootstrap_sample = fail_after_fit
+    with pytest.raises(RuntimeError, match="stop"):
+        run(learner, n_bootstraps=2, bootstrap_size=400, **ci)
+    np.testing.assert_equal(state(learner), state(plain))
+
+
+def _balanced_iv_data(n_repeat=30):
+    """Every combination of assignment, treatment and outcome equally often: no compliance."""
+    cells = np.array([(z, w, v) for z in (0, 1) for w in (0, 1) for v in (0, 1)])
+    z, w, y = np.tile(cells, (n_repeat, 1)).T
+    n = len(z)
+    return np.zeros((n, 1)), z, w, y.astype(float), (np.full(n, 0.5), np.full(n, 0.5))
+
+
+def test_drivlearner_ate_without_compliance_raises():
+    X, assignment, treatment, y, p = _balanced_iv_data()
+    learner = _driv_learner(DummyRegressor())
+    with pytest.raises(
+        ValueError, match="assignment on the treatment is 0 for \\[1\\]"
+    ):
+        learner.estimate_ate(
+            X, assignment, treatment, y, p=p, pZ=np.full(len(y), 0.5), seed=0
+        )
+
+
+def test_drivlearner_ate_bootstrap_leaves_out_samples_without_compliance(caplog):
+    X, assignment, treatment, y, p = _balanced_iv_data()
+    pZ = np.full(len(y), 0.5)
+    shifted = treatment.copy()
+    shifted[np.flatnonzero((assignment == 1) & (treatment == 0))[:20]] = 1
+    learner = _driv_learner(DummyRegressor())
+    fit_sample = learner._fit_bootstrap_sample
+    calls = []
+
+    def fit_second_without_compliance(X, assignment, w, y, p, pZ, size, seed):
+        calls.append(seed)
+        if len(calls) == 2:
+            learner.fit(X, assignment, treatment, y, p=p, pZ=pZ, seed=seed)
+            return X, assignment, treatment, y, ({1: p[0][1]}, {1: p[1][1]}), pZ
+        return fit_sample(X, assignment, w, y, p, pZ, size, seed)
+
+    learner._fit_bootstrap_sample = fit_second_without_compliance
+    with caplog.at_level("WARNING", logger="causalml"):
+        ate, lb, ub = learner.estimate_ate(
+            X,
+            assignment,
+            shifted,
+            y,
+            p=p,
+            pZ=pZ,
+            bootstrap_ci=True,
+            n_bootstraps=5,
+            bootstrap_size=len(y),
+            seed=0,
+        )
+    assert np.isfinite([ate, lb, ub]).all()
+    assert "undefined in 1 of 5 bootstrap samples" in caplog.text
+    assert len(set(calls)) == 5  # each sample gets its own cross-fitting split
+
+
+def test_drivlearner_bootstrap_accepts_dataframe():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    pZ = np.full(len(y), 0.5)
+    index = np.random.RandomState(0).permutation(len(y))
+    results = []
+    for wrap in (
+        np.asarray,
+        lambda v: (pd.DataFrame if v.ndim == 2 else pd.Series)(v, index=index),
+    ):
+        data = [wrap(v) for v in (X, assignment, treatment, y)]
+        learner = _driv_learner(LinearRegression())
+        learner.fit(*data, p=p, pZ=pZ, seed=0)
+        np.random.seed(RANDOM_SEED)
+        late = learner._bootstrap_late(*data, p, pZ, size=600, seed=0)
+        results.append((late, learner.bootstrap(*data, p, pZ, size=600, seed=0)))
+    np.testing.assert_equal(results[0], results[1])

@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from copy import deepcopy
 
 import numpy as np
@@ -9,7 +10,6 @@ from causalml.inference.meta.utils import (
     check_treatment_vector,
     check_p_conditions,
     convert_pd_to_np,
-    filter_index,
 )
 from causalml.metrics import regression_metrics
 from causalml.propensity import compute_propensity_score
@@ -557,35 +557,29 @@ class BaseDRIVLearner(SerializableLearner):
         if not return_ci:
             return te
         else:
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_global = deepcopy(self.models_tau)
-            fit_data_global = (self._cv_seed, self._fit_data)
             te_bootstraps = np.zeros(
                 shape=(X.shape[0], self.t_groups.shape[0], n_bootstraps)
             )
 
             logger.info("Bootstrap Confidence Intervals")
-            for i in tqdm(range(n_bootstraps)):
-                te_b = self.bootstrap(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
-                )
-                te_bootstraps[:, :, i] = te_b
+            seeds = self._bootstrap_seeds(seed, n_bootstraps)
+            with self._keep_fitted_state():
+                for i in tqdm(range(n_bootstraps)):
+                    te_bootstraps[:, :, i] = self.bootstrap(
+                        X,
+                        assignment,
+                        treatment,
+                        y,
+                        p,
+                        pZ,
+                        size=bootstrap_size,
+                        seed=seeds[i],
+                    )
 
             te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
             te_upper = np.percentile(
                 te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau = deepcopy(models_tau_global)
-            self._cv_seed, self._fit_data = fit_data_global
 
             return (te, te_lower, te_upper)
 
@@ -704,45 +698,57 @@ class BaseDRIVLearner(SerializableLearner):
             )
 
         ate, se = self._late(assignment, treatment, y, p, pZ, yhat_cs, yhat_ts)
+        if np.isnan(ate).any():
+            raise ValueError(
+                "The average effect of the assignment on the treatment is 0 for "
+                f"{self.t_groups[np.isnan(ate)].tolist()}, so the effect among compliers "
+                "is undefined."
+            )
 
         if not bootstrap_ci:
             margin = se * norm.ppf(1 - self.ate_alpha / 2)
             return ate, ate - margin, ate + margin
         else:
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_global = deepcopy(self.models_tau)
-            fit_data_global = (self._cv_seed, self._fit_data)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
 
-            for n in tqdm(range(n_bootstraps)):
-                ate_bootstraps[:, n] = self._bootstrap_late(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
-                )
+            seeds = self._bootstrap_seeds(seed, n_bootstraps)
+            with self._keep_fitted_state():
+                for n in tqdm(range(n_bootstraps)):
+                    ate_bootstraps[:, n] = self._bootstrap_late(
+                        X,
+                        assignment,
+                        treatment,
+                        y,
+                        p,
+                        pZ,
+                        size=bootstrap_size,
+                        seed=seeds[n],
+                    )
 
-            ate_lower = np.percentile(
+            n_undefined = np.isnan(ate_bootstraps).sum(axis=1)
+            for group, count in zip(self.t_groups, n_undefined):
+                if count:
+                    logger.warning(
+                        f"The LATE of group {group} is undefined in {count} of "
+                        f"{n_bootstraps} bootstrap samples, where the average effect of "
+                        "the assignment on the treatment is 0. The interval leaves them "
+                        "out and is not reliable: the assignment is a weak instrument."
+                    )
+
+            ate_lower = np.nanpercentile(
                 ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
             )
-            ate_upper = np.percentile(
+            ate_upper = np.nanpercentile(
                 ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau = deepcopy(models_tau_global)
-            self._cv_seed, self._fit_data = fit_data_global
             return ate, ate_lower, ate_upper
 
     def _late(self, assignment, treatment, y, p, pZ, yhat_cs, yhat_ts):
         """LATE and its standard error for each treatment, from the Neyman-orthogonal score
-        dr_y - LATE * dr_w of Chernozhukov et al (2018)."""
+        dr_y - LATE * dr_w of Chernozhukov et al (2018). Both are NaN where the mean of dr_w
+        cancels to 0, by the same relative threshold as DoubleML."""
         pZ = convert_pd_to_np(pZ)
         late = np.zeros(self.t_groups.shape[0])
         se = np.zeros(self.t_groups.shape[0])
@@ -758,6 +764,9 @@ class BaseDRIVLearner(SerializableLearner):
                 mu_t=yhat_ts[group][mask],
                 mu_c=yhat_cs[group][mask],
             )
+            if not np.abs(dr_w.mean()) > 1e-12 * np.abs(dr_w).mean():
+                late[i] = se[i] = np.nan
+                continue
             late[i] = dr_y.mean() / dr_w.mean()
             score = dr_y - late[i] * dr_w
             se[i] = np.sqrt(score.var() / mask.sum()) / np.abs(dr_w.mean())
@@ -782,6 +791,37 @@ class BaseDRIVLearner(SerializableLearner):
                 )
         return yhat_cs, yhat_ts
 
+    @contextmanager
+    def _keep_fitted_state(self):
+        """Puts back what fit() stored, after the bootstrap has refit this learner."""
+        names = (
+            "t_groups",
+            "_classes",
+            "models_mu_c",
+            "models_mu_t",
+            "models_tau",
+            "propensity_1",
+            "propensity_0",
+            "propensity_assign",
+            "_cv_seed",
+            "_fit_data",
+        )
+        # fit() assigns new objects to these, so there is nothing to copy
+        state = {name: getattr(self, name) for name in names}
+        try:
+            yield
+        finally:
+            for name, value in state.items():
+                setattr(self, name, value)
+
+    @staticmethod
+    def _bootstrap_seeds(seed, n_bootstraps):
+        """One cross-fitting seed for each bootstrap sample, so they do not share one split."""
+        if seed is None:
+            return [None] * n_bootstraps
+        rng = np.random.RandomState(seed)
+        return rng.randint(np.iinfo(np.int32).max, size=n_bootstraps).tolist()
+
     def bootstrap(self, X, assignment, treatment, y, p, pZ, size=10000, seed=None):
         """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population."""
         self._fit_bootstrap_sample(X, assignment, treatment, y, p, pZ, size, seed)
@@ -801,6 +841,7 @@ class BaseDRIVLearner(SerializableLearner):
 
     def _fit_bootstrap_sample(self, X, assignment, treatment, y, p, pZ, size, seed):
         """Fits on a bootstrapped sample and returns that sample."""
+        X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
         idxs = np.random.choice(np.arange(0, X.shape[0]), size=size)
         X_b = X[idxs]
 
@@ -814,9 +855,9 @@ class BaseDRIVLearner(SerializableLearner):
             p1_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[1].items()}
 
         pZ_b = convert_pd_to_np(pZ)[idxs]
-        assignment_b = filter_index(assignment, idxs)
-        treatment_b = filter_index(treatment, idxs)
-        y_b = filter_index(y, idxs)
+        assignment_b = assignment[idxs]
+        treatment_b = treatment[idxs]
+        y_b = y[idxs]
         self.fit(
             X=X_b,
             assignment=assignment_b,
