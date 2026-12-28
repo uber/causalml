@@ -2,9 +2,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from sklearn.compose import make_column_transformer
 from sklearn.dummy import DummyRegressor
-from sklearn.linear_model import LinearRegression
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from causalml.optimize.policylearner import PolicyLearner
 
@@ -173,3 +177,85 @@ def test_pandas_input_matches_arrays(given):
         probas.append(learner.fit(X=X, **columns).predict_proba(X))
 
     np.testing.assert_allclose(probas[0], probas[1])
+
+
+def test_dataframe_keeps_column_names_and_dtypes_for_the_models():
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 600
+    X = pd.DataFrame(
+        {
+            "x0": rng.randn(n),
+            "segment": pd.Categorical(rng.choice(["a", "b", "c"], n)),
+            "_w": np.zeros(n),  # The treatment column must get another name.
+        },
+        index=rng.permutation(n),
+    )
+    treatment = rng.randint(0, 2, n)
+    treat = (X["segment"] == "b").to_numpy()
+    y = X["x0"].to_numpy() + treatment * np.where(treat, 2.0, -2.0)
+
+    encode_segment = make_column_transformer(
+        (OneHotEncoder(), ["segment"]), remainder="passthrough"
+    )
+    learner = PolicyLearner(
+        outcome_learner=make_pipeline(
+            encode_segment, DecisionTreeRegressor(random_state=RANDOM_SEED)
+        ),
+        treatment_learner=make_pipeline(encode_segment, LogisticRegression()),
+        policy_learner=HistGradientBoostingClassifier(
+            categorical_features="from_dtype", random_state=RANDOM_SEED
+        ),
+        random_state=RANDOM_SEED,
+    )
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(learner.model_pi.feature_names_in_, X.columns)
+    np.testing.assert_array_equal(learner.predict(X), np.where(treat, 1, -1))
+    np.testing.assert_array_equal(learner.predict_proba(X) > 0.5, treat)
+
+
+def test_outcome_model_gets_the_same_dtypes_in_fit_and_predict():
+    seen = []
+
+    class RecordingRegressor(LinearRegression):
+        def fit(self, X, y):
+            seen.append(X.dtypes.tolist())
+            return super().fit(X, y)
+
+        def predict(self, X):
+            seen.append(X.dtypes.tolist())
+            return super().predict(X)
+
+    X = pd.DataFrame({"x0": np.arange(20.0)})
+    PolicyLearner(outcome_learner=RecordingRegressor(), n_fold=2).fit(
+        X=X, treatment=np.tile([0, 1], 10), y=np.arange(20.0), p=np.full(20, 0.5)
+    )
+
+    assert len(seen) == 8
+    assert all(dtypes == seen[0] for dtypes in seen)
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [["x0", 1], ["x0", "x0"], ["x0", np.str_("x1")], [np.str_("x0"), np.str_("x1")]],
+)
+def test_dataframe_with_irregular_column_labels_matches_array(columns):
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = pd.DataFrame(rng.randn(600, 2), columns=pd.Index(columns, dtype=object))
+    treatment = rng.randint(0, 2, len(X))
+    y = X.iloc[:, 0].to_numpy() * treatment + rng.randn(len(X))
+
+    predictions = [
+        PolicyLearner(
+            outcome_learner=LinearRegression(),
+            policy_learner=DecisionTreeClassifier(
+                max_depth=2, random_state=RANDOM_SEED
+            ),
+            random_state=RANDOM_SEED,
+        )
+        .fit(X=features, treatment=treatment, y=y)
+        .predict(features)
+        for features in (X, X.to_numpy())
+    ]
+
+    np.testing.assert_array_equal(*predictions)
