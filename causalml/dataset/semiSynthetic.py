@@ -112,8 +112,9 @@ class SemiSynthDataGenerator:
             binary_y = False
         ctrl_idx = np.where(self.w == 0)[0]
         trt_idx = np.where(self.w == 1)[0]
-        ctrl_n = int(n * (len(ctrl_idx) / len(self.X)))
-        trt_n = int(n * (len(trt_idx) / len(self.X)))
+        # Rounding both arms independently can lose a row.
+        ctrl_n = round(n * len(ctrl_idx) / len(self.X))
+        trt_n = n - ctrl_n
         ans = []
         for q in range(len(self.dgps)):
             datasets = []
