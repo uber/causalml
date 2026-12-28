@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsRegressor
 
 from causalml.dataset import synthetic_data
 from causalml.inference.meta import (
@@ -517,6 +518,54 @@ def test_SensitivityMSM(learner):
     # bounds should widen monotonically with Gamma
     widths = (bounds_df.ate_upper - bounds_df.ate_lower).values
     assert np.all(np.diff(widths) >= -1e-9)
+
+
+@pytest.mark.parametrize("learner_cls", [BaseSLearner, BaseTLearner, BaseDRLearner])
+def test_msm_uses_held_out_outcomes(learner_cls):
+    # With unique outcomes, a 1-NN model can only reproduce a row's outcome
+    # exactly if that row was in its training set.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = np.tile(["control", "treated"], 60)
+    y = rng.normal(size=len(X))
+    p = np.full(len(X), 0.5)
+    learner = learner_cls(KNeighborsRegressor(n_neighbors=1), control_name="control")
+    df = pd.DataFrame(X).assign(w=treatment, y=y, p=p)
+    sens = SensitivityMSM(df, [0, 1, 2], "p", "w", "y", learner)
+
+    mu1, mu0 = sens.get_potential_outcome_predictions(
+        X=X, p=p, treatment=treatment, y=y
+    )
+
+    if isinstance(learner, BaseDRLearner):
+        control, treated = learner._out_of_fold_outcomes(X)
+        np.testing.assert_array_equal(mu0, control)
+        np.testing.assert_array_equal(mu1, treated["treated"])
+    else:
+        factual = np.where(treatment == "treated", mu1, mu0)
+        assert np.all(factual != y)
+
+
+def test_msm_cross_fits_small_groups_by_position():
+    df = pd.DataFrame(
+        {"x": [0, 1, 2, 3], "w": [0, 1, 0, 1], "y": [1, 2, 3, 4], "p": 0.5},
+        index=[5, 3, 7, 1],
+    )
+    learner = BaseTLearner(KNeighborsRegressor(n_neighbors=1))
+    sens = SensitivityMSM(df, ["x"], "p", "w", "y", learner)
+    mu1, mu0 = sens.get_potential_outcome_predictions(
+        X=df[["x"]], p=df.p, treatment=df.w, y=df.y
+    )
+    np.testing.assert_array_equal(mu1[[1, 3]], [4, 2])
+    np.testing.assert_array_equal(mu0[[0, 2]], [3, 1])
+
+    with pytest.raises(ValueError, match="at least two rows"):
+        sens.get_potential_outcome_predictions(
+            X=df[["x"]].iloc[:3],
+            p=df.p.iloc[:3],
+            treatment=df.w.iloc[:3],
+            y=df.y.iloc[:3],
+        )
 
 
 def test_SensitivityMSM_unsupported_learner():
