@@ -6,6 +6,7 @@ from lightgbm import LGBMClassifier
 from sklearn.dummy import DummyClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
+from sklearn.tree import DecisionTreeClassifier
 
 from causalml.dataset import make_uplift_classification
 from causalml.optimize.unit_selection import CounterfactualUnitSelector
@@ -125,6 +126,25 @@ def test_counterfactual_unit_selection_with_one_class_in_an_arm(
     )
     assert payoff.shape == ((len(data), 1) if exact else (len(data),))
     np.testing.assert_allclose(payoff, expected, atol=1e-8)
+
+
+def test_counterfactual_unit_selection_with_one_class_in_both_arms():
+    data = _make_unbalanced_unit_selection_data()
+    data["outcome"] = data["treatment"]
+
+    # All rows are compliers. The learner still has to check the features.
+    for delta in (0, 2):
+        cus = CounterfactualUnitSelector(DecisionTreeClassifier(), 3, 5, 8, delta)
+        cus.fit(data=data, treatment="treatment", outcome="outcome")
+        payoff = cus.predict(data=data, treatment="treatment", outcome="outcome")
+        np.testing.assert_allclose(payoff, 8)
+
+        with pytest.raises(ValueError):
+            cus.predict(
+                data=data.drop(columns="feature"),
+                treatment="treatment",
+                outcome="outcome",
+            )
 
 
 def test_counterfactual_unit_selection():

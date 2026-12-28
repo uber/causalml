@@ -157,9 +157,14 @@ class CounterfactualUnitSelector:
 
     @staticmethod
     def _conversion_probability(model, X):
+        """
+        Returns Pr(Y = 1) as a column, also if the arm has only one outcome.
+        """
+        proba = model.predict_proba(X)
         if len(model.classes_) == 1:
-            return np.full((X.shape[0], 1), model.classes_[0] == 1, dtype=float)
-        return model.predict_proba(X)[:, [1]]
+            # Column 1 is missing (scikit-learn) or not reliable (LightGBM).
+            return np.full((len(proba), 1), float(model.classes_[0] == 1))
+        return proba[:, [1]]
 
     def _get_exact_benefit(self, data, treatment, outcome):
         """
@@ -231,11 +236,13 @@ class CounterfactualUnitSelector:
         segment_prob = self.segment_model.predict_proba(X)
         segment_name = self.segment_model.classes_
 
-        # An absent segment sums to a zero column.
-        pr_y1w1_x = segment_prob[:, segment_name == "AC"].sum(axis=1, keepdims=True)
-        pr_y0w0_x = segment_prob[:, segment_name == "NC"].sum(axis=1, keepdims=True)
-        pr_y1w0_x = segment_prob[:, segment_name == "AD"].sum(axis=1, keepdims=True)
-        pr_y0w1_x = segment_prob[:, segment_name == "ND"].sum(axis=1, keepdims=True)
+        # A segment that does not occur gives an empty column, which leaves out p3 or
+        # p4. An arm then has only one outcome, and p1, p2, p5 and p6 already determine
+        # the payoff.
+        pr_y1w1_x = segment_prob[:, segment_name == "AC"]
+        pr_y0w0_x = segment_prob[:, segment_name == "NC"]
+        pr_y1w0_x = segment_prob[:, segment_name == "AD"]
+        pr_y0w1_x = segment_prob[:, segment_name == "ND"]
 
         if self.organic_conversion is not None:
             pr_y_x = self.organic_conversion
