@@ -868,7 +868,12 @@ def test_drivlearner_bootstrap_keeps_fitted_state(method):
 
     def run(learner, **kwargs):
         return getattr(learner, method)(
-            X, assignment, treatment, y, seed=RANDOM_SEED, **kwargs
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            seed=RANDOM_SEED,
+            **kwargs,
         )
 
     plain = _driv_learner(LinearRegression())
@@ -907,7 +912,13 @@ def test_drivlearner_ate_without_compliance_raises():
         ValueError, match="assignment on the treatment is 0 for \\[1\\]"
     ):
         learner.estimate_ate(
-            X, assignment, treatment, y, p=p, pZ=np.full(len(y), 0.5), seed=0
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=p,
+            pZ=np.full(len(y), 0.5),
+            seed=0,
         )
 
 
@@ -923,7 +934,15 @@ def test_drivlearner_ate_bootstrap_leaves_out_samples_without_compliance(caplog)
     def fit_second_without_compliance(X, assignment, w, y, p, pZ, size, seed):
         calls.append(seed)
         if len(calls) == 2:
-            learner.fit(X, assignment, treatment, y, p=p, pZ=pZ, seed=seed)
+            learner.fit(
+                X,
+                assignment=assignment,
+                treatment=treatment,
+                y=y,
+                p=p,
+                pZ=pZ,
+                seed=seed,
+            )
             return X, assignment, treatment, y, ({1: p[0][1]}, {1: p[1][1]}), pZ
         return fit_sample(X, assignment, w, y, p, pZ, size, seed)
 
@@ -931,9 +950,9 @@ def test_drivlearner_ate_bootstrap_leaves_out_samples_without_compliance(caplog)
     with caplog.at_level("WARNING", logger="causalml"):
         ate, lb, ub = learner.estimate_ate(
             X,
-            assignment,
-            shifted,
-            y,
+            assignment=assignment,
+            treatment=shifted,
+            y=y,
             p=p,
             pZ=pZ,
             bootstrap_ci=True,
@@ -955,10 +974,12 @@ def test_drivlearner_bootstrap_accepts_dataframe():
         np.asarray,
         lambda v: (pd.DataFrame if v.ndim == 2 else pd.Series)(v, index=index),
     ):
-        data = [wrap(v) for v in (X, assignment, treatment, y)]
+        data = dict(
+            X=wrap(X), assignment=wrap(assignment), treatment=wrap(treatment), y=wrap(y)
+        )
         learner = _driv_learner(LinearRegression())
-        learner.fit(*data, p=p, pZ=pZ, seed=0)
+        learner.fit(**data, p=p, pZ=pZ, seed=0)
         np.random.seed(RANDOM_SEED)
-        late = learner._bootstrap_late(*data, p, pZ, size=600, seed=0)
-        results.append((late, learner.bootstrap(*data, p, pZ, size=600, seed=0)))
+        late = learner._bootstrap_late(**data, p=p, pZ=pZ, size=600, seed=0)
+        results.append((late, learner.bootstrap(**data, p=p, pZ=pZ, size=600, seed=0)))
     np.testing.assert_equal(results[0], results[1])
