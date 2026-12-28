@@ -107,3 +107,16 @@ def test_policy_risk_raises_when_an_arm_is_empty():
 
     with pytest.raises(ValueError, match="both arms"):
         policy_risk(y, treatment, tau_hat)
+
+
+@pytest.mark.parametrize("effect, expected", [(1.0, 0.0), (-1.0, 0.5), (0.0, 0.5)])
+def test_policy_risk_for_constant_policies(effect, expected):
+    y = np.array([0, 1, 1, 1])
+    treatment = np.array([0, 0, 1, 1])
+    assert policy_risk(y, treatment, np.full(4, effect)) == expected
+
+
+def test_policy_risk_rejects_a_missing_match_for_a_recommended_arm():
+    # Only controls are recommended treatment, so the treated mean is unknown.
+    with pytest.raises(ValueError, match="both arms"):
+        policy_risk([0, 1, 1, 1], [0, 0, 1, 1], [1, -1, -1, -1])
