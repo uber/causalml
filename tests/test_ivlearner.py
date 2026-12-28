@@ -774,3 +774,113 @@ def test_drivlearner_bootstrap_matches_series_by_position():
         bootstrap(lambda values: pd.Series(values, index=index)),
         bootstrap(np.asarray),
     )
+
+
+@pytest.mark.parametrize(
+    "method, ci_flag",
+    [("fit_predict", "return_ci"), ("estimate_ate", "bootstrap_ci")],
+)
+def test_drivlearner_bootstrap_restores_assignment_propensity(method, ci_flag):
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=300)
+    pZ = pd.Series(np.linspace(0.4, 0.6, len(y)))
+    learner = _driv_learner()
+
+    getattr(learner, method)(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=pZ,
+        n_bootstraps=2,
+        bootstrap_size=200,
+        seed=RANDOM_SEED,
+        **{ci_flag: True},
+    )
+
+    np.testing.assert_array_equal(learner.propensity_assign, pZ.to_numpy())
+
+
+@pytest.mark.parametrize(
+    "method, ci_flag",
+    [("fit_predict", "return_ci"), ("estimate_ate", "bootstrap_ci")],
+)
+def test_drivlearner_bootstrap_uses_local_seeds(method, ci_flag):
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=300)
+    learner = _driv_learner()
+    learner.bootstrap = Mock(wraps=learner.bootstrap)
+    estimate = getattr(learner, method)
+    kwargs = dict(
+        X=X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=np.full(len(y), 0.5),
+        n_bootstraps=3,
+        bootstrap_size=200,
+        seed=RANDOM_SEED,
+        **{ci_flag: True},
+    )
+
+    global_state = np.random.get_state()
+    try:
+        np.random.seed(1)
+        first = estimate(**kwargs)
+        np.random.seed(2)
+        second = estimate(**kwargs)
+    finally:
+        np.random.set_state(global_state)
+
+    seeds = [call.kwargs["seed"] for call in learner.bootstrap.call_args_list]
+    assert len(set(seeds[:3])) == 3
+    assert seeds[:3] == seeds[3:]
+    np.testing.assert_allclose(first, second)
+
+
+def test_drivlearner_bootstrap_resamples_dataframe_rows():
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=300)
+    X_frame = pd.DataFrame(X, columns=["x1", "x2"], index=np.arange(len(y)) + 1000)
+    learner = _driv_learner()
+    kwargs = dict(
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=({1: p[0]}, {1: p[1]}),
+        pZ=np.full(len(y), 0.5),
+        size=200,
+        seed=RANDOM_SEED,
+    )
+
+    actual = learner.bootstrap(X_frame, **kwargs)
+    expected = learner.bootstrap(X, **kwargs)
+
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_drivlearner_bootstrap_without_seed_follows_the_global_state():
+    X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=300)
+    learner = _driv_learner()
+    p = ({1: p[0]}, {1: p[1]})
+    pZ = np.full(len(y), 0.5)
+
+    global_state = np.random.get_state()
+    try:
+        effects = []
+        for _ in range(2):
+            np.random.seed(RANDOM_SEED)
+            effects.append(
+                learner.bootstrap(
+                    X,
+                    assignment=assignment,
+                    treatment=treatment,
+                    y=y,
+                    p=p,
+                    pZ=pZ,
+                    size=200,
+                )
+            )
+    finally:
+        np.random.set_state(global_state)
+
+    np.testing.assert_allclose(effects[0], effects[1])

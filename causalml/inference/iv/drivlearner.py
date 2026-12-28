@@ -10,6 +10,7 @@ from causalml.inference.meta.utils import (
     check_p_conditions,
     convert_pd_to_np,
     filter_index,
+    n_rows,
 )
 from causalml.metrics import regression_metrics
 from causalml.propensity import compute_propensity_score
@@ -557,15 +558,29 @@ class BaseDRIVLearner(SerializableLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            propensity_assign_global = self.propensity_assign
             fit_data_global = (self._cv_seed, self._fit_data)
             te_bootstraps = np.zeros(
                 shape=(X.shape[0], self.t_groups.shape[0], n_bootstraps)
             )
+            rng = np.random.default_rng(seed) if seed is not None else None
 
             logger.info("Bootstrap Confidence Intervals")
             for i in tqdm(range(n_bootstraps)):
+                bootstrap_seed = (
+                    int(rng.integers(np.iinfo(np.int32).max))
+                    if rng is not None
+                    else None
+                )
                 te_b = self.bootstrap(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
+                    X,
+                    assignment,
+                    treatment,
+                    y,
+                    p,
+                    pZ,
+                    size=bootstrap_size,
+                    seed=bootstrap_seed,
                 )
                 te_bootstraps[:, :, i] = te_b
 
@@ -580,6 +595,7 @@ class BaseDRIVLearner(SerializableLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.propensity_assign = propensity_assign_global
             self._cv_seed, self._fit_data = fit_data_global
 
             return (te, te_lower, te_upper)
@@ -751,14 +767,28 @@ class BaseDRIVLearner(SerializableLearner):
             models_mu_c_global = deepcopy(self.models_mu_c)
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_global = deepcopy(self.models_tau)
+            propensity_assign_global = self.propensity_assign
             fit_data_global = (self._cv_seed, self._fit_data)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
+            rng = np.random.default_rng(seed) if seed is not None else None
 
             for n in tqdm(range(n_bootstraps)):
+                bootstrap_seed = (
+                    int(rng.integers(np.iinfo(np.int32).max))
+                    if rng is not None
+                    else None
+                )
                 cate_b = self.bootstrap(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
+                    X,
+                    assignment,
+                    treatment,
+                    y,
+                    p,
+                    pZ,
+                    size=bootstrap_size,
+                    seed=bootstrap_seed,
                 )
                 ate_bootstraps[:, n] = cate_b.mean(axis=0)
 
@@ -775,6 +805,7 @@ class BaseDRIVLearner(SerializableLearner):
             self.models_mu_c = deepcopy(models_mu_c_global)
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau = deepcopy(models_tau_global)
+            self.propensity_assign = propensity_assign_global
             self._cv_seed, self._fit_data = fit_data_global
             return ate, ate_lower, ate_upper
 
@@ -799,8 +830,9 @@ class BaseDRIVLearner(SerializableLearner):
 
     def bootstrap(self, X, assignment, treatment, y, p, pZ, size=10000, seed=None):
         """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population."""
-        idxs = np.random.choice(np.arange(0, X.shape[0]), size=size)
-        X_b = X[idxs]
+        rng = np.random.default_rng(seed) if seed is not None else np.random
+        idxs = rng.choice(np.arange(0, n_rows(X)), size=size)
+        X_b = filter_index(X, idxs)
 
         if isinstance(p[0], (np.ndarray, pd.Series)):
             p0_b = {self.t_groups[0]: convert_pd_to_np(p[0])[idxs]}
