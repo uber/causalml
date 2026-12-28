@@ -1,6 +1,9 @@
 import numpy as np
 import pandas as pd
+import pytest
 
+from lightgbm import LGBMClassifier
+from sklearn.dummy import DummyClassifier
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 
@@ -78,6 +81,50 @@ def test_counterfactual_unit_selection_exact_benefit_is_continuous_with_bounds()
 
     assert exact_payoff.shape == (data.shape[0], 1)
     np.testing.assert_allclose(exact_payoff.ravel(), bounds_payoff, atol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "arm, outcome, learner",
+    [
+        (0, 0, DummyClassifier(strategy="prior")),
+        (0, 1, DummyClassifier(strategy="prior")),
+        (1, 0, DummyClassifier(strategy="prior")),
+        (1, 1, DummyClassifier(strategy="prior")),
+        (1, 1, LGBMClassifier(n_estimators=1, n_jobs=1, verbosity=-1)),
+    ],
+)
+@pytest.mark.parametrize("exact", [True, False], ids=["exact", "bounds"])
+def test_counterfactual_unit_selection_with_one_class_in_an_arm(
+    arm, outcome, learner, exact
+):
+    data = _make_unbalanced_unit_selection_data()
+    data.loc[data["treatment"] == arm, "outcome"] = outcome
+    treatment_probability = outcome if arm == 1 else 0.6
+    control_probability = outcome if arm == 0 else 0.25
+
+    theta, gamma, beta = 3, 5, 8
+    delta = 0 if exact else 2
+    cus = CounterfactualUnitSelector(
+        learner=learner,
+        nevertaker_payoff=theta,
+        alwaystaker_payoff=gamma,
+        complier_payoff=beta,
+        defier_payoff=delta,
+        organic_conversion=control_probability,
+    )
+    cus.fit(data=data, treatment="treatment", outcome="outcome")
+    payoff = cus.predict(data=data, treatment="treatment", outcome="outcome")
+
+    # With one constant arm, the smaller conversion rate is the always-taker share.
+    always = min(treatment_probability, control_probability)
+    expected = (
+        theta * (1 - max(treatment_probability, control_probability))
+        + gamma * always
+        + beta * (treatment_probability - always)
+        + delta * (control_probability - always)
+    )
+    assert payoff.shape == ((len(data), 1) if exact else (len(data),))
+    np.testing.assert_allclose(payoff, expected, atol=1e-8)
 
 
 def test_counterfactual_unit_selection():

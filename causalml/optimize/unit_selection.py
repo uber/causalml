@@ -155,6 +155,12 @@ class CounterfactualUnitSelector:
         self.trt_model = trt_learner.fit(X[treated], y[treated])
         self.ctr_model = ctr_learner.fit(X[~treated], y[~treated])
 
+    @staticmethod
+    def _conversion_probability(model, X):
+        if len(model.classes_) == 1:
+            return np.full((X.shape[0], 1), model.classes_[0] == 1, dtype=float)
+        return model.predict_proba(X)[:, [1]]
+
     def _get_exact_benefit(self, data, treatment, outcome):
         """
         Calculates the exact benefit function of Theorem 4 in Li and Pearl (2019).
@@ -166,8 +172,8 @@ class CounterfactualUnitSelector:
 
         X = data.drop([treatment, outcome], axis=1)
 
-        pr_y1_w1 = self.trt_model.predict_proba(X)[:, [1]]
-        pr_y1_w0 = self.ctr_model.predict_proba(X)[:, [1]]
+        pr_y1_w1 = self._conversion_probability(self.trt_model, X)
+        pr_y1_w0 = self._conversion_probability(self.ctr_model, X)
 
         benefit = (beta - theta) * pr_y1_w1 + (gamma - beta) * pr_y1_w0 + theta
 
@@ -217,20 +223,19 @@ class CounterfactualUnitSelector:
         theta = self.nevertaker_payoff
         delta = self.defier_payoff
 
-        pr_y0_w1, pr_y1_w1 = np.split(
-            self.trt_model.predict_proba(X), indices_or_sections=2, axis=1
-        )
-        pr_y0_w0, pr_y1_w0 = np.split(
-            self.ctr_model.predict_proba(X), indices_or_sections=2, axis=1
-        )
+        pr_y1_w1 = self._conversion_probability(self.trt_model, X)
+        pr_y1_w0 = self._conversion_probability(self.ctr_model, X)
+        pr_y0_w1 = 1 - pr_y1_w1
+        pr_y0_w0 = 1 - pr_y1_w0
 
         segment_prob = self.segment_model.predict_proba(X)
         segment_name = self.segment_model.classes_
 
-        pr_y1w1_x = segment_prob[:, segment_name == "AC"]
-        pr_y0w0_x = segment_prob[:, segment_name == "NC"]
-        pr_y1w0_x = segment_prob[:, segment_name == "AD"]
-        pr_y0w1_x = segment_prob[:, segment_name == "ND"]
+        # An absent segment sums to a zero column.
+        pr_y1w1_x = segment_prob[:, segment_name == "AC"].sum(axis=1, keepdims=True)
+        pr_y0w0_x = segment_prob[:, segment_name == "NC"].sum(axis=1, keepdims=True)
+        pr_y1w0_x = segment_prob[:, segment_name == "AD"].sum(axis=1, keepdims=True)
+        pr_y0w1_x = segment_prob[:, segment_name == "ND"].sum(axis=1, keepdims=True)
 
         if self.organic_conversion is not None:
             pr_y_x = self.organic_conversion
