@@ -379,6 +379,21 @@ def test_compute_r_residuals_shape(synthetic_data):
     assert np.isfinite(w_residual).all()
 
 
+@pytest.mark.parametrize("score", [dr_score, plug_in_t_score])
+def test_cate_score_keeps_dataframe_columns(score):
+    X = pd.DataFrame({"age": np.arange(20)}, index=np.arange(100, 120))
+    w = np.tile([0, 1], 10)
+    df = pd.DataFrame({"w": w, "y": X["age"].to_numpy() + w, "model": 1.0})
+    learner = make_pipeline(
+        make_column_transformer(("passthrough", ["age"])), LinearRegression()
+    )
+    kwargs = {"p": np.full(len(X), 0.5)} if score is dr_score else {}
+
+    scores = score(df, X=X, learner=learner, random_state=RANDOM_SEED, **kwargs)
+
+    assert scores["model"] == pytest.approx(0.0)
+
+
 def test_compute_r_residuals_keeps_dataframe_columns(synthetic_data):
     df, X = synthetic_data
     X = pd.DataFrame(X).add_prefix("x")
