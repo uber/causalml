@@ -33,6 +33,8 @@ def mape(y, p):
         e (numpy.float64): MAPE
     """
 
+    # The absolute value of the smallest signed integer overflows its dtype.
+    y = np.asarray(y, dtype=float)
     filt = np.abs(y) > EPS
     if not filt.any():
         raise ValueError(
@@ -51,6 +53,9 @@ def smape(y, p):
     Returns:
         e (numpy.float64): sMAPE
     """
+    # Promote before subtraction and addition to avoid integer wraparound.
+    y = np.asarray(y, dtype=float)
+    p = np.asarray(p, dtype=float)
     denominator = np.abs(y) + np.abs(p)
     # Where the target and the prediction are both zero the prediction is exact,
     # and the 0 / 0 term is defined as 0 rather than propagating a NaN.
