@@ -474,11 +474,10 @@ class _MPLCTreeExporter(_MPLTreeExporter):
             node_string += str(tree.n_node_samples[node_id]) + characters[4]
 
         # Write the number of samples per treatment and control groups
-        if self.groups_count:
+        groups_count = self.groups_count and self.causal_tree._groups_cnt
+        if groups_count:
             for group in self.treatment_groups:
-                node_string += (
-                    f"Group {group} = {self.causal_tree._groups_cnt[node_id][group]} "
-                )
+                node_string += f"Group {group} = {groups_count[node_id][group]} "
             node_string += characters[4]
 
         # Write treatment effect p-values
@@ -489,7 +488,7 @@ class _MPLCTreeExporter(_MPLTreeExporter):
                     node_string += f"p_value({group}) = {p}" + characters[4]
                 else:
                     node_string += f"p_value({group}) = N/A" + characters[4]
-        elif not self.groups_count:
+        elif not groups_count:
             node_string += characters[4]
 
         # Write node class distribution / regression value
@@ -635,6 +634,7 @@ def plot_causal_tree(
                 When set to ``True``, show the impurity at each node.
         groups_count: bool, default=True
                 Add the number of treatment and control groups
+                Requires the tree to be fitted with ``groups_cnt=True``.
         treatment_groups: tuple, default=(0, 1)
                 Treatment and control groups labels
         pvalue: bool, default=False
