@@ -78,6 +78,14 @@ def create_table_one(data, treatment_col, features, with_std=True, with_counts=T
     return t1
 
 
+def _abs_difference(values, value):
+    """Absolute difference, without wraparound below zero for unsigned values."""
+    is_sparse = isinstance(values.dtype, pd.SparseDtype)
+    if pd.api.types.is_unsigned_integer_dtype(values.dtype) and not is_sparse:
+        return np.maximum(values, value) - np.minimum(values, value)
+    return np.abs(values - value)
+
+
 class NearestNeighborMatch:
     """
     Propensity score matching based on the nearest neighbor algorithm.
@@ -249,6 +257,15 @@ class NearestNeighborMatch:
             )
             # unpack score_cols for the single-variable matching case
             score_col = score_cols[0]
+            score_dtype = match_to[score_col].dtype
+            if (
+                pd.api.types.is_signed_integer_dtype(score_dtype)
+                and not isinstance(score_dtype, pd.SparseDtype)
+                and score_dtype.itemsize < 8
+            ):
+                # Differences of small signed integers can overflow their own type.
+                wide = "int64" if isinstance(score_dtype, np.dtype) else "Int64"
+                match_from, match_to = match_from.astype(wide), match_to.astype(wide)
 
             if self.shuffle:
                 from_indices = self.random_state.permutation(match_from.index)
@@ -283,7 +300,7 @@ class NearestNeighborMatch:
                     available = np.flatnonzero(unmatched)
                     if len(available) == 0:
                         break
-                    dist = np.abs(to_values[available] - from_value)
+                    dist = _abs_difference(to_values[available], from_value)
                     kth = min(self.ratio, len(dist) - 1)
                     from_idx_added = False
                     for pos in np.argpartition(dist, kth)[: self.ratio]:
@@ -300,9 +317,9 @@ class NearestNeighborMatch:
                 match_to["unmatched"] = True
 
                 for from_idx in from_indices:
-                    dist = np.abs(
-                        match_to.loc[match_to.unmatched, score_col]
-                        - match_from.loc[from_idx, score_col]
+                    dist = _abs_difference(
+                        match_to.loc[match_to.unmatched, score_col],
+                        match_from.loc[from_idx, score_col],
                     )
                     # Stop early once the control pool is exhausted; otherwise
                     # np.argpartition below would be called on an empty array.

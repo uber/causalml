@@ -33,6 +33,8 @@ def mape(y, p):
         e (numpy.float64): MAPE
     """
 
+    # The absolute value of the smallest signed integer overflows its dtype.
+    y = np.asarray(y, dtype=float)
     filt = np.abs(y) > EPS
     if not filt.any():
         raise ValueError(
@@ -51,6 +53,9 @@ def smape(y, p):
     Returns:
         e (numpy.float64): sMAPE
     """
+    # Promote before subtraction and addition to avoid integer wraparound.
+    y = np.asarray(y, dtype=float)
+    p = np.asarray(p, dtype=float)
     denominator = np.abs(y) + np.abs(p)
     # Where the target and the prediction are both zero the prediction is exact,
     # and the 0 / 0 term is defined as 0 rather than propagating a NaN.
@@ -106,8 +111,10 @@ def gini(y, p):
     l_ones = np.linspace(1 / n_samples, 1, n_samples)
 
     def _gini_sorted_by(key):
-        # sort y on key (from largest to smallest)
-        order = np.argsort(-key, kind="stable")
+        # Bitwise inversion reverses integer order without overflowing
+        # at the minimum value or losing precision on large uint64 scores.
+        descending = ~key if np.issubdtype(key.dtype, np.integer) else -key
+        order = np.argsort(descending, kind="stable")
         y_sorted = y[order]
         # rows with tied keys have no order between them, so give each
         # row in a tie the group's mean y; otherwise the result depends

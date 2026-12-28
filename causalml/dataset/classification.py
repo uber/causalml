@@ -662,15 +662,16 @@ def make_uplift_classification(
             and n_uplift_decrease_dict[treatment_key_i] > 0
         ):
             x_uplift_decrease_name = []
-            if delta_uplift_decrease_dict[treatment_key_i] > positive_class_proportion:
+            decrease_delta = abs(delta_uplift_decrease_dict[treatment_key_i])
+
+            if decrease_delta > positive_class_proportion:
                 raise ValueError(
                     f"delta_uplift_decrease_dict[{treatment_key_i!r}] cannot exceed "
                     f"positive_class_proportion ({positive_class_proportion})"
                 )
+
             # Only a positive label can decrease, so scale by the positive share.
-            adjust_class_proportion = (
-                delta_uplift_decrease_dict[treatment_key_i] / positive_class_proportion
-            )
+            adjust_class_proportion = decrease_delta / positive_class_proportion
             X_decrease, Y_decrease = make_classification(
                 n_samples=n_all,
                 n_features=n_uplift_decrease_dict[treatment_key_i],

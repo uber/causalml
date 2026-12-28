@@ -333,6 +333,47 @@ class TestCausalRandomForestCase(CausalTreeBase):
             assert crforest_test_var.shape[0] == X_test.shape[0]
 
 
+def _heterogeneous_effect_data(n=2000, base_effect=2.0):
+    """Two effect groups whose shared effect makes the root's causal MSE negative."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(n, 3))
+    treatment = rng.randint(0, 2, size=n)
+    tau = base_effect + 2.0 * (X[:, 0] > 0)
+    y = X[:, 1] + treatment * tau + rng.normal(size=n)
+    return X, treatment, y
+
+
+@pytest.mark.parametrize("honesty", (False, True))
+def test_causal_tree_max_leaf_nodes_splits_nodes_with_negative_impurity(honesty):
+    X, treatment, y = _heterogeneous_effect_data()
+    params = dict(min_samples_leaf=100, honesty=honesty, random_state=RANDOM_SEED)
+
+    full = CausalTreeRegressor(**params).fit(X, treatment=treatment, y=y)
+    assert full.tree_.impurity[0] < 0
+    assert full.tree_.n_leaves > 2
+
+    # On these data, a cap the tree does not reach gives the same leaves and effects.
+    uncapped = CausalTreeRegressor(max_leaf_nodes=len(X), **params)
+    uncapped.fit(X, treatment=treatment, y=y)
+    assert uncapped.tree_.n_leaves == full.tree_.n_leaves
+    np.testing.assert_allclose(uncapped.predict(X), full.predict(X))
+
+    # The best single split separates the two effect groups.
+    stump = CausalTreeRegressor(max_leaf_nodes=2, **params)
+    stump.fit(X, treatment=treatment, y=y)
+    assert stump.tree_.n_leaves == 2
+    assert stump.tree_.feature[0] == 0
+
+
+def test_causal_forest_max_leaf_nodes_splits_nodes_with_negative_impurity():
+    X, treatment, y = _heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=5, max_leaf_nodes=4, min_samples_leaf=50, random_state=RANDOM_SEED
+    )
+    forest.fit(X, treatment=treatment, y=y)
+    assert [tree.tree_.n_leaves for tree in forest.estimators_] == [4] * 5
+
+
 def test_CausalRandomForestRegressor_no_inf_predictions():
     """Test that CausalRandomForestRegressor does not predict inf values
     when some tree splits have zero-count treatment/control groups (#589)."""

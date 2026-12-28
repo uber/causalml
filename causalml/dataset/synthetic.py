@@ -379,7 +379,7 @@ def get_synthetic_preds_holdout(
     # Predict p_hat because e would not be directly observed in real-life
     p_model = ElasticNetPropensityModel()
     p_hat_train = p_model.fit_predict(X_train, w_train)
-    p_hat_val = p_model.fit_predict(X_val, w_val)
+    p_hat_val = p_model.predict(X_val)
 
     if estimators:
         for name, learner in estimators.items():

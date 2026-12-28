@@ -1,6 +1,7 @@
 import logging
 
 import numpy as np
+import pandas as pd
 from causalml.propensity import compute_propensity_score
 from causalml.inference._arg_order import shim_arg_order
 from sklearn.ensemble import GradientBoostingRegressor
@@ -8,6 +9,39 @@ from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
 
 logger = logging.getLogger("causalml")
+
+
+def _as_feature_matrix(X):
+    """Keep a DataFrame, with its column names and dtypes, and convert the rest.
+
+    Models may reject a DataFrame whose column names are repeated or not all
+    strings, so that one is converted too.
+    """
+    if (
+        isinstance(X, pd.DataFrame)
+        and X.columns.is_unique
+        and all(type(name) is str for name in X.columns)
+    ):
+        return X
+    return np.asarray(X)
+
+
+def _select_rows(X, index):
+    """Select rows of a DataFrame or an array by position."""
+    return X.iloc[index] if isinstance(X, pd.DataFrame) else X[index]
+
+
+def _append_treatment(X, treatment):
+    """Append the treatment to X by row position as the last column."""
+    if isinstance(X, pd.DataFrame):
+        name = "_w"
+        while name in X.columns:
+            name = "_" + name
+        X_w = X.copy()
+        # The same dtype in fit() and predict(), whatever the dtype of the treatment.
+        X_w.insert(X.shape[1], name, np.asarray(treatment, dtype=float))
+        return X_w
+    return np.concatenate([X, treatment.reshape(-1, 1)], axis=1)
 
 
 @shim_arg_order
@@ -83,27 +117,25 @@ class PolicyLearner:
         self._tau_pred = np.zeros(len(y))
 
         for train_index, test_index in self.cv.split(y):
-            X_train, X_test = X[train_index], X[test_index]
+            X_train = _select_rows(X, train_index)
+            X_test = _select_rows(X, test_index)
             w_train, w_test = w[train_index], w[test_index]
             y_train, _ = y[train_index], y[test_index]
 
-            self.model_mu.fit(
-                np.concatenate([X_train, w_train.reshape(-1, 1)], axis=1), y_train
-            )
+            self.model_mu.fit(_append_treatment(X_train, w_train), y_train)
             self._y_pred[test_index] = self.model_mu.predict(
-                np.concatenate([X_test, w_test.reshape(-1, 1)], axis=1)
+                _append_treatment(X_test, w_test)
             )
             self._tau_pred[test_index] = self.model_mu.predict(
-                np.concatenate([X_test, np.ones((len(w_test), 1))], axis=1)
-            ) - self.model_mu.predict(
-                np.concatenate([X_test, np.zeros((len(w_test), 1))], axis=1)
-            )
+                _append_treatment(X_test, np.ones(len(w_test)))
+            ) - self.model_mu.predict(_append_treatment(X_test, np.zeros(len(w_test))))
 
     def _treatment_estimate(self, X, w):
         self._w_pred = np.zeros(len(w))
 
         for train_index, test_index in self.cv.split(w):
-            X_train, X_test = X[train_index], X[test_index]
+            X_train = _select_rows(X, train_index)
+            X_test = _select_rows(X, test_index)
             w_train, w_test = w[train_index], w[test_index]
 
             self._w_pred[test_index], _ = compute_propensity_score(
@@ -120,7 +152,9 @@ class PolicyLearner:
         """Fit the treatment assignment policy learner.
 
         Args:
-            X (np.array or pd.DataFrame): a feature matrix
+            X (np.array or pd.DataFrame): a feature matrix. A DataFrame with unique ``str`` column names
+                is passed to the models as a DataFrame, otherwise as an array. The outcome model gets
+                the treatment as an extra last column.
             treatment (np.array or pd.Series): a treatment vector (1 if treated, otherwise 0)
             y (np.array or pd.Series): an outcome vector
             p (optional, np.array or pd.Series): user provided propensity score vector between 0 and 1
@@ -130,7 +164,8 @@ class PolicyLearner:
             self: returns an instance of self.
         """
         # The folds are selected by row position, not by index label.
-        X, treatment, y = np.asarray(X), np.asarray(treatment), np.asarray(y)
+        X = _as_feature_matrix(X)
+        treatment, y = np.asarray(treatment), np.asarray(y)
 
         logger.info(
             "generating out-of-fold CV outcome estimates with {}".format(self.model_mu)
@@ -168,7 +203,7 @@ class PolicyLearner:
             (numpy.ndarray): predictions of treatment assignment.
         """
 
-        return self.model_pi.predict(np.asarray(X))
+        return self.model_pi.predict(_as_feature_matrix(X))
 
     def predict_proba(self, X):
         """Predict treatment assignment score that optimizes the outcome.
@@ -181,7 +216,7 @@ class PolicyLearner:
                 for every row when the policy model never saw the treat class (class 1).
         """
 
-        proba = self.model_pi.predict_proba(np.asarray(X))
+        proba = self.model_pi.predict_proba(_as_feature_matrix(X))
         classes = getattr(self.model_pi, "classes_", None)
         if classes is None:
             return proba[:, 1]

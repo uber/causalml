@@ -99,3 +99,21 @@ def test_semi_synth_data_keep_the_segment_effects(binary):
 
     effects = data.groupby("segment")["tau_i"].mean()
     np.testing.assert_allclose(effects / scale, [0, 0.4], atol=0.05)
+
+
+def test_generate_preserves_requested_sample_size():
+    rng = np.random.default_rng(42)
+    X = pd.DataFrame(rng.uniform(size=(100, 2)), columns=["a", "b"])
+    w = pd.Series([0] * 29 + [1] * 71, name="w")
+    y = X["a"] + w + rng.normal(size=len(X))
+    generator = SemiSynthDataGenerator(
+        Q=2, B=1, M=2, maxdepths=[1], lambdas=[1.0], n_jobs=1
+    )
+    generator.fit(X, w, y, initial_taus=[0.5, 1.0])
+
+    for n in (None, 1, 5, 101):
+        expected = len(X) if n is None else n
+        for batch in generator.generate(K=2, n=n):
+            for data in batch:
+                assert len(data) == expected
+                assert abs(data["w"].sum() - expected * w.mean()) <= 0.5

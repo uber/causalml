@@ -66,6 +66,21 @@ def test_mape_ignores_zero_targets_but_keeps_the_rest():
     assert isclose(mape(y, p), 0.1125)
 
 
+def test_mape_keeps_minimum_signed_target():
+    y = np.array([-128, 1], dtype=np.int8)
+    p = np.array([0, 1], dtype=np.int8)
+    assert isclose(mape(y, p), 0.5)
+
+
+@pytest.mark.parametrize(
+    "target, prediction, expected", [(0, 1, 2.0), (200, 56, 1.125)]
+)
+def test_smape_unsigned_inputs(target, prediction, expected):
+    y = np.array([target], dtype=np.uint8)
+    p = np.array([prediction], dtype=np.uint8)
+    assert isclose(smape(y, p), expected)
+
+
 def test_smape_is_zero_when_target_and_prediction_are_both_zero():
     y = np.zeros(100)
     p = np.zeros(100)
@@ -116,3 +131,17 @@ def test_gini_constant_target_scores_zero():
     assert isclose(gini(np.ones(4), p), 0.0)
     assert isclose(gini(np.zeros(4), p), 0.0)
     assert isclose(gini(np.full(4, -2.0), p), 0.0)
+
+
+@pytest.mark.parametrize(
+    "p",
+    [
+        np.array([0, 1], dtype=np.uint8),
+        np.array([-128, 0], dtype=np.int8),
+        np.array([2**63, 2**63 + 1], dtype=np.uint64),
+    ],
+)
+def test_gini_ranks_integer_predictions(p):
+    y = np.array([0, 1])
+    assert isclose(gini(y, p), 1.0)
+    assert isclose(gini(y, p[::-1]), -1.0)

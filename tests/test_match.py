@@ -737,3 +737,44 @@ def test_nearest_neighbor_match_with_duplicate_index(replace):
 
     assert matched[False] == matched[True]
     assert matched[False] == ["C0", "C3", "C4", "T0", "T1", "T2"]
+
+
+@pytest.mark.parametrize(
+    "dtype, scores",
+    [
+        # 100 - 101 wraps to 255 in uint8, and -100 - 100 wraps to 56 in int8.
+        ("uint8", [101, 100, 105]),
+        ("uint64", [101, 100, 105]),
+        ("UInt8", [101, 100, 105]),
+        ("int8", [100, 40, -100]),
+        ("Int8", [100, 40, -100]),
+        ("int64", [101, 100, 105]),
+    ],
+)
+@pytest.mark.parametrize("treatment_to_control", [True, False])
+def test_nearest_neighbor_match_with_integer_scores(
+    dtype, scores, treatment_to_control
+):
+    df = pd.DataFrame({"treatment": [1, 0, 0], "score": scores})
+    df["score"] = df["score"].astype(dtype)
+    if not treatment_to_control:
+        df["treatment"] = 1 - df["treatment"]
+
+    matcher = NearestNeighborMatch(
+        caliper=1, shuffle=False, treatment_to_control=treatment_to_control
+    )
+    matched = matcher.match(df, treatment_col="treatment", score_cols=["score"])
+
+    assert matched.index.tolist() == [0, 1]
+    assert matched["score"].dtype == df["score"].dtype
+
+
+def test_nearest_neighbor_match_tells_large_integer_scores_apart():
+    # The three scores are equal as floats, but only the last control is a match.
+    df = pd.DataFrame({"treatment": [1, 0, 0], "score": [2**60 + 1, 2**60, 2**60 + 1]})
+    df["score"] = df["score"].astype("uint64")
+
+    matcher = NearestNeighborMatch(caliper=0, shuffle=False)
+    matched = matcher.match(df, treatment_col="treatment", score_cols=["score"])
+
+    assert matched.index.tolist() == [0, 2]
