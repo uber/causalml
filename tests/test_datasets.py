@@ -229,8 +229,12 @@ def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
 
 
 def _single_uplift(direction, delta, positive_class_proportion):
-    counts = {"increase": 0, "decrease": 0, direction: 2}
-    deltas = {"increase": 0.0, "decrease": 0.0, direction: delta}
+    return _uplift({direction: delta}, positive_class_proportion)
+
+
+def _uplift(deltas, positive_class_proportion):
+    counts = {"increase": 0, "decrease": 0, **dict.fromkeys(deltas, 2)}
+    deltas = {"increase": 0.0, "decrease": 0.0, **deltas}
     df, _ = make_uplift_classification(
         n_samples=50000,
         treatment_name=["control", "treatment1"],
@@ -265,3 +269,53 @@ def test_make_uplift_classification_accepts_negative_decrease_delta():
 def test_make_uplift_classification_rejects_decrease_above_base_rate(delta):
     with pytest.raises(ValueError, match="positive_class_proportion"):
         _single_uplift("decrease", delta, 0.1)
+
+
+@pytest.mark.parametrize(
+    "positive_class_proportion, increase, decrease",
+    [
+        (0.1, 0.2, 0.05),
+        (0.1, 0.1, 0.1),
+        (0.2, 0.3, 0.1),
+        (0.5, 0.1, 0.1),
+        (0.9, 0.05, 0.3),
+    ],
+)
+def test_make_uplift_classification_increase_and_decrease_in_one_arm(
+    positive_class_proportion, increase, decrease
+):
+    # The decrease was scaled by the control group's positive share, and labels
+    # raised twice kept their 1, so the two deltas did not add up.
+    effect = _uplift(
+        {"increase": increase, "decrease": decrease}, positive_class_proportion
+    )
+
+    assert effect == pytest.approx(increase - decrease, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "direction, positive_class_proportion", [("increase", 1.0), ("decrease", 0.0)]
+)
+def test_make_uplift_classification_zero_delta_without_labels_to_change(
+    direction, positive_class_proportion
+):
+    # Dividing the zero delta by the empty share raised ZeroDivisionError.
+    effect = _single_uplift(direction, 0.0, positive_class_proportion)
+
+    assert effect == pytest.approx(0.0, abs=0.01)
+
+
+def test_make_uplift_classification_increase_up_to_the_negative_share():
+    effect = _single_uplift("increase", 0.1, 0.9)
+
+    assert effect == pytest.approx(0.1, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "delta, positive_class_proportion", [(0.2, 0.9), (0.6, 0.5), (0.1, 1.0)]
+)
+def test_make_uplift_classification_rejects_increase_above_negative_share(
+    delta, positive_class_proportion
+):
+    with pytest.raises(ValueError, match="1 - positive_class_proportion"):
+        _single_uplift("increase", delta, positive_class_proportion)
