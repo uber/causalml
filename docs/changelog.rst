@@ -18,9 +18,6 @@ New Features
 
 Bug Fixes
 ~~~~~~~~~
-* Meta-learners, DRIV and causal trees now draw as many rows per bootstrap
-  as there are in the input by default. Pass ``bootstrap_size=10000`` to
-  retain the previous sample size (#1174).
 * ``GradientBoostedPropensityModel`` honors a custom ``early_stopping_rounds`` value
   when ``early_stop=True`` (#1229).
 * ``SensitivitySelectionBias.plot`` handles missing or repeated zero values in the alpha
