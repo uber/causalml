@@ -129,8 +129,8 @@ def get_cumlift(
     For details, see Section 4.1 of Gutierrez and G{\'e}rardy (2016), `Causal Inference
     and Uplift Modeling: A review of the literature`.
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -142,13 +142,13 @@ def get_cumlift(
     Returns:
         (pandas.DataFrame): average uplifts of model estimates in cumulative population
     """
+    use_oracle = (
+        treatment_effect_col in df.columns and df[treatment_effect_col].notnull().all()
+    )
     assert (
         (outcome_col in df.columns and df[outcome_col].notnull().all())
         and (treatment_col in df.columns and df[treatment_col].notnull().all())
-        or (
-            treatment_effect_col in df.columns
-            and df[treatment_effect_col].notnull().all()
-        )
+        or use_oracle
     ), "{outcome_col} and {treatment_col}, or {treatment_effect_col} should be present without null.".format(
         outcome_col=outcome_col,
         treatment_col=treatment_col,
@@ -169,9 +169,7 @@ def get_cumlift(
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
 
-        if treatment_effect_col in sorted_df.columns:
-            # When treatment_effect_col is given, use it to calculate the average treatment effects
-            # of cumulative population.
+        if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
             lift.append(
                 pd.Series(tau, index=sorted_df.index).cumsum() / sorted_df.index
@@ -218,8 +216,8 @@ def get_cumgain(
     For details, see Section 4.1 of Gutierrez and G{\'e}rardy (2016), `Causal Inference
     and Uplift Modeling: A review of the literature`.
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -262,8 +260,8 @@ def get_qini(
     For details, see Radcliffe (2007), `Using Control Group to Target on Predicted Lift:
     Building and Assessing Uplift Models`
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -276,13 +274,13 @@ def get_qini(
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates in population
     """
+    use_oracle = (
+        treatment_effect_col in df.columns and df[treatment_effect_col].notnull().all()
+    )
     assert (
         (outcome_col in df.columns and df[outcome_col].notnull().all())
         and (treatment_col in df.columns and df[treatment_col].notnull().all())
-        or (
-            treatment_effect_col in df.columns
-            and df[treatment_effect_col].notnull().all()
-        )
+        or use_oracle
     ), "{outcome_col} and {treatment_col}, or {treatment_effect_col} should be present without null.".format(
         outcome_col=outcome_col,
         treatment_col=treatment_col,
@@ -305,9 +303,7 @@ def get_qini(
         w = sorted_df[treatment_col].values
         sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
 
-        if treatment_effect_col in sorted_df.columns:
-            # When treatment_effect_col is given, use it to calculate the average treatment effects
-            # of cumulative population.
+        if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
             l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
         else:

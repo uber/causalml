@@ -822,6 +822,46 @@ def test_causal_tree_node_pvalues_small_group():
     assert has_none
 
 
+@pytest.mark.parametrize("groups_cnt", (False, True))
+def test_plot_causal_tree_shows_group_counts_if_collected(groups_cnt):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from causalml.inference.tree.plot import plot_causal_tree
+
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.randn(300, 2)
+    treatment = rng.randint(0, 2, 300)
+    y = treatment * X[:, 0]
+
+    model = CausalTreeRegressor(
+        groups_cnt=groups_cnt, max_depth=1, random_state=RANDOM_SEED
+    )
+    model.fit(X=X, treatment=treatment, y=y)
+
+    fig, ax = plt.subplots()
+    plot_causal_tree(model, ax=ax)
+    texts = [text.get_text() for text in ax.texts]
+    plt.close(fig)
+
+    assert len(texts) == model.tree_.node_count
+    assert all("samples = " in text for text in texts)
+    assert all(("Group 0 = " in text) == groups_cnt for text in texts)
+
+
+def test_causal_tree_refit_without_group_counts_drops_old_counts():
+    X = np.random.RandomState(RANDOM_SEED).randn(300, 2)
+    treatment = np.tile([0, 1], 150)
+    model = CausalTreeRegressor(groups_cnt=True, random_state=RANDOM_SEED)
+    model.fit(X=X, treatment=treatment, y=X[:, 0])
+    assert model._groups_cnt
+
+    model.set_params(groups_cnt=False)
+    model.fit(X=X[:200], treatment=treatment[:200], y=X[:200, 0])
+    assert not model._groups_cnt
+
+
 def test_plot_causal_tree_pvalue_nan_handling():
     """Test that zero-variance nodes (p-value nan) are rendered as N/A."""
     from causalml.inference.tree.plot import _MPLCTreeExporter

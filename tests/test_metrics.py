@@ -133,6 +133,17 @@ def test_gini_constant_target_scores_zero():
     assert isclose(gini(np.full(4, -2.0), p), 0.0)
 
 
+def test_gini_ranks_boolean_predictions():
+    y = np.array([0, 1, 0, 1])
+    p = np.array([0.1, 0.9, 0.2, 0.8]) > 0.5
+    assert isclose(gini(y, p), 1.0)
+    assert isclose(gini(y, ~p), -1.0)
+    # one of the three rows tied at True has a zero target
+    assert isclose(gini(y, np.array([True, True, False, True])), 0.5)
+    assert isclose(gini(y, np.ones(4, dtype=bool)), 0.0)
+    assert isclose(gini(y, np.zeros(4, dtype=bool)), 0.0)
+
+
 @pytest.mark.parametrize(
     "p",
     [

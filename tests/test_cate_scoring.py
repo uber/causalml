@@ -169,6 +169,16 @@ def test_dr_score_with_precomputed_pseudo_outcomes(synthetic_data):
     assert scores["perfect_model"] < scores["bad_model"]
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_dr_score_integer_pseudo_outcomes_do_not_overflow(dtype):
+    df = pd.DataFrame({"proxy": [0, 16], "near": [1, 15], "far": [16, 0]}, dtype=dtype)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy")
+
+    assert loss["near"] == 1
+    assert loss["far"] == 256
+
+
 def test_dr_score_shares_pseudo_outcomes_with_rate_score(synthetic_data):
     # The same pseudo-outcomes should be usable both for dr_score() and as
     # rate_score()'s treatment_effect_col, without re-fitting nuisances twice.
@@ -195,6 +205,23 @@ def test_dr_score_missing_X_and_pseudo_outcome_raises(synthetic_data):
     df, _ = synthetic_data
     with pytest.raises(ValueError):
         dr_score(df, treatment_col="w", outcome_col="y")
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"n_bootstrap": 1}, "n_bootstrap"),
+        ({"alpha": 0}, "alpha"),
+        ({"alpha": 1}, "alpha"),
+    ],
+)
+def test_dr_score_rejects_invalid_bootstrap_args_only_for_ci(kwargs, message):
+    df = pd.DataFrame({"proxy": [0, 1, 0, 1], "model": [0, 1, 1, 0]})
+    with pytest.raises(ValueError, match=message):
+        dr_score(df, pseudo_outcome_col="proxy", return_ci=True, **kwargs)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy", **kwargs)
+    assert loss["model"] == 0.5
 
 
 def test_dr_score_return_ci_returns_dataframe(synthetic_data):
@@ -377,6 +404,21 @@ def test_compute_r_residuals_shape(synthetic_data):
     assert w_residual.shape == (len(df),)
     assert np.isfinite(y_residual).all()
     assert np.isfinite(w_residual).all()
+
+
+@pytest.mark.parametrize("score", [dr_score, plug_in_t_score])
+def test_cate_score_keeps_dataframe_columns(score):
+    X = pd.DataFrame({"age": np.arange(20)}, index=np.arange(100, 120))
+    w = np.tile([0, 1], 10)
+    df = pd.DataFrame({"w": w, "y": X["age"].to_numpy() + w, "model": 1.0})
+    learner = make_pipeline(
+        make_column_transformer(("passthrough", ["age"])), LinearRegression()
+    )
+    kwargs = {"p": np.full(len(X), 0.5)} if score is dr_score else {}
+
+    scores = score(df, X=X, learner=learner, random_state=RANDOM_SEED, **kwargs)
+
+    assert scores["model"] == pytest.approx(0.0)
 
 
 def test_compute_r_residuals_keeps_dataframe_columns(synthetic_data):

@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from causalml.propensity import compute_propensity_score
 from causalml.inference._arg_order import shim_arg_order
+from sklearn.base import clone
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
@@ -89,6 +90,7 @@ class PolicyLearner:
         self.model_pi = (
             policy_learner if policy_learner is not None else DecisionTreeClassifier()
         )
+        self._policy_template = self.model_pi
         self.clip_bounds = clip_bounds
         self.cv = KFold(n_splits=n_fold, shuffle=True, random_state=random_state)
         self.calibration = calibration
@@ -122,13 +124,15 @@ class PolicyLearner:
             w_train, w_test = w[train_index], w[test_index]
             y_train, _ = y[train_index], y[test_index]
 
-            self.model_mu.fit(_append_treatment(X_train, w_train), y_train)
-            self._y_pred[test_index] = self.model_mu.predict(
+            # safe=False also supports custom learners without get_params.
+            model_mu = clone(self.model_mu, safe=False)
+            model_mu.fit(_append_treatment(X_train, w_train), y_train)
+            self._y_pred[test_index] = model_mu.predict(
                 _append_treatment(X_test, w_test)
             )
-            self._tau_pred[test_index] = self.model_mu.predict(
+            self._tau_pred[test_index] = model_mu.predict(
                 _append_treatment(X_test, np.ones(len(w_test)))
-            ) - self.model_mu.predict(_append_treatment(X_test, np.zeros(len(w_test))))
+            ) - model_mu.predict(_append_treatment(X_test, np.zeros(len(w_test))))
 
     def _treatment_estimate(self, X, w):
         self._w_pred = np.zeros(len(w))
@@ -143,7 +147,7 @@ class PolicyLearner:
                 treatment=w_train,
                 X_pred=X_test,
                 treatment_pred=w_test,
-                p_model=self.model_w,
+                p_model=clone(self.model_w, safe=False),
                 calibrate_p=self.calibration,
                 clip_bounds=self.clip_bounds,
             )
@@ -162,6 +166,9 @@ class PolicyLearner:
 
         Returns:
             self: returns an instance of self.
+
+        Raises:
+            ValueError: If all doubly robust scores are zero.
         """
         # The folds are selected by row position, not by index label.
         X = _as_feature_matrix(X)
@@ -185,11 +192,18 @@ class PolicyLearner:
             1 - self._w_pred
         ) * (y - self._y_pred)
 
-        target = self._dr_score.copy()
-        target = np.sign(target)
+        # A zero-weight row has no preferred action and would add a third class.
+        scores = self._dr_score
+        nonzero = scores != 0
+        if not nonzero.any():
+            raise ValueError("Cannot fit a policy when all DR scores are zero.")
+        if not nonzero.all():
+            X = _select_rows(X, nonzero)
+            scores = scores[nonzero]
 
+        self.model_pi = clone(self._policy_template, safe=False)
         logger.info("training the treatment assignment model, {}".format(self.model_pi))
-        self.model_pi.fit(X, target, sample_weight=abs(self._dr_score))
+        self.model_pi.fit(X, np.sign(scores), sample_weight=np.abs(scores))
 
         return self
 

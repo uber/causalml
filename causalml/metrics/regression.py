@@ -113,7 +113,8 @@ def gini(y, p):
     def _gini_sorted_by(key):
         # Bitwise inversion reverses integer order without overflowing
         # at the minimum value or losing precision on large uint64 scores.
-        descending = ~key if np.issubdtype(key.dtype, np.integer) else -key
+        # NumPy cannot negate booleans, so they are inverted as well.
+        descending = ~key if key.dtype.kind in "biu" else -key
         order = np.argsort(descending, kind="stable")
         y_sorted = y[order]
         # rows with tied keys have no order between them, so give each

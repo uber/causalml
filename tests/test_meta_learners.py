@@ -49,6 +49,7 @@ from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import concat_treatment_col, prepend_column
+from causalml.propensity import ElasticNetPropensityModel
 from causalml.metrics import ape, auuc_score
 
 from .const import RANDOM_SEED, N_SAMPLE, ERROR_THRESHOLD, CONTROL_NAME, CONVERSION
@@ -2021,6 +2022,30 @@ def test_BaseRLearner_refit_with_p_discards_propensity(kind):
     np.testing.assert_array_equal(p[1], e_b)
 
 
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseRLearner_predict_returns_scores_of_a_classifier_propensity_learner(kind):
+    learner, X, treatment, y, _ = _r_learner_and_data(kind, RANDOM_SEED, 1.5)
+    learner.propensity_learner = LogisticRegression()
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    expected = learner.propensity_model[1].predict_proba(X)[:, 1]
+    np.testing.assert_allclose(p[1], np.clip(expected, 1e-3, 1 - 1e-3))
+    assert len(np.unique(p[1])) > 2
+
+
+def test_BaseRLearner_predict_keeps_the_clip_bounds_of_the_propensity_model():
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
+    learner.propensity_learner = ElasticNetPropensityModel(clip_bounds=(1e-5, 0.9999))
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    assert p[1].min() == 1e-5
+    np.testing.assert_array_equal(p[1], learner.propensity_model[1].predict(X))
+
+
 def test_BaseRLearner_bootstrap_keeps_propensity():
     """The bootstrap refits with p, which must not discard the propensity
     models of the fit without p."""
@@ -2088,6 +2113,28 @@ def test_BaseXLearner_refit_with_p_discards_propensity_multi_treatment():
 
     te = learner.predict(X=X, p=p)
     assert te.shape == (n, 2) and np.all(np.isfinite(te))
+
+
+@pytest.mark.parametrize("estimate_ate", [False, True])
+def test_BaseXLearner_bootstrap_restores_shared_control_model(estimate_ate):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = np.tile([0, 1, 2], 40)
+    y = X[:, 0] + treatment + rng.normal(size=len(X))
+    p = {group: np.full(len(X), 0.5) for group in (1, 2)}
+    learner = BaseXRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    kwargs = dict(X=X, treatment=treatment, y=y, p=p, n_bootstraps=3, bootstrap_size=90)
+
+    if estimate_ate:
+        learner.estimate_ate(bootstrap_ci=True, **kwargs)
+    else:
+        learner.fit_predict(return_ci=True, **kwargs)
+
+    control = treatment == 0
+    expected = LinearRegression().fit(X[control], y[control])
+    np.testing.assert_allclose(learner.model_mu_c.predict(X), expected.predict(X))
+    for group in (1, 2):
+        assert learner.models_mu_c[group] is learner.model_mu_c
 
 
 def test_BaseXLearner_bootstrap_keeps_propensity_of_fit():
@@ -3316,6 +3363,41 @@ def test_r_learner_cross_val_predict_respects_cv_n_jobs(make_learner, binary_out
     assert cross_val_predict.call_args.kwargs["n_jobs"] == 1
 
 
+@pytest.mark.parametrize(
+    "learner_cls, outcome_cls",
+    [(BaseRRegressor, LinearRegression), (BaseRClassifier, LogisticRegression)],
+)
+def test_rlearner_copies_supplied_models_on_each_fit(learner_cls, outcome_cls):
+    from causalml.propensity import ElasticNetPropensityModel
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = rng.integers(0, 2, size=len(X))
+    y = rng.integers(0, 2, size=len(X))
+    outcome = outcome_cls()
+    effect = LinearRegression()
+    propensity = ElasticNetPropensityModel()
+    learner = learner_cls(
+        outcome_learner=outcome,
+        effect_learner=effect,
+        propensity_learner=propensity,
+        random_state=RANDOM_SEED,
+    )
+
+    p = np.full(len(X), 0.5)
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert hasattr(learner.model_mu, "coef_")
+    assert not hasattr(outcome, "coef_")
+    assert learner.model_tau is not effect
+    assert learner.model_p is not propensity
+
+    mu, tau, prop = learner.model_mu, learner.model_tau, learner.model_p
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert learner.model_mu is not mu
+    assert learner.model_tau is not tau
+    assert learner.model_p is not prop
+
+
 def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     y, X, treatment, _, _, _ = generate_regression_data()
     treatment = np.where(treatment == 1, np.random.choice(["a", "b"], len(y)), "c")
@@ -3324,6 +3406,8 @@ def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     a.fit(X=X, treatment=treatment, y=y)
     b.fit(X=X, treatment=treatment, y=y)
 
+    assert a.propensity_learner is None
+    assert a.model_p is not b.model_p
     assert a.propensity_model["a"] is not a.propensity_model["b"]
     assert a.propensity_model["a"] is not b.propensity_model["a"]
 

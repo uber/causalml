@@ -14,9 +14,12 @@ def _fillna_nan_int(x):
     """Replace missing values in a column with NAN_INT.
 
     A pandas ``category`` column cannot take a value that is not one of its
-    categories, so it is cast to ``object`` first.
+    categories, and a string column cannot take an integer, so they are cast to
+    ``object`` first. String columns without missing values are left as they are.
     """
-    if isinstance(x.dtype, pd.CategoricalDtype):
+    if isinstance(x.dtype, pd.CategoricalDtype) or (
+        x.hasnans and pd.api.types.is_string_dtype(x.dtype)
+    ):
         x = x.astype(object)
     return x.fillna(NAN_INT)
 
@@ -200,6 +203,8 @@ class OneHotEncoder(base.BaseEstimator):
         )
 
     def fit(self, X, y=None):
+        # min_obs may have changed since __init__, e.g. through set_params
+        self.label_encoder.min_obs = self.min_obs
         self.label_encoder.fit(X)
 
         return self
@@ -243,7 +248,7 @@ class OneHotEncoder(base.BaseEstimator):
             sparse matrix encoding categorical variables into dummy variables
         """
 
-        self.label_encoder.fit(X)
+        self.fit(X)
 
         return self.transform(X)
 
