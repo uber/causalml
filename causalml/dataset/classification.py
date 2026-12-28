@@ -407,6 +407,9 @@ def make_uplift_classification_logistic(
     df1["control_conversion_prob_linear"] = df1["conversion_prob_linear"].values
 
     # uplift conversion
+    # Start from the control value for every row, because the loop updates
+    # conversion_prob_linear with the effect of the treatment a row is assigned to.
+    control_linear = df1["control_conversion_prob_linear"].values
     for treatment_key_i in treatment_name:
         if (
             treatment_key_i in delta_uplift_dict
@@ -424,9 +427,7 @@ def make_uplift_classification_logistic(
             ].values
             p2 = mean_dict[treatment_key_i]
             a20 = np.log(p2 / (1.0 - p2)) - a1
-            xb_array = df1["conversion_prob_linear"].values + (
-                x_uplift * coef_uplift
-            ).sum(axis=1)
+            xb_array = control_linear + (x_uplift * coef_uplift).sum(axis=1)
             xb_array_treatment = xb_array[treatment_index]
             a2 = fsolve(_softmax, a20, args=(p2, xb_array_treatment))[0]
             df1["%s_conversion_prob_linear" % (treatment_key_i)] = a2 + xb_array
@@ -434,9 +435,7 @@ def make_uplift_classification_logistic(
                 treatment_index, "%s_conversion_prob_linear" % (treatment_key_i)
             ].values
         else:
-            df1["%s_conversion_prob_linear" % (treatment_key_i)] = df1[
-                "conversion_prob_linear"
-            ].values
+            df1["%s_conversion_prob_linear" % (treatment_key_i)] = control_linear
 
     # generate conversion probability and true treatment effect ---------------------------------#
     df1["conversion_prob"] = 1 / (1 + np.exp(-df1["conversion_prob_linear"].values))

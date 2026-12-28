@@ -194,6 +194,35 @@ def test_make_uplift_classification_logistic_rejects_mix_without_uplift_features
         )
 
 
+def test_make_uplift_classification_logistic_true_effects_in_every_group():
+    # Each effect was added on top of the effect of the treatment a row had been
+    # assigned to, so a row's true effects depended on its own assignment.
+    df, _ = make_uplift_classification_logistic(
+        n_samples=100,
+        n_uplift_dict={"treatment1": 1, "treatment2": 1},
+        n_mix_informative_uplift_dict={},
+        delta_uplift_dict={"treatment1": 0.1, "treatment2": -0.05},
+    )
+    control = df["control_conversion_prob_linear"]
+
+    # The effect on the log-odds is linear in the treatment's own uplift feature.
+    for treatment, uplift_feature in [
+        ("treatment1", "x11_uplift_transformed"),
+        ("treatment2", "x12_uplift_transformed"),
+    ]:
+        effect = df[f"{treatment}_conversion_prob_linear"] - control
+        assert np.corrcoef(effect, df[uplift_feature])[0, 1] == pytest.approx(1)
+
+    # treatment3 has no delta, so it has no effect on any row.
+    assert (df["treatment3_true_effect"] == 0).all()
+
+    # The outcome is still drawn from the probability under the assigned treatment.
+    for group, rows in df.groupby("treatment_group_key"):
+        np.testing.assert_allclose(
+            rows["conversion_prob"], rows[f"{group}_conversion_prob"]
+        )
+
+
 @pytest.fixture
 def synthetic_summary():
     yield pd.DataFrame(
