@@ -48,7 +48,7 @@ Behavior Changes
   ``(pZ * (1 - pZ) * compliance)**2`` (with ``pZ * (1 - pZ)`` normalized by its mean)
   and match ``p``/``pZ`` Series by position (#1250); return the LATE and variance of the
   doubly robust score from ``BaseDRIVLearner.estimate_ate`` instead of the mean predicted
-  effect, and require ``assignment`` and ``pZ`` with ``pretrain=True`` (#PRNUM).
+  effect, and require ``assignment`` and ``pZ`` with ``pretrain=True`` (#1265).
 * **Evaluation & sensitivity:** average over tied scores in ``get_cumlift``,
   ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); scale
   unnormalized ``auuc_score``/``qini_score`` bootstrap half-samples to full sample size
