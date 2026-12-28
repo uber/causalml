@@ -330,3 +330,30 @@ def test_filter_scores_a_constant_feature_zero(method, order):
     assert imp.loc["constant", "score"] == 0
     assert imp.loc["constant", "p_value"] == 1
     assert imp["rank"].idxmin() == "binary"
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "int32"])
+@pytest.mark.parametrize("order", [2, 3])
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_powers_do_not_overflow_the_feature_dtype(method, order, dtype):
+    """An integer feature scores the same as its float copy (90**2 wraps in int8)."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    w = rng.randint(0, 2, n)
+    age = rng.randint(18, 91, n)
+    if dtype == "int32":
+        age = age * 1000
+    effect = 0.3 * ((age - age.mean()) / (age.max() - age.mean())) ** 2
+    df = pd.DataFrame(
+        {
+            "age": age.astype(float),
+            "noise": rng.normal(size=n),
+            "group": np.where(w == 1, "treatment", "control"),
+            "y": (rng.uniform(size=n) < 0.3 + effect * w).astype(int),
+        }
+    )
+    expected = _importance(df, ["age", "noise"], method, order)
+    actual = _importance(df.astype({"age": dtype}), ["age", "noise"], method, order)
+
+    assert expected.loc["age", "p_value"] < 1e-6
+    assert actual.loc["age", "score"] == pytest.approx(expected.loc["age", "score"])
