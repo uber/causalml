@@ -52,7 +52,7 @@ class BaseRLearner(BaseLearner):
         learner=None,
         outcome_learner=None,
         effect_learner=None,
-        propensity_learner=ElasticNetPropensityModel(),
+        propensity_learner=None,
         ate_alpha=0.05,
         control_name=0,
         n_fold=5,
@@ -92,6 +92,11 @@ class BaseRLearner(BaseLearner):
         self.random_state = random_state
         self.cv_n_jobs = cv_n_jobs
 
+    def _make_propensity_model(self):
+        if self.propensity_learner is None:
+            return ElasticNetPropensityModel()
+        return deepcopy(self.propensity_learner)
+
     def fit(self, X, treatment, y, p=None, sample_weight=None, verbose=True):
         """Fit the treatment effect and outcome models of the R learner.
 
@@ -118,8 +123,6 @@ class BaseRLearner(BaseLearner):
                 "Either `learner` or both `outcome_learner` and `effect_learner` "
                 "must be specified."
             )
-        if self.propensity_learner is None:
-            raise ValueError("`propensity_learner` must be specified.")
         check_treatment_vector(treatment, self.control_name)
         treatment_np = to_numpy(treatment)
         y_np = to_numpy(y)
@@ -133,11 +136,7 @@ class BaseRLearner(BaseLearner):
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
 
-        # Resolve model_p before fitting propensity models so a user-supplied
-        # propensity_learner is honored on the first fit. _set_propensity_models
-        # reads self.model_p, so setting it afterwards meant the first fit of a
-        # fresh object silently fell back to the default ElasticNet.
-        self.model_p = self.propensity_learner
+        self.model_p = self._make_propensity_model()
 
         if p is None:
             cv = StratifiedKFold(
@@ -155,12 +154,12 @@ class BaseRLearner(BaseLearner):
 
         # Resolve base models from stored constructor args (scikit-learn convention).
         self.model_mu = (
-            self.outcome_learner
+            deepcopy(self.outcome_learner)
             if self.outcome_learner is not None
             else deepcopy(self.learner)
         )
         self.model_tau = (
-            self.effect_learner
+            deepcopy(self.effect_learner)
             if self.effect_learner is not None
             else deepcopy(self.learner)
         )
@@ -532,7 +531,7 @@ class BaseRRegressor(BaseRLearner):
         learner=None,
         outcome_learner=None,
         effect_learner=None,
-        propensity_learner=ElasticNetPropensityModel(),
+        propensity_learner=None,
         ate_alpha=0.05,
         control_name=0,
         n_fold=5,
@@ -557,7 +556,7 @@ class BaseRClassifier(BaseRLearner):
         self,
         outcome_learner=None,
         effect_learner=None,
-        propensity_learner=ElasticNetPropensityModel(),
+        propensity_learner=None,
         ate_alpha=0.05,
         control_name=0,
         n_fold=5,
@@ -619,9 +618,7 @@ class BaseRClassifier(BaseRLearner):
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
 
-        # Set model_p before _set_propensity_models runs so a custom
-        # propensity_learner is used on the first fit (see BaseRLearner.fit).
-        self.model_p = self.propensity_learner
+        self.model_p = self._make_propensity_model()
 
         self.cv = KFold(
             n_splits=self.n_fold, shuffle=True, random_state=self.random_state
@@ -638,8 +635,8 @@ class BaseRClassifier(BaseRLearner):
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
 
         # Resolve base models from stored constructor args.
-        self.model_mu = self.outcome_learner
-        self.model_tau = self.effect_learner
+        self.model_mu = deepcopy(self.outcome_learner)
+        self.model_tau = deepcopy(self.effect_learner)
 
         self.models_tau = {group: deepcopy(self.model_tau) for group in self.t_groups}
         self.vars_c = {}
@@ -823,9 +820,7 @@ class XGBRRegressor(BaseRRegressor):
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
 
-        # Set model_p before _set_propensity_models runs so a custom
-        # propensity_learner is used on the first fit (see BaseRLearner.fit).
-        self.model_p = self.propensity_learner
+        self.model_p = self._make_propensity_model()
 
         self.cv = KFold(
             n_splits=self.n_fold, shuffle=True, random_state=self.random_state
@@ -968,7 +963,7 @@ class XGBRClassifier(BaseRClassifier):
 
     def __init__(
         self,
-        propensity_learner=ElasticNetPropensityModel(),
+        propensity_learner=None,
         ate_alpha=0.05,
         control_name=0,
         n_fold=5,
