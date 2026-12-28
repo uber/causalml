@@ -155,3 +155,24 @@ def test_OneHotEncoder_transform_keeps_fitted_columns():
     # each row encodes the same whatever data it is transformed with
     X_both = ohe.transform(pd.concat([test, train], ignore_index=True)).toarray()
     np.testing.assert_array_equal(X_test, X_both[: len(test)])
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+@pytest.mark.parametrize("old, new", [(10, 2), (2, 10)])
+def test_OneHotEncoder_set_params_min_obs(method, old, new):
+    df = pd.DataFrame({"cat": ["a"] * 12 + ["b"] * 11 + ["c"] * 4 + ["d"] * 3})
+    expected = OneHotEncoder(min_obs=new).fit_transform(df).toarray()
+
+    ohe = OneHotEncoder(min_obs=old)
+    fitted = ohe.fit_transform(df).toarray()
+    assert fitted.shape != expected.shape
+
+    # a fitted encoder keeps its encoding until it is fitted again
+    ohe.set_params(min_obs=new)
+    np.testing.assert_array_equal(ohe.transform(df).toarray(), fitted)
+
+    if method == "fit":
+        result = ohe.fit(df).transform(df)
+    else:
+        result = ohe.fit_transform(df)
+    np.testing.assert_array_equal(result.toarray(), expected)
