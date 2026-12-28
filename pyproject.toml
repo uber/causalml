@@ -43,6 +43,7 @@ dependencies = [
 
 [project.optional-dependencies]
 polars = ["polars>=1.0.0"]
+ray = ["ray[data]"]
 test = [
     "pytest>=4.6",
     "pytest-cov>=4.0",
