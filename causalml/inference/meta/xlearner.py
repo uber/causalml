@@ -302,7 +302,8 @@ class BaseXLearner(BaseLearner):
 
             t_groups_global = self.t_groups
             _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
+            model_mu_c_global = self.model_mu_c
+            models_mu_c_global = self.models_mu_c
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_c_global = deepcopy(self.models_tau_c)
             models_tau_t_global = deepcopy(self.models_tau_t)
@@ -329,7 +330,8 @@ class BaseXLearner(BaseLearner):
 
             self.t_groups = t_groups_global
             self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
+            self.model_mu_c = model_mu_c_global
+            self.models_mu_c = models_mu_c_global
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau_c = deepcopy(models_tau_c_global)
             self.models_tau_t = deepcopy(models_tau_t_global)
@@ -433,7 +435,8 @@ class BaseXLearner(BaseLearner):
             y_np = to_numpy(y)
             t_groups_global = self.t_groups
             _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
+            model_mu_c_global = self.model_mu_c
+            models_mu_c_global = self.models_mu_c
             models_mu_t_global = deepcopy(self.models_mu_t)
             models_tau_c_global = deepcopy(self.models_tau_c)
             models_tau_t_global = deepcopy(self.models_tau_t)
@@ -461,7 +464,8 @@ class BaseXLearner(BaseLearner):
 
             self.t_groups = t_groups_global
             self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
+            self.model_mu_c = model_mu_c_global
+            self.models_mu_c = models_mu_c_global
             self.models_mu_t = deepcopy(models_mu_t_global)
             self.models_tau_c = deepcopy(models_tau_c_global)
             self.models_tau_t = deepcopy(models_tau_t_global)

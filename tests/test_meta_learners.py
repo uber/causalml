@@ -2090,6 +2090,28 @@ def test_BaseXLearner_refit_with_p_discards_propensity_multi_treatment():
     assert te.shape == (n, 2) and np.all(np.isfinite(te))
 
 
+@pytest.mark.parametrize("estimate_ate", [False, True])
+def test_BaseXLearner_bootstrap_restores_shared_control_model(estimate_ate):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = np.tile([0, 1, 2], 40)
+    y = X[:, 0] + treatment + rng.normal(size=len(X))
+    p = {group: np.full(len(X), 0.5) for group in (1, 2)}
+    learner = BaseXRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    kwargs = dict(X=X, treatment=treatment, y=y, p=p, n_bootstraps=3, bootstrap_size=90)
+
+    if estimate_ate:
+        learner.estimate_ate(bootstrap_ci=True, **kwargs)
+    else:
+        learner.fit_predict(return_ci=True, **kwargs)
+
+    control = treatment == 0
+    expected = LinearRegression().fit(X[control], y[control])
+    np.testing.assert_allclose(learner.model_mu_c.predict(X), expected.predict(X))
+    for group in (1, 2):
+        assert learner.models_mu_c[group] is learner.model_mu_c
+
+
 def test_BaseXLearner_bootstrap_keeps_propensity_of_fit():
     """The bootstrap refits with p; fit_predict(return_ci=True) and
     estimate_ate(bootstrap_ci=True) keep the propensity models of the main fit."""
