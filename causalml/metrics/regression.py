@@ -106,8 +106,10 @@ def gini(y, p):
     l_ones = np.linspace(1 / n_samples, 1, n_samples)
 
     def _gini_sorted_by(key):
-        # sort y on key (from largest to smallest)
-        order = np.argsort(-key, kind="stable")
+        # Bitwise inversion reverses integer order without overflowing
+        # at the minimum value or losing precision on large uint64 scores.
+        descending = ~key if np.issubdtype(key.dtype, np.integer) else -key
+        order = np.argsort(descending, kind="stable")
         y_sorted = y[order]
         # rows with tied keys have no order between them, so give each
         # row in a tie the group's mean y; otherwise the result depends
