@@ -11,6 +11,8 @@ New Features
 ~~~~~~~~~~~~
 * Add ``causalml.inference.mediation.estimate_farma`` for natural direct and joint
   indirect effect estimation from high-dimensional proxy panels (#1141).
+* Select omitted ``rank_x`` and ``rank_m`` in ``estimate_farma`` from the data and report
+  them on ``MediationEffects`` (#1188).
 * Add ``honesty_prune_leaves`` (default ``False``) to ``UpliftTreeClassifier`` and
   ``UpliftRandomForestClassifier`` to undo honest splits that leave a group empty in an
   estimation leaf (#1212).
