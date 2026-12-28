@@ -49,6 +49,7 @@ from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import concat_treatment_col, prepend_column
+from causalml.propensity import ElasticNetPropensityModel
 from causalml.metrics import ape, auuc_score
 
 from .const import RANDOM_SEED, N_SAMPLE, ERROR_THRESHOLD, CONTROL_NAME, CONVERSION
@@ -2019,6 +2020,30 @@ def test_BaseRLearner_refit_with_p_discards_propensity(kind):
     # Scores given to predict() are returned as they are.
     _, _, p = learner.predict(X=X_b, p=e_b, return_components=True)
     np.testing.assert_array_equal(p[1], e_b)
+
+
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseRLearner_predict_returns_scores_of_a_classifier_propensity_learner(kind):
+    learner, X, treatment, y, _ = _r_learner_and_data(kind, RANDOM_SEED, 1.5)
+    learner.propensity_learner = LogisticRegression()
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    expected = learner.propensity_model[1].predict_proba(X)[:, 1]
+    np.testing.assert_allclose(p[1], np.clip(expected, 1e-3, 1 - 1e-3))
+    assert len(np.unique(p[1])) > 2
+
+
+def test_BaseRLearner_predict_keeps_the_clip_bounds_of_the_propensity_model():
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
+    learner.propensity_learner = ElasticNetPropensityModel(clip_bounds=(1e-5, 0.9999))
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    assert p[1].min() == 1e-5
+    np.testing.assert_array_equal(p[1], learner.propensity_model[1].predict(X))
 
 
 def test_BaseRLearner_bootstrap_keeps_propensity():

@@ -244,6 +244,21 @@ class GradientBoostedPropensityModel(PropensityModel):
             super().fit(X, y)
 
 
+def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):
+    """Return the propensity scores of a fitted propensity model.
+
+    Probabilities from ``predict_proba`` are clipped to ``clip_bounds``. A model
+    without it, such as a PropensityModel, returns its scores with ``predict``,
+    which already applies the model's own bounds.
+    """
+    try:
+        p = p_model.predict_proba(X)[:, 1]
+    except AttributeError:
+        logger.info("predict_proba not available, using predict instead")
+        return p_model.predict(X)
+    return np.clip(p, *clip_bounds)
+
+
 def compute_propensity_score(
     X,
     treatment,
@@ -283,11 +298,7 @@ def compute_propensity_score(
 
     X_pred = X if X_pred is None else X_pred
 
-    try:
-        p = p_model.predict_proba(X_pred)[:, 1]
-    except AttributeError:
-        logger.info("predict_proba not available, using predict instead")
-        p = p_model.predict(X_pred)
+    p = _predict_propensity_score(p_model, X_pred, clip_bounds)
 
     # PropensityModel.predict already clips, but a user-supplied classifier
     # does not, and a score of exactly 0 or 1 divides by zero in the DR-learner

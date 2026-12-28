@@ -31,6 +31,7 @@ from causalml.inference.meta.utils import (
 )
 from causalml.propensity import (
     ElasticNetPropensityModel,
+    _predict_propensity_score,
     compute_propensity_score,
     compute_r_residuals,
 )
@@ -254,7 +255,7 @@ class BaseRLearner(BaseLearner):
                     "No propensity model is available. Please provide `p` or fit the learner with p=None."
                 )
             p = {
-                group: self.propensity_model[group].predict(X)
+                group: _predict_propensity_score(self.propensity_model[group], X)
                 for group in self.t_groups
             }
         else:
@@ -715,7 +716,7 @@ class BaseRClassifier(BaseRLearner):
                     "No propensity model is available. Please provide `p` or fit the learner with p=None."
                 )
             p = {
-                group: self.propensity_model[group].predict(X)
+                group: _predict_propensity_score(self.propensity_model[group], X)
                 for group in self.t_groups
             }
         else:
