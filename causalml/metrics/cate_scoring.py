@@ -213,6 +213,12 @@ def _bootstrap_loss_ci(sq_err, score_name, return_ci, n_bootstrap, alpha, random
         If return_ci=False: (pandas.Series): loss for each model column
         If return_ci=True: (pandas.DataFrame): loss, se, and CI bounds per model column
     """
+    # pandas would otherwise score each model on a different subset of rows.
+    if sq_err.isna().any().any():
+        raise ValueError(
+            f"{score_name} has missing squared errors. Check predictions and "
+            "scoring inputs for missing values."
+        )
     model_cols = list(sq_err.columns)
     loss = sq_err.mean(axis=0)
     loss.name = score_name
