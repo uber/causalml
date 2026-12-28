@@ -368,8 +368,14 @@ def _fit_batch(n, events, prior_mean, prior_precision, max_iter=100, tol=1e-10):
     mean = np.append(prior_mean, 0.0)
 
     def loss(theta):
+        # Written as a sum of non-negative terms: the shorter form with
+        # ``- events @ eta`` loses its digits to cancellation in very large batches.
         eta, diff = design @ theta, theta - mean
-        return n @ np.logaddexp(0, eta) - events @ eta + 0.5 * diff @ precision @ diff
+        return (
+            events @ np.logaddexp(0, -eta)
+            + (n - events) @ np.logaddexp(0, eta)
+            + 0.5 * diff @ precision @ diff
+        )
 
     def weights(theta):
         rate = expit(design @ theta)
@@ -389,8 +395,11 @@ def _fit_batch(n, events, prior_mean, prior_precision, max_iter=100, tol=1e-10):
         if decrement < tol:
             theta = theta - step
             break
+        # Near the mode of a very large batch the required decrease is smaller
+        # than the rounding error of the loss, so allow for that error.
+        slack = 10 * np.finfo(float).eps * abs(current)
         scale = 1.0
-        while loss(theta - scale * step) > current - 1e-4 * scale * decrement:
+        while loss(theta - scale * step) > current - 1e-4 * scale * decrement + slack:
             scale /= 2
             if scale < 1e-10:
                 raise RuntimeError("The fit of the batch did not converge.")

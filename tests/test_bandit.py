@@ -239,6 +239,18 @@ def test_arm_with_only_events_has_finite_effect():
     assert 0 < sampler.effect_[1] < 10
 
 
+def test_very_large_batch_converges():
+    # Near the mode, the decrease of the loss is below its rounding error here.
+    sampler = BatchedEffectThompsonSampler(n_arms=3)
+    n = np.array([3396447, 3463341, 349373])
+    events = np.array([3391822, 3462268, 349143])
+    sampler._update_posterior(n, events)
+
+    rate = events / n
+    # The prior shrinks the effects by less than the tolerance.
+    np.testing.assert_allclose(sampler.effect_, logit(rate) - logit(rate[0]), atol=1e-3)
+
+
 def test_dense_batch_does_not_warn():
     sampler = BatchedEffectThompsonSampler(n_arms=2)
     treatment, y = expand([500, 500], [50, 60])
