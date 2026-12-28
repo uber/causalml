@@ -116,3 +116,17 @@ def test_gini_constant_target_scores_zero():
     assert isclose(gini(np.ones(4), p), 0.0)
     assert isclose(gini(np.zeros(4), p), 0.0)
     assert isclose(gini(np.full(4, -2.0), p), 0.0)
+
+
+@pytest.mark.parametrize(
+    "p",
+    [
+        np.array([0, 1], dtype=np.uint8),
+        np.array([-128, 0], dtype=np.int8),
+        np.array([2**63, 2**63 + 1], dtype=np.uint64),
+    ],
+)
+def test_gini_ranks_integer_predictions(p):
+    y = np.array([0, 1])
+    assert isclose(gini(y, p), 1.0)
+    assert isclose(gini(y, p[::-1]), -1.0)
