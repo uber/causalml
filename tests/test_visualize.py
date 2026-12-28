@@ -8,7 +8,9 @@ from sklearn.model_selection import KFold, train_test_split
 from causalml.metrics.visualize import (
     RANDOM_COL,
     auuc_score,
+    get_cumgain,
     get_cumlift,
+    get_qini,
     get_tmlegain,
     get_tmleqini,
     plot,
@@ -27,6 +29,13 @@ def test_visualize_get_cumlift_errors_on_nan():
 
     with pytest.raises(Exception):
         get_cumlift(df)
+
+
+@pytest.mark.parametrize("curve", [get_cumlift, get_cumgain, get_qini])
+@pytest.mark.parametrize("tau", [np.nan, [1, np.nan, 1, 1]])
+def test_incomplete_treatment_effects_use_observed_data(curve, tau):
+    df = pd.DataFrame({"y": [1, 0, 1, 0], "w": [1, 0, 1, 0], "model": [4, 3, 2, 1]})
+    pd.testing.assert_frame_equal(curve(df.assign(tau=tau)), curve(df))
 
 
 def test_plot_tmlegain(generate_regression_data, monkeypatch):
