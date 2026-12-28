@@ -200,6 +200,8 @@ class OneHotEncoder(base.BaseEstimator):
         )
 
     def fit(self, X, y=None):
+        # min_obs may have changed since __init__, e.g. through set_params
+        self.label_encoder.min_obs = self.min_obs
         self.label_encoder.fit(X)
 
         return self
@@ -243,7 +245,7 @@ class OneHotEncoder(base.BaseEstimator):
             sparse matrix encoding categorical variables into dummy variables
         """
 
-        self.label_encoder.fit(X)
+        self.fit(X)
 
         return self.transform(X)
 
