@@ -20,6 +20,7 @@ from causalml.dataset import (
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
 from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
+from causalml.propensity import ElasticNetPropensityModel
 
 from .const import RANDOM_SEED
 
@@ -114,6 +115,30 @@ def test_get_synthetic_preds_holdout_uses_given_estimators():
     assert "My S Learner" in preds_valid
     assert not [k for k in preds_train if "Learner (" in k]
     assert not [k for k in preds_valid if "Learner (" in k]
+
+
+def test_get_synthetic_preds_holdout_fits_propensity_on_train_only():
+    class PropensityRecorder:
+        def fit(self, X, treatment, y, p):
+            self.X_train, self.w_train = X, treatment
+            self.predict_calls = []
+
+        def predict(self, X, p):
+            self.predict_calls.append((X, p))
+            return np.zeros(len(X))
+
+    recorder = PropensityRecorder()
+    get_synthetic_preds_holdout(
+        synthetic_data_func=simulate_nuisance_and_easy_treatment,
+        n=500,
+        estimators={"Recorder": recorder},
+    )
+
+    p_model = ElasticNetPropensityModel()
+    p_model.fit(recorder.X_train, recorder.w_train)
+    assert len(recorder.predict_calls) == 2
+    for X, p in recorder.predict_calls:
+        np.testing.assert_allclose(p, p_model.predict(X))
 
 
 def test_make_uplift_classification_logistic_is_reproducible():
