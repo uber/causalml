@@ -210,12 +210,21 @@ class NearestNeighborMatch:
 
             scaler = StandardScaler()
             scaler.fit(data[score_cols])
-            match_from_scaled = pd.DataFrame(
-                scaler.transform(match_from), index=match_from.index
-            )
-            match_to_scaled = pd.DataFrame(
-                scaler.transform(match_to), index=match_to.index
-            )
+            if self.caliper == 0:
+                # Scaling can round different scores to the same float, so give
+                # each distinct score its own code. Missing scores stay NaN.
+                scores = data[score_cols]
+                codes = scores.apply(lambda col: pd.factorize(col, sort=True)[0])
+                codes = codes.where(scores.notna())
+                match_from_scaled = codes.loc[match_from.index]
+                match_to_scaled = codes.loc[match_to.index]
+            else:
+                match_from_scaled = pd.DataFrame(
+                    scaler.transform(match_from), index=match_from.index
+                )
+                match_to_scaled = pd.DataFrame(
+                    scaler.transform(match_to), index=match_to.index
+                )
 
             # SD is the same as caliper because we use a StandardScaler above
             sdcal = self.caliper
