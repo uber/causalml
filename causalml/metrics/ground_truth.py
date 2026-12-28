@@ -101,7 +101,7 @@ def policy_risk(y, treatment, tau_hat, control_name=0):
         float, one minus the value of the policy
 
     Raises:
-        ValueError: if either arm of the policy has no units to estimate from
+        ValueError: if an arm the policy recommends has no matching observations
     """
     y, treatment, tau_hat = (
         np.asarray(y).ravel(),
@@ -113,6 +113,12 @@ def policy_risk(y, treatment, tau_hat, control_name=0):
 
     treated_and_recommended = treat & ~is_control
     control_and_not_recommended = ~treat & is_control
+    # A constant policy puts zero weight on the unused arm.
+    if treat.all() and treated_and_recommended.any():
+        return float(1 - y[treated_and_recommended].mean())
+    if (tau_hat <= 0).all() and control_and_not_recommended.any():
+        return float(1 - y[control_and_not_recommended].mean())
+
     if not treated_and_recommended.any() or not control_and_not_recommended.any():
         raise ValueError(
             "policy_risk needs units assigned the way the policy recommends in "
