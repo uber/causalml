@@ -233,12 +233,21 @@ class CounterfactualUnitSelector:
         pr_y0_w1 = 1 - pr_y1_w1
         pr_y0_w0 = 1 - pr_y1_w0
 
+        if 1 in (len(self.trt_model.classes_), len(self.ctr_model.classes_)):
+            # If all or no units of an arm convert, the smaller conversion probability
+            # is the share of always-takers. The payoff then needs no bounds.
+            always_taker = np.minimum(pr_y1_w1, pr_y1_w0)
+            payoff = (
+                beta * (pr_y1_w1 - always_taker)
+                + gamma * always_taker
+                + theta * (1 - np.maximum(pr_y1_w1, pr_y1_w0))
+                + delta * (pr_y1_w0 - always_taker)
+            )
+            return payoff.ravel()
+
         segment_prob = self.segment_model.predict_proba(X)
         segment_name = self.segment_model.classes_
 
-        # A segment that does not occur gives an empty column, which leaves out p3 or
-        # p4. An arm then has only one outcome, and p1, p2, p5 and p6 already determine
-        # the payoff.
         pr_y1w1_x = segment_prob[:, segment_name == "AC"]
         pr_y0w0_x = segment_prob[:, segment_name == "NC"]
         pr_y1w0_x = segment_prob[:, segment_name == "AD"]

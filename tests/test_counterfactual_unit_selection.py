@@ -130,11 +130,14 @@ def test_counterfactual_unit_selection_with_one_class_in_an_arm(
 
 def test_counterfactual_unit_selection_with_one_class_in_both_arms():
     data = _make_unbalanced_unit_selection_data()
+    data["feature"] = np.arange(len(data)) % 7
     data["outcome"] = data["treatment"]
 
-    # All rows are compliers. The learner still has to check the features.
+    # All rows are compliers, although the segment model cannot tell this from the
+    # feature. The learner still has to check the features.
+    learner = DecisionTreeClassifier(max_depth=1)
     for delta in (0, 2):
-        cus = CounterfactualUnitSelector(DecisionTreeClassifier(), 3, 5, 8, delta)
+        cus = CounterfactualUnitSelector(learner, 3, 5, 8, delta)
         cus.fit(data=data, treatment="treatment", outcome="outcome")
         payoff = cus.predict(data=data, treatment="treatment", outcome="outcome")
         np.testing.assert_allclose(payoff, 8)
