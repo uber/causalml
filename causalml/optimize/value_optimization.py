@@ -114,8 +114,8 @@ class CounterfactualValueEstimator:
         and impression costs associated with the treatment.
         """
 
-        self.expected_values = (
-            self.value[:, None] - self.conversion_cost
-        ) * self.counterfactuals - self.impression_cost
+        # A coupon can cost more than the conversion is worth.
+        margin = np.subtract(self.value[:, None], self.conversion_cost, dtype=float)
+        self.expected_values = margin * self.counterfactuals - self.impression_cost
 
         self.best_treatment = np.argmax(self.expected_values, axis=1)
