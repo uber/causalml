@@ -197,6 +197,23 @@ def test_dr_score_missing_X_and_pseudo_outcome_raises(synthetic_data):
         dr_score(df, treatment_col="w", outcome_col="y")
 
 
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"n_bootstrap": 1}, "n_bootstrap"),
+        ({"alpha": 0}, "alpha"),
+        ({"alpha": 1}, "alpha"),
+    ],
+)
+def test_dr_score_rejects_invalid_bootstrap_args_only_for_ci(kwargs, message):
+    df = pd.DataFrame({"proxy": [0, 1, 0, 1], "model": [0, 1, 1, 0]})
+    with pytest.raises(ValueError, match=message):
+        dr_score(df, pseudo_outcome_col="proxy", return_ci=True, **kwargs)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy", **kwargs)
+    assert loss["model"] == 0.5
+
+
 def test_dr_score_return_ci_returns_dataframe(synthetic_data):
     df, X = synthetic_data
     result = dr_score(

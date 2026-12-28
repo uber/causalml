@@ -7,6 +7,7 @@ from lightgbm import LGBMRegressor
 from scipy import stats
 from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
+from causalml.metrics.rate import _validate_bootstrap_args
 from causalml.propensity import compute_propensity_score, compute_r_residuals
 
 logger = logging.getLogger("causalml")
@@ -220,6 +221,7 @@ def _bootstrap_loss_ci(sq_err, score_name, return_ci, n_bootstrap, alpha, random
     if not return_ci:
         return loss
 
+    _validate_bootstrap_args(n_bootstrap, alpha)
     n = len(sq_err)
     m = n // 2
     rng = np.random.default_rng(random_state)
