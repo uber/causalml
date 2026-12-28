@@ -407,6 +407,12 @@ class SensitivityRandomReplace(Sensitivity):
         else:
             self.replaced_feature = kwargs["replaced_feature"]
 
+        if self.replaced_feature not in self.inference_features:
+            raise ValueError(
+                f"replaced_feature must be one of inference_features. "
+                f"Got {self.replaced_feature!r}."
+            )
+
     def sensitivity_estimate(self):
         """Replaces a random covariate with an irrelevant variable."""
 
