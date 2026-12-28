@@ -140,6 +140,47 @@ def test_encoders_category_dtype_with_missing_values(encoder_class):
     np.testing.assert_array_equal(out, expected)
 
 
+def _string_column(values, dtype):
+    if dtype == "arrow":
+        dtype = pd.ArrowDtype(pytest.importorskip("pyarrow").string())
+    return pd.Series(values, dtype=dtype)
+
+
+# pandas 2.0 to 2.2 raise when a "string" column is filled with an integer, and
+# pandas 3.1 warns that it will raise again, so the warning counts as a failure.
+@pytest.mark.filterwarnings("error:.*fill value")
+@pytest.mark.parametrize("dtype", ["string", "arrow"])
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+def test_encoders_string_dtype_with_missing_values(encoder_class, dtype):
+    values = ["a", "a", "b", None, "a", "b", None, "c"]
+    df_obj = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
+    df_str = pd.DataFrame({"cat": _string_column(values, dtype)})
+    df_input = df_str.copy()
+
+    def encode(df):
+        fitted = encoder_class(min_obs=2).fit_transform(df)
+        transformed = encoder_class(min_obs=2).fit(df).transform(df)
+        if encoder_class is OneHotEncoder:
+            return fitted.toarray(), transformed.toarray()
+        return fitted.values, transformed.values
+
+    np.testing.assert_array_equal(encode(df_str), encode(df_obj))
+    pd.testing.assert_frame_equal(df_str, df_input)
+
+
+@pytest.mark.filterwarnings("error:.*fill value")
+@pytest.mark.parametrize("dtype", ["string", "arrow"])
+def test_load_data_string_dtype_with_missing_values(dtype):
+    values = ["a", "a", "b", None, "a", "b", None]
+    num = np.arange(7.0)
+    df_obj = pd.DataFrame({"num": num, "cat": pd.Series(values, dtype=object)})
+    df_str = pd.DataFrame({"num": num, "cat": _string_column(values, dtype)})
+
+    result = load_data(df_str, ["num", "cat"])
+
+    np.testing.assert_array_equal(result, load_data(df_obj, ["num", "cat"]))
+
+
 def test_OneHotEncoder_transform_keeps_fitted_columns():
     # A column whose rows in new data all fall on the base (or an infrequent)
     # label must still produce its dummy columns, or the remaining columns
