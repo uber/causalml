@@ -3316,6 +3316,41 @@ def test_r_learner_cross_val_predict_respects_cv_n_jobs(make_learner, binary_out
     assert cross_val_predict.call_args.kwargs["n_jobs"] == 1
 
 
+@pytest.mark.parametrize(
+    "learner_cls, outcome_cls",
+    [(BaseRRegressor, LinearRegression), (BaseRClassifier, LogisticRegression)],
+)
+def test_rlearner_copies_supplied_models_on_each_fit(learner_cls, outcome_cls):
+    from causalml.propensity import ElasticNetPropensityModel
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = rng.integers(0, 2, size=len(X))
+    y = rng.integers(0, 2, size=len(X))
+    outcome = outcome_cls()
+    effect = LinearRegression()
+    propensity = ElasticNetPropensityModel()
+    learner = learner_cls(
+        outcome_learner=outcome,
+        effect_learner=effect,
+        propensity_learner=propensity,
+        random_state=RANDOM_SEED,
+    )
+
+    p = np.full(len(X), 0.5)
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert hasattr(learner.model_mu, "coef_")
+    assert not hasattr(outcome, "coef_")
+    assert learner.model_tau is not effect
+    assert learner.model_p is not propensity
+
+    mu, tau, prop = learner.model_mu, learner.model_tau, learner.model_p
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert learner.model_mu is not mu
+    assert learner.model_tau is not tau
+    assert learner.model_p is not prop
+
+
 def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     y, X, treatment, _, _, _ = generate_regression_data()
     treatment = np.where(treatment == 1, np.random.choice(["a", "b"], len(y)), "c")
@@ -3324,6 +3359,8 @@ def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     a.fit(X=X, treatment=treatment, y=y)
     b.fit(X=X, treatment=treatment, y=y)
 
+    assert a.propensity_learner is None
+    assert a.model_p is not b.model_p
     assert a.propensity_model["a"] is not a.propensity_model["b"]
     assert a.propensity_model["a"] is not b.propensity_model["a"]
 
