@@ -7,12 +7,12 @@ from joblib import Parallel, delayed
 from warnings import catch_warnings, simplefilter, warn
 
 from sklearn.exceptions import DataConversionWarning
+from sklearn.metrics import r2_score
 from sklearn.utils.validation import (
     check_random_state,
     _check_sample_weight,
     validate_data,
 )
-from sklearn.utils.multiclass import type_of_target
 from sklearn import __version__ as sklearn_version
 from sklearn.ensemble._forest import MAX_INT
 from sklearn.ensemble._forest import ForestRegressor
@@ -89,6 +89,16 @@ else:
     _joblib_parallel_args = _joblib_parallel_args(prefer="threads")
 
 
+def _draw_bootstrap_indices(random_state, n_samples, n_samples_bootstrap):
+    """Rows drawn for the tree with this ``random_state``."""
+    if _SKLEARN_GE_19:
+        # `sample_weight=None` -> uniform draw, matching pre-1.9 behavior
+        return _generate_sample_indices(
+            random_state, n_samples, n_samples_bootstrap, sample_weight=None
+        )
+    return _generate_sample_indices(random_state, n_samples, n_samples_bootstrap)
+
+
 def _parallel_build_trees(
     tree,
     forest,
@@ -114,15 +124,11 @@ def _parallel_build_trees(
         else:
             curr_sample_weight = sample_weight.copy()
 
-        if _SKLEARN_GE_19:
-            # `sample_weight=None` -> uniform draw, matching pre-1.9 behavior
-            indices = _generate_sample_indices(
-                tree.random_state, n_samples, n_samples_bootstrap, sample_weight=None
-            )
-        else:
-            indices = _generate_sample_indices(
-                tree.random_state, n_samples, n_samples_bootstrap
-            )
+        indices = _draw_bootstrap_indices(
+            tree.random_state, n_samples, n_samples_bootstrap
+        )
+        # a warm start can change max_samples, so keep the size for the out-of-bag rows
+        tree._n_samples_bootstrap = n_samples_bootstrap
         sample_counts = np.bincount(indices, minlength=n_samples)
         curr_sample_weight *= sample_counts
 
@@ -226,7 +232,14 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
             bootstrap : (bool, default=True)
                 Whether bootstrap samples are used when building trees.
             oob_score : bool, default=False
-                Whether to use out-of-bag samples to estimate the generalization score.
+                Whether to predict each row from the trees that did not draw it (needs
+                ``bootstrap=True``). ``oob_prediction_`` then holds these treatment
+                effects, in the shape of ``predict()``, and ``oob_score_`` the R^2 of the
+                predicted outcomes in each row's own group. The score shows how well the
+                forest predicts outcomes, not how accurate the treatment effects are.
+                Not available with ``ccp_alpha="cv"``, which selects each tree's penalty
+                also on rows that the tree did not draw. With ``warm_start=True``, pass
+                the same rows in the same order to every ``fit``.
             n_jobs : int, default=None
                     The number of jobs to run in parallel.
             random_state : (int, RandomState instance or None, default=None)
@@ -481,6 +494,12 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
         if not self.bootstrap and self.oob_score:
             raise ValueError("Out of bag estimation only available if bootstrap=True")
 
+        if not self.oob_score:
+            # Results of an earlier fit do not describe the forest that this one leaves.
+            for attribute in ("oob_score_", "oob_prediction_"):
+                if hasattr(self, attribute):
+                    delattr(self, attribute)
+
         random_state = check_random_state(self.random_state)
 
         if not self.warm_start or not hasattr(self, "estimators_"):
@@ -534,22 +553,75 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
 
             self.estimators_.extend(trees)
 
-        if self.oob_score:
-            y_type = type_of_target(y)
-            if y_type in ("multiclass-multioutput", "unknown"):
-                raise ValueError(
-                    "The type of target cannot be used to compute OOB "
-                    f"estimates. Got {y_type} while only the following are "
-                    "supported: continuous, continuous-multioutput, binary, "
-                    "multiclass, multilabel-indicator."
-                )
-            self._set_oob_score_and_attributes(X, y)
+        if self.oob_score and (
+            n_more_estimators > 0 or not hasattr(self, "oob_score_")
+        ):
+            self._set_causal_oob_attributes(X, y)
 
         if hasattr(self, "classes_") and self.n_outputs_ == 1:
             self.n_classes_ = self.n_classes_[0]
             self.classes_ = self.classes_[0]
 
         return self
+
+    def _set_causal_oob_attributes(self, X: np.ndarray, y: np.ndarray):
+        """Set ``oob_prediction_`` and ``oob_score_``.
+
+        scikit-learn's version compares the predictions with ``y``. Here the trees
+        predict treatment effects, and ``y`` has one column per group with a value only
+        in the column of the row's own group. So the effects are stored, and the score
+        compares the predicted outcome in the row's own group with the observed one.
+
+        Args:
+            X (np.ndarray): validated feature matrix, (n_samples, n_features)
+            y (np.ndarray): outcomes by group from ``_prepare_data``, (n_samples, groups)
+        """
+        if issparse(X):
+            X = X.tocsr()
+
+        n_samples, n_groups = y.shape
+        # Columns as in predict(with_outcomes=True): outcomes by group, then effects.
+        oob_sum = np.zeros((n_samples, self.max_outputs_), dtype=np.float64)
+        oob_count = np.zeros((n_samples, self.max_outputs_), dtype=np.int64)
+
+        for tree in self.estimators_:
+            n_drawn = getattr(tree, "_n_samples_bootstrap", None)
+            if n_drawn is None:
+                # An earlier fit with bootstrap=False or an older version grew the tree.
+                continue
+            drawn = _draw_bootstrap_indices(tree.random_state, n_samples, n_drawn)
+            rows = np.flatnonzero(np.bincount(drawn, minlength=n_samples) == 0)
+            if rows.size == 0:
+                continue
+            pred = tree.predict(X[rows], with_outcomes=True, check_input=False)
+            # A leaf without rows of a group has no outcome (NaN) for that group.
+            has_value = ~np.isnan(pred)
+            oob_sum[rows] += np.where(has_value, pred, 0.0)
+            oob_count[rows] += has_value
+
+        oob_mean = np.full_like(oob_sum, np.nan)
+        np.divide(oob_sum, oob_count, out=oob_mean, where=oob_count > 0)
+        if np.isnan(oob_mean).any():
+            warn(
+                "Some rows have no out-of-bag prediction for every group, so their "
+                "oob_prediction_ is NaN. oob_score_ leaves out rows without a prediction "
+                "for their own group. More trees or larger leaves would reduce their "
+                "number.",
+                UserWarning,
+            )
+
+        effects = oob_mean[:, n_groups:]
+        self.oob_prediction_ = effects.ravel() if effects.shape[1] == 1 else effects
+
+        own_group = np.argmax(~np.isnan(y), axis=1)
+        observed = y[np.arange(n_samples), own_group]
+        predicted = oob_mean[np.arange(n_samples), own_group]
+        scored = ~np.isnan(predicted)
+        self.oob_score_ = (
+            r2_score(observed[scored], predicted[scored])
+            if scored.sum() > 1
+            else np.nan
+        )
 
     def fit(
         self,
@@ -571,6 +643,16 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
         Returns:
              self
         """
+        kept_trees = getattr(self, "estimators_", []) if self.warm_start else []
+        if self.oob_score and any(
+            model.ccp_alpha == "cv" for model in [self, *kept_trees]
+        ):
+            raise ValueError(
+                "oob_score=True is not available with ccp_alpha='cv': each tree selects "
+                "its penalty also on rows that it did not draw, so its predictions for "
+                "them would not be out-of-bag."
+            )
+
         # The trees take their parameters from the forest when they are built, but the
         # template that prepares the data only got them in __init__.
         self._estimator.set_params(
