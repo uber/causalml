@@ -198,6 +198,40 @@ def test_SensitivityRandomReplace():
     print(sens_summary)
 
 
+def test_SensitivityRandomReplace_rejects_unknown_feature():
+    df = pd.DataFrame(
+        {
+            "feature_1": [1.0, 2.0, 3.0],
+            "feature_2": [4.0, 5.0, 6.0],
+            "propensity": [0.5, 0.5, 0.5],
+            "treatment": [0, 1, 0],
+            "outcome": [1.0, 2.0, 1.5],
+        }
+    )
+
+    with pytest.raises(ValueError, match="replaced_feature.*inference_features"):
+        SensitivityRandomReplace(
+            df=df,
+            inference_features=["feature_1", "feature_2"],
+            p_col="propensity",
+            treatment_col="treatment",
+            outcome_col="outcome",
+            learner=None,
+            replaced_feature="not_a_model_feature",
+        )
+
+    sens = SensitivityRandomReplace(
+        df=df,
+        inference_features=["feature_1", "feature_2"],
+        p_col="propensity",
+        treatment_col="treatment",
+        outcome_col="outcome",
+        learner=None,
+        replaced_feature="feature_1",
+    )
+    assert sens.replaced_feature == "feature_1"
+
+
 def test_SensitivitySelectionBias():
     y, X, treatment, tau, b, e = synthetic_data(
         mode=1, n=100000, p=NUM_FEATURES, sigma=1.0
