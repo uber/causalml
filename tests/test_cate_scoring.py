@@ -169,6 +169,16 @@ def test_dr_score_with_precomputed_pseudo_outcomes(synthetic_data):
     assert scores["perfect_model"] < scores["bad_model"]
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_dr_score_integer_pseudo_outcomes_do_not_overflow(dtype):
+    df = pd.DataFrame({"proxy": [0, 16], "near": [1, 15], "far": [16, 0]}, dtype=dtype)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy")
+
+    assert loss["near"] == 1
+    assert loss["far"] == 256
+
+
 def test_dr_score_shares_pseudo_outcomes_with_rate_score(synthetic_data):
     # The same pseudo-outcomes should be usable both for dr_score() and as
     # rate_score()'s treatment_effect_col, without re-fitting nuisances twice.
