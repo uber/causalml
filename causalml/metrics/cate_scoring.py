@@ -383,7 +383,7 @@ def dr_score(
     ]
 
     if have_pseudo_outcome:
-        pseudo_outcome = df[pseudo_outcome_col].to_numpy()
+        pseudo_outcome = df[pseudo_outcome_col].to_numpy(dtype=float, na_value=np.nan)
     else:
         if not (outcome_col in df.columns and treatment_col in df.columns):
             raise ValueError(
