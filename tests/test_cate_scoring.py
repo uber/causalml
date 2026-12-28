@@ -448,6 +448,18 @@ def test_rlearner_score_with_precomputed_residuals(synthetic_data):
     assert scores["perfect_model"] < scores["bad_model"]
 
 
+def test_rlearner_score_avoids_overflow_with_integer_residuals():
+    df = pd.DataFrame(
+        {"near": [1, 1], "far": [16, 16], "ry": [0, 0], "rw": [1, -1]},
+        dtype=np.int8,
+    )
+
+    scores = rlearner_score(df, y_residual_col="ry", w_residual_col="rw")
+
+    assert scores["near"] == 1
+    assert scores["far"] == 256
+
+
 def test_rlearner_score_missing_X_and_residuals_raises(synthetic_data):
     df, _ = synthetic_data
     with pytest.raises(ValueError):

@@ -606,8 +606,8 @@ def rlearner_score(
     ]
 
     if have_residuals:
-        y_residual = df[y_residual_col].to_numpy()
-        w_residual = df[w_residual_col].to_numpy()
+        y_residual = df[y_residual_col].to_numpy(dtype=float)
+        w_residual = df[w_residual_col].to_numpy(dtype=float)
     else:
         if not (outcome_col in df.columns and treatment_col in df.columns):
             raise ValueError(
