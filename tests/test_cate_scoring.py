@@ -62,6 +62,22 @@ def test_compute_dr_pseudo_outcomes_shape(synthetic_data):
     assert np.isfinite(phi).all()
 
 
+@pytest.mark.parametrize(
+    "bounds", [(0.9, 0.1), (0.5, 0.5), (0, 0.9), (0.1, 1), (0.1, np.nan), (0.1,)]
+)
+def test_compute_dr_pseudo_outcomes_rejects_invalid_clip_bounds(bounds):
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        compute_dr_pseudo_outcomes(
+            X=np.arange(4)[:, None],
+            treatment=[0, 0, 1, 1],
+            y=[0, 1, 2, 3],
+            p=np.full(4, 0.5),
+            learner=LinearRegression(),
+            n_folds=2,
+            p_clip_bounds=bounds,
+        )
+
+
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
     class CheckHeldOutUsers(LinearRegression):
         def fit(self, X, y):
