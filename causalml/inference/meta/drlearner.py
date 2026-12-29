@@ -3,6 +3,7 @@ import hashlib
 import logging
 import numpy as np
 import pandas as pd
+from scipy import sparse
 from scipy.stats import norm
 from sklearn.model_selection import KFold
 from tqdm import tqdm
@@ -34,7 +35,15 @@ logger = logging.getLogger("causalml")
 def _data_fingerprint(X, treatment):
     """Digest of the feature values, treatment and row order of a data set."""
     digest = hashlib.sha256()
-    digest.update(np.ascontiguousarray(to_numpy(X), dtype=float).tobytes())
+    if sparse.issparse(X):
+        X = sparse.csr_matrix(X)
+        for part in (np.asarray(X.shape), X.data, X.indices, X.indptr):
+            digest.update(np.ascontiguousarray(part).tobytes())
+    else:
+        # Hash by row so string, categorical and nullable columns work too.
+        if not isinstance(X, pd.DataFrame):
+            X = pd.DataFrame(to_numpy(X))
+        digest.update(pd.util.hash_pandas_object(X, index=False).to_numpy().tobytes())
     digest.update("\x1f".join(map(str, treatment)).encode())
     return digest.hexdigest()
 

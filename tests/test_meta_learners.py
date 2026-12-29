@@ -1895,6 +1895,40 @@ def test_BaseDRLearner_estimated_propensity_does_not_dominate_ate():
         assert abs(ate[0] - tau.mean()) < 0.3
 
 
+@pytest.mark.parametrize("kind", ["categorical", "nullable", "sparse"])
+def test_BaseDRLearner_accepts_X_the_outcome_learner_accepts(kind):
+    from scipy import sparse
+
+    from causalml.inference.meta.drlearner import _data_fingerprint
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 600
+    if kind == "sparse":
+        X = sparse.random(n, 5, density=0.3, format="csr", random_state=RANDOM_SEED)
+        X_other = X.copy()
+        X_other.data = X_other.data + 1
+    else:
+        X = pd.DataFrame(
+            {
+                "age": rng.normal(40, 10, n),
+                "city": pd.Categorical(rng.choice(["NY", "SF", "LA"], n)),
+            }
+        )
+        if kind == "nullable":
+            X["city"] = X["city"].cat.codes.astype("Int64")
+            X.loc[0, "city"] = pd.NA
+        X_other = X.iloc[::-1].reset_index(drop=True)
+    treatment = rng.integers(0, 2, n)
+    y = rng.normal(size=n) + treatment
+    p = np.full(n, 0.5)
+
+    learner = BaseDRRegressor(LGBMRegressor(n_estimators=20, verbose=-1))
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p, seed=1)
+    assert np.isfinite([ate[0], lb[0], ub[0]]).all()
+    assert learner._fit_data == _data_fingerprint(X, treatment)
+    assert learner._fit_data != _data_fingerprint(X_other, treatment)
+
+
 def test_BaseDRLearner_clips_user_supplied_propensity():
     X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
     p = e.copy()
