@@ -823,10 +823,11 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         Honesty and the cross-validation are both off -- the fold tree is grown on
         its fold's rows and scored on the held-out ones, so it neither re-splits nor
         recurses -- but it keeps the parent's splitting objective so the candidate
-        subtrees are the ones the final tree would produce.
+        subtrees are the ones the final tree would produce. Node p-values are off
+        too: only the grown tree is used.
         """
         params = self.get_params()
-        params.update(honesty=False, ccp_alpha=0.0)
+        params.update(honesty=False, ccp_alpha=0.0, node_pvalues=False)
         fold_tree = CausalTreeRegressor(**params)
         fold_tree._train_to_est_ratio_override = self._train_to_est_ratio
         return fold_tree
