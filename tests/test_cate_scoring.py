@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.compose import make_column_transformer
+from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
 
@@ -705,6 +707,60 @@ def test_compute_r_residuals_validates_propensity_shape(shape, valid):
     y_residual, w_residual = compute_r_residuals(compute_w_residual=False, **kwargs)
     assert y_residual.shape == (6,)
     assert w_residual is None
+
+
+@pytest.mark.parametrize("prediction", ["vector", "column", "proba"])
+@pytest.mark.parametrize("y_shape", [(6,), (6, 1)])
+@pytest.mark.parametrize("treatment_shape", [(6,), (6, 1)])
+def test_compute_r_residuals_accepts_single_columns(
+    treatment_shape, y_shape, prediction
+):
+    class PredictX(DummyClassifier):
+        def predict(self, X):
+            return X if prediction == "column" else X[:, 0]
+
+        def predict_proba(self, X):
+            return np.hstack([1 - X, X])
+
+    X = np.linspace(0.1, 0.6, 6)[:, None]
+    # With y equal to treatment, every stratified training fold has both classes.
+    treatment = y = np.tile([0, 1], 3)
+
+    y_residual, w_residual = compute_r_residuals(
+        X,
+        treatment=treatment.reshape(treatment_shape),
+        y=y.reshape(y_shape),
+        outcome_learner=PredictX(),
+        p=np.full(6, 0.5),
+        method="predict_proba" if prediction == "proba" else "predict",
+        n_folds=2,
+        random_state=RANDOM_SEED,
+        n_jobs=1,
+    )
+
+    # Both are vectors, so the R-loss pairs them row by row.
+    np.testing.assert_array_equal(y_residual, y - X[:, 0])
+    np.testing.assert_array_equal(w_residual, treatment - 0.5)
+
+
+@pytest.mark.parametrize("n_outputs", [1, 2])
+def test_compute_r_residuals_preserves_regression_target_shape(n_outputs):
+    X = np.arange(12.0)[:, None]
+    treatment = np.tile([0, 1], 6)
+    y = np.hstack([X, 2 * X])[:, :n_outputs]
+    residual, _ = compute_r_residuals(
+        X,
+        treatment=treatment,
+        y=y,
+        outcome_learner=MultiOutputRegressor(LinearRegression()),
+        p=np.full(len(X), 0.5),
+        n_folds=2,
+        random_state=RANDOM_SEED,
+        n_jobs=1,
+    )
+
+    expected = np.zeros(len(X)) if n_outputs == 1 else np.zeros_like(y)
+    np.testing.assert_allclose(residual, expected, atol=1e-12)
 
 
 def test_compute_dr_pseudo_outcomes_without_learner(synthetic_data):
