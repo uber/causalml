@@ -4,7 +4,6 @@ import pytest
 
 from causalml.match import NearestNeighborMatch, _abs_difference
 
-
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
 
