@@ -119,8 +119,8 @@ def get_uplift_best(cate, conditions):
 
     Params
     ------
-    cate : array, shape = (num_samples, )
-        The conditional average treatment effect prediction.
+    cate : array, shape = (num_samples,) or (num_samples, num_treatments)
+        Finite treatment effects, one column per non-control condition.
 
     conditions : list, len = len(set(treatment))
 
@@ -129,6 +129,9 @@ def get_uplift_best(cate, conditions):
     uplift_recomm_name : array, shape = (num_samples, )
         The experimental group recommended by the learner.
     """
+    # argmax can select a missing estimate over any observed uplift.
+    if not np.isfinite(cate).all():
+        raise ValueError("CATE predictions must be finite")
     cate_with_control = np.c_[np.zeros(cate.shape[0]), cate]
     uplift_best_idx = np.argmax(cate_with_control, axis=1)
     uplift_best_name = [conditions[idx] for idx in uplift_best_idx]

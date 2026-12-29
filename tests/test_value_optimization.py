@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import pandas as pd
 
 from sklearn.model_selection import train_test_split
@@ -8,7 +9,7 @@ from causalml.dataset import make_uplift_classification
 from causalml.inference.meta import BaseTClassifier
 from causalml.optimize.value_optimization import CounterfactualValueEstimator
 from causalml.optimize.utils import get_treatment_costs
-from causalml.optimize.utils import get_actual_value
+from causalml.optimize.utils import get_actual_value, get_uplift_best
 
 
 from tests.const import RANDOM_SEED
@@ -191,3 +192,13 @@ def test_unsigned_costs_keep_negative_campaign_values():
     )
     np.testing.assert_allclose(estimator.predict_counterfactuals(), [[2, -2.5]] * 2)
     np.testing.assert_array_equal(estimator.predict_best(), [0, 0])
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_get_uplift_best_nonfinite(bad):
+    with pytest.raises(ValueError, match="finite"):
+        get_uplift_best(np.array([[0.2, bad]]), ["control", "a", "b"])
+
+
+def test_get_uplift_best_includes_control():
+    assert get_uplift_best(np.array([0.2, -0.1]), ["control", "a"]) == ["a", "control"]
