@@ -278,6 +278,19 @@ def to_numpy(obj):
     return np.asarray(obj)
 
 
+def predict_positive_proba(model, X):
+    """Return the predicted probability of outcome 1, for outcomes coded as 0 and 1.
+
+    A model fitted on one class has no reliable column 1: scikit-learn leaves it out,
+    and LightGBM fills it with a wrong value if the class is 1.
+    """
+    proba = model.predict_proba(X)
+    classes = getattr(model, "classes_", None)
+    if classes is not None and len(classes) == 1:
+        return np.full(len(proba), classes[0] == 1, dtype=float)
+    return proba[:, 1]
+
+
 # ---------------------------------------------------------------------------
 # Validation helpers
 # ---------------------------------------------------------------------------

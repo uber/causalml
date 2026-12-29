@@ -11,6 +11,7 @@ from causalml.inference.meta.utils import (
     collect_if_lazy,
     filter_mask,
     n_rows,
+    predict_positive_proba,
     to_numpy,
 )
 from causalml.metrics import regression_metrics, classification_metrics
@@ -624,7 +625,9 @@ class BaseXClassifier(BaseXLearner):
         self.model_mu_c = deepcopy(_control_outcome_learner)
         self.model_mu_c.fit(X_control, y_control)
         self.models_mu_c = {group: self.model_mu_c for group in self.t_groups}
-        self.var_c = (y_control - self.model_mu_c.predict_proba(X_control)[:, 1]).var()
+        self.var_c = (
+            y_control - predict_positive_proba(self.model_mu_c, X_control)
+        ).var()
         self.vars_c = {group: self.var_c for group in self.t_groups}
 
         for group in self.t_groups:
@@ -646,18 +649,17 @@ class BaseXClassifier(BaseXLearner):
 
             var_t = (
                 y_filt_np[w == 1]
-                - self.models_mu_t[group].predict_proba(X_filt_t)[:, 1]
+                - predict_positive_proba(self.models_mu_t[group], X_filt_t)
             ).var()
             self.vars_t[group] = var_t
 
             # Train treatment effect models
             d_c = (
-                self.models_mu_t[group].predict_proba(X_filt_c)[:, 1]
+                predict_positive_proba(self.models_mu_t[group], X_filt_c)
                 - y_filt_np[w == 0]
             )
-            d_t = (
-                y_filt_np[w == 1]
-                - self.models_mu_c[group].predict_proba(X_filt_t)[:, 1]
+            d_t = y_filt_np[w == 1] - predict_positive_proba(
+                self.models_mu_c[group], X_filt_t
             )
             self.models_tau_c[group].fit(X_filt_c, d_c)
             self.models_tau_t[group].fit(X_filt_t, d_t)
@@ -719,12 +721,12 @@ class BaseXClassifier(BaseXLearner):
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
-                yhat[w == 0] = self.models_mu_c[group].predict_proba(
-                    filter_mask(X_filt, w == 0)
-                )[:, 1]
-                yhat[w == 1] = self.models_mu_t[group].predict_proba(
-                    filter_mask(X_filt, w == 1)
-                )[:, 1]
+                yhat[w == 0] = predict_positive_proba(
+                    self.models_mu_c[group], filter_mask(X_filt, w == 0)
+                )
+                yhat[w == 1] = predict_positive_proba(
+                    self.models_mu_t[group], filter_mask(X_filt, w == 1)
+                )
 
                 logger.info("Error metrics for group {}".format(group))
                 classification_metrics(y_filt, yhat, w)
