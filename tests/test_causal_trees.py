@@ -1182,6 +1182,23 @@ def test_causal_tree_cv_penalty_off_by_default():
         )
 
 
+def test_causal_tree_cv_penalty_with_node_pvalues():
+    """Node p-values cover the final tree and leave the CV fit unchanged."""
+    X, treatment, y = _make_heterogeneous_effect_data()
+
+    model = CausalTreeRegressor(ccp_alpha="cv", node_pvalues=True, **CT_H_PARAMS).fit(
+        X=X, treatment=treatment, y=y
+    )
+    baseline = CausalTreeRegressor(ccp_alpha="cv", **CT_H_PARAMS).fit(
+        X=X, treatment=treatment, y=y
+    )
+
+    assert model.tree_.node_count > 1
+    assert model.ccp_alpha_ == baseline.ccp_alpha_
+    np.testing.assert_array_equal(model.predict(X), baseline.predict(X))
+    assert set(model._node_pvalues) == set(range(model.tree_.node_count))
+
+
 @pytest.mark.parametrize(
     "estimation_sample_size, expected", [(0.5, 1.0), (0.25, 3.0), (0.75, 1 / 3)]
 )
