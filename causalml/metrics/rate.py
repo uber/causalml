@@ -262,6 +262,10 @@ def get_toc(
                 )
 
         toc_values = subset_ates - overall_ate
+        if df[col].notnull().all() and df[col].nunique() == 1:
+            # A constant score ranks nobody, so its TOC is zero everywhere. Set it
+            # exactly: normalizing would scale rounding error up to a full curve.
+            toc_values = np.zeros(n_total)
         toc.append(pd.Series(toc_values, index=np.linspace(0, 1, n_total + 1)[1:]))
 
     toc = pd.concat(toc, join="inner", axis=1)

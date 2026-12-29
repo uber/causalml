@@ -100,6 +100,31 @@ def test_get_toc_normalize_max_abs_is_one(synthetic_df):
     assert np.allclose(toc.abs().max(), 1.0)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"tau": np.array([0.1, 0.2, 0.3, 0.4], dtype=np.float32)},
+        {"tau": [1, 0, 0, 0, 0, 0, 0]},
+        {"y": [0.1, 0.7, 0.2, 0.9, 0.4, 0.3, 0.8], "w": [0, 1, 1, 0, 1, 0, 1]},
+    ],
+    ids=["float32_tau", "integer_tau", "observed_outcomes"],
+)
+@pytest.mark.parametrize("normalize", [False, True])
+def test_get_toc_of_a_constant_model_is_exactly_zero(data, normalize):
+    # The subset and overall ATEs can differ by rounding error, which
+    # normalize=True would scale up to a curve that reaches 1 or -1.
+    toc = get_toc(pd.DataFrame(data).assign(const=0.5), normalize=normalize)
+
+    assert (toc["const"] == 0).all()
+
+
+def test_get_toc_normalize_keeps_small_effects_and_partial_ties():
+    df = pd.DataFrame({"tau": [3e-12, 1e-12, 0.0, 0.0], "model": [2, 2, 1, 1]})
+    toc = get_toc(df, normalize=True)
+
+    assert np.allclose(toc["model"], [0, 1, 1, 1 / 3, 0])
+
+
 def test_get_toc_observed_outcomes(rct_df):
     toc = get_toc(rct_df, outcome_col="y", treatment_col="w")
     assert isinstance(toc, pd.DataFrame)
