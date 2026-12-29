@@ -1,3 +1,7 @@
+from functools import partial
+import logging
+from operator import add
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -87,6 +91,25 @@ def test_load_data_returns_ndarray_with_categorical_features(generate_categorica
     features = load_data(df, df.columns)
 
     assert isinstance(features, np.ndarray) and not isinstance(features, np.matrix)
+
+
+def _add_ten(x):
+    return x + 10
+
+
+@pytest.mark.parametrize(
+    "transformation, name", [(_add_ten, "_add_ten"), (partial(add, 10), "partial")]
+)
+def test_load_data_logs_transformation_name(caplog, transformation, name):
+    # functools.partial objects and other callable instances have no __name__.
+    df = pd.DataFrame({"x": [1, 2]})
+
+    with caplog.at_level(logging.INFO, logger="causalml"):
+        features = load_data(df, ["x"], {"x": transformation})
+
+    np.testing.assert_array_equal(features, [[11], [12]])
+    assert "Applying {} to x".format(name) in caplog.messages
+    assert df["x"].tolist() == [1, 2]
 
 
 def test_LabelEncoder(generate_categorical_data):
