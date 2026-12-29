@@ -400,3 +400,17 @@ def test_make_uplift_classification_rejects_increase_above_negative_share(
 ):
     with pytest.raises(ValueError, match="1 - positive_class_proportion"):
         _single_uplift("increase", delta, positive_class_proportion)
+
+
+@pytest.mark.parametrize(
+    "generate", [make_uplift_classification, make_uplift_classification_logistic]
+)
+def test_uplift_preserves_numpy_random_state(generate):
+    state = np.random.get_state()
+    try:
+        np.random.seed(17)
+        expected = np.random.RandomState(17).random_sample(5)
+        generate(n_samples=100, random_seed=42)
+        np.testing.assert_array_equal(np.random.random_sample(5), expected)
+    finally:
+        np.random.set_state(state)

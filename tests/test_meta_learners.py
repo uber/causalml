@@ -1248,14 +1248,14 @@ def test_BaseRClassifier(generate_classification_data):
 
 
 def test_BaseRClassifier_with_sample_weights(generate_classification_data):
-    np.random.seed(RANDOM_SEED)
+    rng = np.random.default_rng(RANDOM_SEED)
 
     df, x_names = generate_classification_data()
 
     df["treatment_group_key"] = np.where(
         df["treatment_group_key"] == CONTROL_NAME, 0, 1
     )
-    df["sample_weights"] = np.random.randint(low=1, high=3, size=df.shape[0])
+    df["sample_weights"] = rng.integers(low=1, high=3, size=df.shape[0])
 
     propensity_model = LogisticRegression()
     propensity_model.fit(X=df[x_names].values, y=df["treatment_group_key"].values)
@@ -1264,7 +1264,9 @@ def test_BaseRClassifier_with_sample_weights(generate_classification_data):
     df_train, df_test = train_test_split(df, test_size=0.2, random_state=RANDOM_SEED)
 
     uplift_model = BaseRClassifier(
-        outcome_learner=XGBClassifier(), effect_learner=XGBRegressor()
+        outcome_learner=XGBClassifier(),
+        effect_learner=XGBRegressor(),
+        random_state=RANDOM_SEED,
     )
 
     uplift_model.fit(
