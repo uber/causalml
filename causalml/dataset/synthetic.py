@@ -15,6 +15,7 @@ except ValueError as exc:
 
     handle_xgboost_error(exc)
 from scipy.stats import entropy
+from colorsys import hsv_to_rgb
 import warnings
 
 from causalml.inference.meta import (
@@ -254,6 +255,10 @@ def distr_plot_single_sim(
         "orange",
         "yellow",
     ]
+    # Repeating the list would draw later entries like the first ten, so they get other
+    # hues. Steps of the golden ratio keep the hues of neighboring entries far apart.
+    n_extra = len(preds_for_plot) - len(colors)
+    colors += [hsv_to_rgb((0.85 + 0.618 * i) % 1, 0.7, 0.8) for i in range(n_extra)]
     for i, (k, v) in enumerate(preds_for_plot.items()):
         if k in learners:
             if kind == "kde":
