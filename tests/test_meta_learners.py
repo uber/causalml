@@ -3521,3 +3521,69 @@ def test_get_importance_permutation_accepts_any_estimator():
     # method="auto" still needs them
     with pytest.raises(AssertionError, match="feature_importances_"):
         learner.get_importance(method="auto", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "make_learner, binary_outcome",
+    [
+        (
+            lambda: BaseRRegressor(
+                learner=LinearRegression(),
+                control_name="control",
+                random_state=RANDOM_SEED,
+            ),
+            False,
+        ),
+        (
+            lambda: BaseRClassifier(
+                outcome_learner=LogisticRegression(),
+                effect_learner=LinearRegression(),
+                control_name="control",
+                random_state=RANDOM_SEED,
+            ),
+            True,
+        ),
+        (
+            lambda: XGBRRegressor(
+                early_stopping=False,
+                effect_learner_n_estimators=10,
+                control_name="control",
+                random_state=RANDOM_SEED,
+                xgb_kwargs={"max_depth": 2},
+            ),
+            False,
+        ),
+    ],
+    ids=["BaseRRegressor", "BaseRClassifier", "XGBRRegressor"],
+)
+def test_rlearner_multi_arm_outcome_cv_isolates_other_treatments(
+    make_learner, binary_outcome
+):
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 3))
+    treatment = rng.choice(["control", "a", "b"], size=n)
+    p = {"a": np.full(n, 0.5), "b": np.full(n, 0.5)}
+
+    if binary_outcome:
+        y1 = rng.integers(0, 2, size=n)
+        y2 = y1.copy()
+        y2[treatment == "b"] = 1
+    else:
+        y1 = X[:, 0] + (treatment == "a").astype(float) + rng.normal(size=n)
+        y2 = y1.copy()
+        y2[treatment == "b"] += 50.0
+
+    m1 = make_learner()
+    ate1, lb1, ub1 = m1.estimate_ate(X=X, treatment=treatment, y=y1, p=p)
+    te1, yhat1, _ = m1.predict(X, p=p, return_components=True)
+
+    m2 = make_learner()
+    ate2, lb2, ub2 = m2.estimate_ate(X=X, treatment=treatment, y=y2, p=p)
+    te2 = m2.predict(X)
+
+    np.testing.assert_allclose(ate1[0], ate2[0], atol=1e-12)
+    np.testing.assert_allclose(lb1[0], lb2[0], atol=1e-12)
+    np.testing.assert_allclose(ub1[0], ub2[0], atol=1e-12)
+    np.testing.assert_allclose(te1[:, 0], te2[:, 0], atol=1e-12)
+    assert yhat1.shape == (n,)
