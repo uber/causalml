@@ -66,7 +66,17 @@ def test_predict_proba_returns_probability_of_treat_class(
     np.testing.assert_array_equal(result[np.asarray(dhat) == -1], 0.0)
 
 
-@pytest.mark.parametrize("column", ["treatment", "y", "p", "dhat"])
+def test_fit_rejects_column_propensity():
+    with pytest.raises(ValueError, match=r"Pass p\.ravel\(\) instead"):
+        PolicyLearner().fit(
+            np.arange(6).reshape(-1, 1),
+            treatment=np.array([0, 1] * 3),
+            y=np.ones(6),
+            p=np.full((6, 1), 0.5),
+        )
+
+
+@pytest.mark.parametrize("column", ["treatment", "y", "dhat"])
 def test_fit_single_column_matches_vector(column):
     X = np.arange(6).reshape(-1, 1)
     inputs = dict(

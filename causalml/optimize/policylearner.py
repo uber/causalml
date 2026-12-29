@@ -156,8 +156,8 @@ class PolicyLearner:
     def fit(self, X, treatment, y, p=None, dhat=None):
         """Fit the treatment assignment policy learner.
 
-        Each vector (treatment, y, p, or dhat) can have shape (n,) or (n, 1)
-        and must contain one value per row of X.
+        treatment, y, and dhat can have shape (n,) or (n, 1). Propensity scores
+        p must have shape (n,). Each input must have one value per row of X.
 
         Args:
             X (np.array or pd.DataFrame): a feature matrix. A DataFrame with unique ``str`` column names
@@ -183,7 +183,11 @@ class PolicyLearner:
         treatment = column_or_1d(treatment)
         y = column_or_1d(y)
         if p is not None:
-            p = column_or_1d(p, dtype=float)
+            p = np.asarray(p, dtype=float)
+            if p.ndim != 1:
+                raise ValueError(
+                    f"p must be a 1d array, got shape {p.shape}. Pass p.ravel() instead."
+                )
         if dhat is not None:
             dhat = column_or_1d(dhat)
         check_consistent_length(X, treatment, y, p, dhat)
