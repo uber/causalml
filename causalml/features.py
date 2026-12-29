@@ -302,9 +302,12 @@ def load_data(data, features, transformations={}):
         else:
             X_cat = X_cat.toarray()
 
-    if X_cat is None:
-        X = df[num_cols].values
-    else:
-        X = np.hstack([df[num_cols].values, X_cat])
+    numeric = df[num_cols]
+    X = numeric.values
+    # Nullable numeric columns can produce an object array containing pd.NA.
+    if X.dtype == object:
+        X = numeric.to_numpy(dtype=float, na_value=np.nan)
+    if X_cat is not None:
+        X = np.hstack([X, X_cat])
 
     return X
