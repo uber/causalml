@@ -106,7 +106,7 @@ def _standardize(x):
     return (np.array(x) - np.mean(x)) / np.std(x)
 
 
-def _fixed_transformation(fs, x, f_index=0):
+def _fixed_transformation(fs, x, f_index=0, *, rng):
     """
     Transform and standardize a vector by a transformation function.
     If the given index is within the function list f_index < len(fs), then use fs[f_index] as the transformation
@@ -124,7 +124,7 @@ def _fixed_transformation(fs, x, f_index=0):
     try:
         y = fs[f_index](x)
     except IndexError:
-        y = fs[np.random.choice(len(fs))](x)
+        y = fs[rng.choice(len(fs))](x)
     y = _standardize(y)
     return y
 
@@ -253,8 +253,7 @@ def make_uplift_classification_logistic(
     df1 = pd.DataFrame()
     n = n_samples
 
-    # set seed
-    np.random.seed(seed=random_seed)
+    rng = np.random.RandomState(random_seed)
 
     # define feature association function list ------------------------------------------------#
     feature_association_pattern_dict = {
@@ -273,7 +272,7 @@ def make_uplift_classification_logistic(
     treatment_list = []
     for ti in treatment_name:
         treatment_list += [ti] * n
-    treatment_list = np.random.permutation(treatment_list)
+    treatment_list = rng.permutation(treatment_list)
     df1["treatment_group_key"] = treatment_list
 
     # feature name list
@@ -285,26 +284,22 @@ def make_uplift_classification_logistic(
     # generate informative features -----------------------------------------#
     for xi in range(n_classification_informative):
         # observed feature
-        x = np.random.normal(0, 1, df1.shape[0])
+        x = rng.normal(0, 1, df1.shape[0])
         x_name_i = "x" + str(len(x_name) + 1) + "_informative"
         x_name.append(x_name_i)
         x_informative_name.append(x_name_i)
         df1[x_name_i] = x
         # transformed feature that takes effect in the model
         x_name_i = x_name_i + "_transformed"
-        df1[x_name_i] = _fixed_transformation(f_list, x, xi)
+        df1[x_name_i] = _fixed_transformation(f_list, x, xi, rng=rng)
         x_informative_transformed.append(x_name_i)
 
     # generate redundant features (linear) ----------------------------------#
     # linearly combine informative ones
     for xi in range(n_classification_redundant):
-        nx = (
-            np.random.choice(n_classification_informative, size=1, replace=False)[0] + 1
-        )
-        bx = np.random.normal(0, 1, size=nx)
-        fx = np.random.choice(
-            n_classification_informative, size=nx, replace=False, p=None
-        )
+        nx = rng.choice(n_classification_informative, size=1, replace=False)[0] + 1
+        bx = rng.normal(0, 1, size=nx)
+        fx = rng.choice(n_classification_informative, size=nx, replace=False, p=None)
         x_name_i = "x" + str(len(x_name) + 1) + "_redundant_linear"
         for xxi in range(nx):
             x_name_i += "_x" + str(fx[xxi] + 1)
@@ -320,9 +315,7 @@ def make_uplift_classification_logistic(
     for xi in range(n_classification_repeated):
         # [N] sklearn.datasets.make_classification may also draw repeated
         # features from redundant ones
-        fx = np.random.choice(
-            n_classification_informative, size=1, replace=False, p=None
-        )
+        fx = rng.choice(n_classification_informative, size=1, replace=False, p=None)
         x_name_i = "x" + str(len(x_name) + 1) + "_repeated" + "_x" + str(fx[0] + 1)
         x_name.append(x_name_i)
         df1[x_name_i] = df1[x_name[fx[0]]]
@@ -336,7 +329,7 @@ def make_uplift_classification_logistic(
     ):
         x_name_i = "x" + str(len(x_name) + 1) + "_irrelevant"
         x_name.append(x_name_i)
-        df1[x_name_i] = np.random.normal(0, 1, df1.shape[0])
+        df1[x_name_i] = rng.normal(0, 1, df1.shape[0])
 
     # Generate uplift features ------------------------------------------------#
     x_name_uplift_dict = dict()
@@ -350,7 +343,7 @@ def make_uplift_classification_logistic(
             x_name_uplift = []
             for xi in range(n_uplift_dict[treatment_key_i]):
                 # observed feature
-                x = np.random.normal(0, 1, df1.shape[0])
+                x = rng.normal(0, 1, df1.shape[0])
                 x_name_i = "x" + str(len(x_name) + 1) + "_uplift"
                 x_name.append(x_name_i)
                 x_name_uplift.append(x_name_i)
@@ -359,10 +352,12 @@ def make_uplift_classification_logistic(
                 x_name_i = x_name_i + "_transformed"
                 if random_select_association:
                     df1[x_name_i] = _fixed_transformation(
-                        f_list, x, np.random.randint(len(f_list))
+                        f_list, x, rng.randint(len(f_list)), rng=rng
                     )
                 else:
-                    df1[x_name_i] = _fixed_transformation(f_list, x, xi % len(f_list))
+                    df1[x_name_i] = _fixed_transformation(
+                        f_list, x, xi % len(f_list), rng=rng
+                    )
                 x_name_uplift_transformed.append(x_name_i)
             x_name_uplift_dict[treatment_key_i] = x_name_uplift
             x_name_uplift_transformed_dict[treatment_key_i] = x_name_uplift_transformed
@@ -381,11 +376,11 @@ def make_uplift_classification_logistic(
             for xi in range(n_mix_informative_uplift_dict[treatment_key_i]):
                 x_name_i = "x" + str(len(x_name) + 1) + "_mix"
                 x_name.append(x_name_i)
-                p_weight = np.random.uniform(0, 1)
+                p_weight = rng.uniform(0, 1)
                 df1[x_name_i] = (
-                    p_weight * df1[np.random.choice(x_informative_name)]
+                    p_weight * df1[rng.choice(x_informative_name)]
                     + (1 - p_weight)
-                    * df1[np.random.choice(x_name_uplift_dict[treatment_key_i])]
+                    * df1[rng.choice(x_name_uplift_dict[treatment_key_i])]
                 )
 
     # generate conversion probability ------------------------------------------------#
@@ -394,12 +389,12 @@ def make_uplift_classification_logistic(
     for ci in range(n_classification_informative):
         rcoef = [0]
         while np.abs(rcoef) < 0.1:
-            rcoef = np.random.randn(1) * np.sqrt(1.0 / n_classification_informative)
+            rcoef = rng.randn(1) * np.sqrt(1.0 / n_classification_informative)
         coef_classify.append(rcoef[0])
     x_classify = df1[x_informative_transformed].values
     p1 = positive_class_proportion
     a10 = logit(p1)
-    err = np.random.normal(0, error_std, df1.shape[0])
+    err = rng.normal(0, error_std, df1.shape[0])
     xb_array = (x_classify * coef_classify).sum(axis=1) + err
     # solve for the constant value so that the output metric mean equal to the function input positive_class_proportion
     a1 = fsolve(_softmax, a10, args=(p1, xb_array))[0]
@@ -453,7 +448,7 @@ def make_uplift_classification_logistic(
 
     # generate Y ------------------------------------------------------------#
     df1["conversion_prob"] = np.clip(df1["conversion_prob"].values, 0, 1)
-    df1[y_name] = np.random.binomial(1, df1["conversion_prob"].values)
+    df1[y_name] = rng.binomial(1, df1["conversion_prob"].values)
 
     return df1, x_name
 
@@ -553,8 +548,7 @@ def make_uplift_classification(
     .. [1] I. Guyon, "Design of experiments for the NIPS 2003 variable
             selection benchmark", 2003.
     """
-    # set seed
-    np.random.seed(seed=random_seed)
+    rng = np.random.RandomState(random_seed)
 
     # create data frame
     df_res = pd.DataFrame()
@@ -564,11 +558,12 @@ def make_uplift_classification(
     treatment_list = []
     for ti in treatment_name:
         treatment_list += [ti] * n_samples
-    treatment_list = np.random.permutation(treatment_list)
+    treatment_list = rng.permutation(treatment_list)
     df_res["treatment_group_key"] = treatment_list
 
     # generate features and labels
     X1, Y1 = make_classification(
+        random_state=rng,
         n_samples=n_all,
         n_features=n_classification_features,
         n_informative=n_classification_informative,
@@ -604,7 +599,7 @@ def make_uplift_classification(
     ):
         x_name_i = "x" + str(len(x_name) + 1) + "_irrelevant"
         x_name.append(x_name_i)
-        df_res[x_name_i] = np.random.normal(0, 1, n_all)
+        df_res[x_name_i] = rng.normal(0, 1, n_all)
 
     # default treatment effects
     Y = Y1.copy()
@@ -640,6 +635,7 @@ def make_uplift_classification(
                 else 0.0
             )
             X_increase, Y_increase = make_classification(
+                random_state=rng,
                 n_samples=n_all,
                 n_features=n_uplift_increase_dict[treatment_key_i],
                 n_informative=n_uplift_increase_dict[treatment_key_i],
@@ -665,10 +661,9 @@ def make_uplift_classification(
                     x_name_i = "x" + str(len(x_name) + 1) + "_increase_mix"
                     x_name.append(x_name_i)
                     df_res[x_name_i] = (
-                        np.random.uniform(-1, 1)
-                        * df_res[np.random.choice(x_informative_name)]
-                        + np.random.uniform(-1, 1)
-                        * df_res[np.random.choice(x_uplift_increase_name)]
+                        rng.uniform(-1, 1) * df_res[rng.choice(x_informative_name)]
+                        + rng.uniform(-1, 1)
+                        * df_res[rng.choice(x_uplift_increase_name)]
                     )
 
     # generate uplift (negative)
@@ -697,6 +692,7 @@ def make_uplift_classification(
                 else 0.0
             )
             X_decrease, Y_decrease = make_classification(
+                random_state=rng,
                 n_samples=n_all,
                 n_features=n_uplift_decrease_dict[treatment_key_i],
                 n_informative=n_uplift_decrease_dict[treatment_key_i],
@@ -717,10 +713,9 @@ def make_uplift_classification(
                     x_name_i = "x" + str(len(x_name) + 1) + "_decrease_mix"
                     x_name.append(x_name_i)
                     df_res[x_name_i] = (
-                        np.random.uniform(-1, 1)
-                        * df_res[np.random.choice(x_informative_name)]
-                        + np.random.uniform(-1, 1)
-                        * df_res[np.random.choice(x_uplift_decrease_name)]
+                        rng.uniform(-1, 1) * df_res[rng.choice(x_informative_name)]
+                        + rng.uniform(-1, 1)
+                        * df_res[rng.choice(x_uplift_decrease_name)]
                     )
 
     # truncate Y
