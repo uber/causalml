@@ -1,6 +1,7 @@
 import multiprocessing as mp
 from abc import abstractmethod
 
+import forestci as fci
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,10 +9,15 @@ from scipy.stats import norm, ttest_ind
 from sklearn.base import clone
 from numpy.testing import assert_array_almost_equal
 from sklearn.exceptions import NotFittedError
+from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
 
 from causalml.dataset import synthetic_data
 from causalml.inference.tree import CausalTreeRegressor, CausalRandomForestRegressor
+from causalml.inference.tree.causal.causalforest import (
+    _draw_bootstrap_indices,
+    _forestci_sklearn19_compat,
+)
 from causalml.metrics import ape
 from causalml.metrics import qini_score
 from .const import RANDOM_SEED, ERROR_THRESHOLD, N_SAMPLE
@@ -1734,3 +1740,170 @@ def test_group_counts_match_decision_path(mode, missing):
     expected = {i: dict(enumerate(row)) for i, row in enumerate(counts)}
     assert tree._groups_cnt == expected
     assert tree._count_groups_distribution(pd.DataFrame(X), treatment) == expected
+
+
+@pytest.mark.parametrize(
+    "n_treatments, forest_params",
+    [
+        (1, {}),
+        (1, {"honesty": False, "max_samples": 0.5}),
+        (2, {}),
+    ],
+)
+def test_causal_forest_oob_score(n_treatments, forest_params):
+    # The outcomes are split into one column per group and NaN elsewhere, which
+    # scikit-learn's out-of-bag scoring rejected with "Input contains NaN".
+    X, treatment, y = _make_heterogeneous_effect_data(n_treatments=n_treatments)
+    groups = np.array(["control", "treatment_a", "treatment_b"])[: n_treatments + 1]
+    params = dict(
+        n_estimators=20,
+        control_name="control",
+        random_state=RANDOM_SEED,
+        **forest_params,
+    )
+    fit_args = dict(X=X, treatment=groups[treatment], y=y)
+
+    forest = CausalRandomForestRegressor(oob_score=True, **params).fit(**fit_args)
+
+    # forestci counts how often each tree drew each row
+    with _forestci_sklearn19_compat():
+        out_of_bag = fci.calc_inbag(len(X), forest) == 0
+    tree_predictions = np.stack(
+        [tree.predict(X, with_outcomes=True) for tree in forest.estimators_], axis=1
+    )
+    expected = np.stack(
+        [pred[oob].mean(axis=0) for pred, oob in zip(tree_predictions, out_of_bag)]
+    )
+    n_groups = n_treatments + 1
+    np.testing.assert_allclose(
+        forest.oob_prediction_, np.squeeze(expected[:, n_groups:])
+    )
+    assert forest.oob_prediction_.shape == forest.predict(X).shape
+    own_group = expected[np.arange(len(X)), treatment]
+    assert forest.oob_score_ == pytest.approx(r2_score(y, own_group))
+
+    plain = CausalRandomForestRegressor(**params).fit(**fit_args)
+    np.testing.assert_array_equal(forest.predict(X), plain.predict(X))
+
+
+def test_causal_forest_oob_score_leaves_out_rows_drawn_by_every_tree():
+    X, treatment, y = _make_heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=2, oob_score=True, random_state=RANDOM_SEED
+    )
+
+    with pytest.warns(UserWarning, match="no out-of-bag prediction"):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    with _forestci_sklearn19_compat():
+        out_of_bag = fci.calc_inbag(len(X), forest) == 0
+    always_drawn = ~out_of_bag.any(axis=1)
+    assert 0 < always_drawn.sum() < len(X)
+    np.testing.assert_array_equal(np.isnan(forest.oob_prediction_), always_drawn)
+
+    first, second = [tree.predict(X, with_outcomes=True) for tree in forest.estimators_]
+    first_oob, second_oob = out_of_bag.T
+    expected = np.where(first_oob[:, None], first, second)
+    both = first_oob & second_oob
+    expected[both] = (first[both] + second[both]) / 2
+    own_group = expected[np.arange(len(X)), treatment]
+    assert forest.oob_score_ == pytest.approx(
+        r2_score(y[~always_drawn], own_group[~always_drawn])
+    )
+
+
+def test_causal_forest_oob_score_with_leaves_that_lack_a_group():
+    # Such a leaf has a NaN outcome for the group. One tree must not take away the
+    # out-of-bag predictions of the others.
+    X, treatment, y = _make_heterogeneous_effect_data(n=1000)
+    forest = CausalRandomForestRegressor(
+        n_estimators=50,
+        oob_score=True,
+        honesty=False,
+        min_samples_split=10,
+        min_samples_leaf=5,
+        min_group_samples=1,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    assert any(np.isnan(tree.predict(X)).any() for tree in forest.estimators_)
+    assert np.isfinite(forest.oob_prediction_).all()
+    assert np.isfinite(forest.oob_score_)
+
+
+def test_causal_forest_oob_score_with_warm_start():
+    X, treatment, y = _make_heterogeneous_effect_data()
+    params = dict(oob_score=True, random_state=RANDOM_SEED)
+    forest = CausalRandomForestRegressor(n_estimators=10, warm_start=True, **params)
+    forest.fit(X=X, treatment=treatment, y=y)
+    forest.set_params(n_estimators=20).fit(X=X, treatment=treatment, y=y)
+
+    at_once = CausalRandomForestRegressor(n_estimators=20, **params)
+    at_once.fit(X=X, treatment=treatment, y=y)
+    np.testing.assert_allclose(forest.oob_prediction_, at_once.oob_prediction_)
+
+    # The earlier trees keep their own bootstrap size when max_samples changes, so
+    # rows that the new tree drew have the same out-of-bag trees as before.
+    before = forest.oob_prediction_
+    forest.set_params(n_estimators=21, max_samples=100)
+    forest.fit(X=X, treatment=treatment, y=y)
+    new_tree = forest.estimators_[-1]
+    drawn = _draw_bootstrap_indices(new_tree.random_state, len(X), 100)
+    np.testing.assert_allclose(forest.oob_prediction_[drawn], before[drawn])
+
+    # No new trees: the score of the last fit stays.
+    score = forest.oob_score_
+    with pytest.warns(UserWarning, match="does not fit new trees"):
+        forest.fit(X=X[::-1], treatment=treatment[::-1], y=y[::-1])
+    assert forest.oob_score_ == score
+
+    # A fit without oob_score drops the results, so they cannot describe an older forest.
+    forest.set_params(n_estimators=30, oob_score=False)
+    forest.fit(X=X, treatment=treatment, y=y)
+    assert not hasattr(forest, "oob_score_")
+    forest.set_params(oob_score=True)
+    with pytest.warns(UserWarning, match="does not fit new trees"):
+        forest.fit(X=X, treatment=treatment, y=y)
+    assert np.isfinite(forest.oob_score_)
+
+
+def test_causal_forest_oob_score_skips_trees_grown_without_bootstrap():
+    X, treatment, y = _make_heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=5, bootstrap=False, warm_start=True, random_state=RANDOM_SEED
+    )
+    forest.fit(X=X, treatment=treatment, y=y)
+    forest.set_params(n_estimators=6, bootstrap=True, oob_score=True)
+    with pytest.warns(UserWarning, match="no out-of-bag prediction"):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    # Only the last tree has out-of-bag rows.
+    drawn = _draw_bootstrap_indices(forest.estimators_[-1].random_state, len(X), len(X))
+    expected = forest.estimators_[-1].predict(X)
+    expected[drawn] = np.nan
+    np.testing.assert_allclose(forest.oob_prediction_, expected)
+
+
+def test_causal_forest_oob_score_rejects_cross_validated_pruning():
+    # The penalty is selected on rows that the tree did not draw as well.
+    X, treatment, y = _make_heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=2, ccp_alpha="cv", warm_start=True, random_state=RANDOM_SEED
+    )
+    effects = forest.fit(X=X, treatment=treatment, y=y).predict(X)
+    forest.set_params(n_estimators=3, oob_score=True)
+    with pytest.raises(ValueError, match="ccp_alpha"):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    # The trees of the earlier fit were pruned that way too.
+    forest.set_params(ccp_alpha=0.0)
+    with pytest.raises(ValueError, match="ccp_alpha"):
+        forest.fit(X=X, treatment=treatment, y=y)
+
+    # Without warm_start they are dropped, but only by a fit that is accepted.
+    forest.set_params(ccp_alpha="cv", warm_start=False)
+    with pytest.raises(ValueError, match="ccp_alpha"):
+        forest.fit(X=X[:, :3], treatment=treatment, y=y)
+    np.testing.assert_array_equal(forest.predict(X), effects)
+    forest.set_params(ccp_alpha=0.0).fit(X=X, treatment=treatment, y=y)
+    assert len(forest.estimators_) == 3
