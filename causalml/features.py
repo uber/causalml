@@ -13,14 +13,18 @@ NAN_INT = -98765  # A random integer to impute missing values with
 def _fillna_nan_int(x):
     """Replace missing values in a column with NAN_INT.
 
-    A pandas ``category`` column cannot take a value that is not one of its
-    categories, and a string column cannot take an integer, so they are cast to
-    ``object`` first. String columns without missing values are left as they are.
+    Categories may not include NAN_INT. String, boolean, and some nullable
+    integer columns cannot represent it, so cast to object before filling.
     """
     if isinstance(x.dtype, pd.CategoricalDtype) or (
-        x.hasnans and pd.api.types.is_string_dtype(x.dtype)
+        x.hasnans
+        and (
+            pd.api.types.is_string_dtype(x.dtype)
+            or pd.api.types.is_bool_dtype(x.dtype)
+            or pd.api.types.is_integer_dtype(x.dtype)
+        )
     ):
-        x = x.astype(object)
+        return x.astype(object).where(x.notna(), NAN_INT)
     return x.fillna(NAN_INT)
 
 

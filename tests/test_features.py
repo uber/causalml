@@ -119,12 +119,21 @@ def test_OneHotEncoder(generate_categorical_data):
 
 
 @pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
-def test_encoders_category_dtype_with_missing_values(encoder_class):
-    values = ["a", "a", "b", None, "a", "b", None]
-    df_str = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
-    df_cat = pd.DataFrame({"cat": pd.Series(values, dtype="category")})
+@pytest.mark.parametrize(
+    "dtype, values",
+    [
+        ("category", ["a", "a", "b", None, "a", "b", None]),
+        ("boolean", [True, True, False, None, True, False, None]),
+        ("Int8", [-1, -1, 2, None, -1, 2, None]),
+        ("UInt8", [0, 0, 255, None, 0, 255, None]),
+    ],
+)
+def test_encoders_with_missing_values(encoder_class, dtype, values):
+    df_obj = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
+    df_cat = pd.DataFrame({"cat": pd.Series(values, dtype=dtype)})
+    original = df_cat.copy()
 
-    expected = encoder_class(min_obs=2).fit_transform(df_str)
+    expected = encoder_class(min_obs=2).fit_transform(df_obj)
     result = encoder_class(min_obs=2).fit_transform(df_cat)
 
     if encoder_class is OneHotEncoder:
@@ -138,6 +147,7 @@ def test_encoders_category_dtype_with_missing_values(encoder_class):
     out = encoder.transform(df_cat)
     out = out.toarray() if encoder_class is OneHotEncoder else out.values
     np.testing.assert_array_equal(out, expected)
+    pd.testing.assert_frame_equal(df_cat, original)
 
 
 def _string_column(values, dtype):
