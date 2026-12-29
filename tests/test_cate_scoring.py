@@ -730,3 +730,29 @@ def test_dr_score_missing_one_learner(synthetic_data):
             control_outcome_learner=LinearRegression(),
             random_state=RANDOM_SEED,
         )
+
+
+@pytest.mark.parametrize("return_ci", [False, True])
+def test_cate_scores_reject_missing_predictions(return_ci):
+    df = pd.DataFrame({"complete": [0.9] * 4, "partial": [1.0, 1.0, 1.0, np.nan]})
+    options = dict(return_ci=return_ci, n_bootstrap=10, random_state=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="missing"):
+        dr_score(df.assign(phi=1.0), pseudo_outcome_col="phi", **options)
+
+    with pytest.raises(ValueError, match="missing"):
+        plug_in_t_score(
+            df.assign(w=[0, 1, 0, 1], y=[0, 1, 0, 1]),
+            X=np.zeros((4, 1)),
+            learner=LinearRegression(),
+            n_folds=2,
+            **options,
+        )
+
+    with pytest.raises(ValueError, match="missing"):
+        rlearner_score(
+            df.assign(yr=0.5, wr=0.5),
+            y_residual_col="yr",
+            w_residual_col="wr",
+            **options,
+        )
