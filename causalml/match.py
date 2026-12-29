@@ -238,22 +238,18 @@ class NearestNeighborMatch:
             )
             matching_model.fit(match_to_scaled)
             distances, indices = matching_model.kneighbors(match_from_scaled)
-            # distances and indices are (n_obs, ratio) matrices.
-            # To index easily, reshape distances, indices and treatment into
-            # the (n_obs * ratio, 1) matrices and data frame.
-            distances = distances.T.flatten()
-            indices = indices.T.flatten()
-            match_from_scaled = pd.concat([match_from_scaled] * ratio, axis=0)
-
+            # The output pairs are ordered by neighbor rank, then source row.
+            # Keep the distance/index matrices two-dimensional instead of
+            # repeating every scaled feature row once per neighbor.
             if sdcal == 0:
                 cond = distances == 0
             else:
                 cond = (distances / np.sqrt(len(score_cols))) < sdcal
-            # Capture the full (from, to) pair mapping before deduplicating the
-            # from-side, so ``matched_indexes_`` (set below) can expose every
-            # matched pair -- not just the unique from-indices.
-            from_pairs = np.array(match_from_scaled.loc[cond].index)
-            to_pairs = np.array(match_to_scaled.iloc[indices[cond]].index)
+            # NumPy traverses the transposed mask in rank-major order, matching
+            # the previous transpose/flatten/concat sequence exactly.
+            from_positions = np.nonzero(cond.T)[1]
+            from_pairs = match_from_scaled.index.to_numpy()[from_positions]
+            to_pairs = match_to_scaled.index.to_numpy()[indices.T[cond.T]]
             # Deduplicate the indices of the treatment group
             from_idx_matched = np.unique(from_pairs)
             # XXX: Should we deduplicate the indices of the control group too?
