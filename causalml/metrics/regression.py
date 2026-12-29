@@ -63,7 +63,7 @@ def smape(y, p):
         np.abs(y - p),
         denominator,
         out=np.zeros_like(denominator, dtype=float),
-        where=denominator > EPS,
+        where=(denominator > EPS) | np.isnan(denominator),
     )
     return 2.0 * np.mean(ratio)
 

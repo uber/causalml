@@ -98,6 +98,14 @@ def test_smape_does_not_nan_on_a_single_zero_pair():
     assert isclose(result, 0.5596491228070176)
 
 
+@pytest.mark.parametrize("target, prediction", [(np.nan, 2.0), (2.0, np.nan)])
+def test_smape_propagates_nan(target, prediction):
+    y = np.array([1.0, target])
+    p = np.array([1.0, prediction])
+
+    assert np.isnan(smape(y, p))
+
+
 def test_smape_unchanged_for_non_degenerate_input():
     y = np.array([1.0, 2.0, 4.0, 8.0])
     p = np.array([1.1, 1.8, 4.4, 7.0])
