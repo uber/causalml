@@ -176,7 +176,7 @@ class BaseSLearner(BaseLearner):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
     ):
@@ -188,7 +188,8 @@ class BaseSLearner(BaseLearner):
             y (np.array, pd.Series, or pl.Series): an outcome vector
             return_ci (bool, optional): whether to return confidence intervals
             n_bootstraps (int, optional): number of bootstrap iterations
-            bootstrap_size (int, optional): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (bool, optional): whether to output progress logs
         Returns:
@@ -241,7 +242,7 @@ class BaseSLearner(BaseLearner):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         pretrain=False,
     ):
         """Estimate the Average Treatment Effect (ATE).
@@ -252,7 +253,8 @@ class BaseSLearner(BaseLearner):
             y (np.array, pd.Series, or pl.Series): an outcome vector
             bootstrap_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.

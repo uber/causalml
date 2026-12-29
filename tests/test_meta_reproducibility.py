@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsRegressor
 
 from causalml.inference.meta import (
     BaseSLearner,
@@ -22,12 +23,12 @@ from causalml.inference.meta import (
 )
 
 
-def make_dummy_data():
+def make_dummy_data(n=100):
     np.random.seed(42)
-    X = np.random.normal(size=(100, 4))
-    w = np.random.binomial(1, 0.5, size=100)
-    y = X[:, 0] + 0.5 * w + np.random.normal(scale=0.1, size=100)
-    p = np.full(100, 0.5)
+    X = np.random.normal(size=(n, 4))
+    w = np.random.binomial(1, 0.5, size=n)
+    y = X[:, 0] + 0.5 * w + np.random.normal(scale=0.1, size=n)
+    p = np.full(n, 0.5)
     return X, w, y, p
 
 
@@ -77,6 +78,35 @@ def test_xlearner_bootstrap_reproducibility():
     assert np.allclose(ci1[2], ci2[2])
     assert np.allclose(cate1[1], cate2[1])
     assert np.allclose(cate1[2], cate2[2])
+
+
+@pytest.mark.parametrize("n", [100, 12000])
+def test_bootstrap_size_defaults_to_input_rows(n):
+    X, w, y, _ = make_dummy_data(n)
+
+    def interval(**kwargs):
+        learner = BaseTRegressor(LinearRegression(), random_state=42)
+        _, lb, ub = learner.estimate_ate(
+            X, treatment=w, y=y, bootstrap_ci=True, n_bootstraps=5, **kwargs
+        )
+        return lb, ub
+
+    default = interval()
+    np.testing.assert_allclose(default, interval(bootstrap_size=n))
+    assert not np.allclose(default, interval(bootstrap_size=n // 2))
+
+
+@pytest.mark.parametrize(
+    "options, expected", [({}, 100), ({"bootstrap_size": 150}, 150)]
+)
+def test_stored_bootstrap_size(options, expected):
+    X, w, y, _ = make_dummy_data()
+    learner = BaseTRegressor(KNeighborsRegressor(), random_state=42)
+    learner.fit(X, treatment=w, y=y, store_bootstraps=True, n_bootstraps=3, **options)
+    for model in learner.bootstrap_models_:
+        assert (
+            model.model_c.n_samples_fit_ + model.models_t[1].n_samples_fit_ == expected
+        )
 
 
 def test_tlearner_bootstrap_reproducibility():

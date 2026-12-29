@@ -295,7 +295,7 @@ class BaseRLearner(BaseLearner):
         sample_weight=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
     ):
@@ -312,7 +312,8 @@ class BaseRLearner(BaseLearner):
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return the nuisance
             outcome prediction (yhat) and propensity estimates (p) in addition
             to treatment effects.
@@ -395,7 +396,7 @@ class BaseRLearner(BaseLearner):
         sample_weight=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         pretrain=False,
     ):
         """Estimate the Average Treatment Effect (ATE).
@@ -413,7 +414,8 @@ class BaseRLearner(BaseLearner):
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.

@@ -18,6 +18,12 @@ and ``bootstrap_size``) replaces it with a bootstrap interval. The
 :ref:`DRIV learner <methodology:Doubly Robust Instrumental Variable (DRIV) learner>`
 follows the same interface.
 
+By default, each bootstrap refit draws as many rows as there are in ``X``,
+with replacement. This applies to meta-learners, DRIV and causal trees.
+An explicit ``bootstrap_size`` can reduce the cost of refitting on large
+datasets. Intervals are not rescaled for a different sample size, so fewer
+draws can widen intervals and more draws can narrow them.
+
 **TMLE.** ``TMLELearner.estimate_ate(..., return_ci=True)`` reports the ATE
 with a confidence interval; :ref:`the methodology section
 <methodology:Targeted maximum likelihood estimation (TMLE) for ATE>` describes
