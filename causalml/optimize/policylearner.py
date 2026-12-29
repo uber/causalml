@@ -8,6 +8,7 @@ from sklearn.base import clone
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
+from sklearn.utils.validation import check_consistent_length, column_or_1d
 
 logger = logging.getLogger("causalml")
 
@@ -155,6 +156,9 @@ class PolicyLearner:
     def fit(self, X, treatment, y, p=None, dhat=None):
         """Fit the treatment assignment policy learner.
 
+        Each vector (treatment, y, p, or dhat) can have shape (n,) or (n, 1)
+        and must contain one value per row of X.
+
         Args:
             X (np.array or pd.DataFrame): a feature matrix. A DataFrame with unique ``str`` column names
                 is passed to the models as a DataFrame, otherwise as an array. The outcome model gets
@@ -168,13 +172,21 @@ class PolicyLearner:
             self: returns an instance of self.
 
         Raises:
-            ValueError: If clip_bounds are invalid or all doubly robust scores are zero.
+            ValueError: If input shapes or clip_bounds are invalid or all doubly
+                robust scores are zero.
         """
         clip_bounds = _validate_clip_bounds(self.clip_bounds)
 
         # The folds are selected by row position, not by index label.
         X = _as_feature_matrix(X)
-        treatment, y = np.asarray(treatment), np.asarray(y)
+        # A column and a vector would broadcast to an (n, n) DR score matrix.
+        treatment = column_or_1d(treatment)
+        y = column_or_1d(y)
+        if p is not None:
+            p = column_or_1d(p, dtype=float)
+        if dhat is not None:
+            dhat = column_or_1d(dhat)
+        check_consistent_length(X, treatment, y, p, dhat)
 
         logger.info(
             "generating out-of-fold CV outcome estimates with {}".format(self.model_mu)
@@ -182,12 +194,12 @@ class PolicyLearner:
         self._outcome_estimate(X, treatment, y)
 
         if dhat is not None:
-            self._tau_pred = np.asarray(dhat)
+            self._tau_pred = dhat
 
         if p is None:
             self._treatment_estimate(X, treatment)
         else:
-            self._w_pred = np.clip(np.asarray(p, dtype=float), *clip_bounds)
+            self._w_pred = np.clip(p, *clip_bounds)
 
         # Doubly Robust Modification
         self._dr_score = self._tau_pred + (treatment - self._w_pred) / self._w_pred / (
