@@ -88,6 +88,13 @@ def alignment_att(alpha, p, treatment):
     return adj
 
 
+def _validate_gamma(gamma):
+    values = np.asarray(gamma)
+    invalid = values[~np.isfinite(values) | (values < 1.0)]
+    if invalid.size:
+        raise ValueError(f"gamma must be finite and >= 1.0, got {invalid[0]}")
+
+
 def msm_propensity_bounds(p, gamma):
     """Clipped propensity bounds under the Marginal Sensitivity Model.
 
@@ -97,11 +104,12 @@ def msm_propensity_bounds(p, gamma):
 
     Args:
         p (np.array): estimated propensity score vector, in (0, 1)
-        gamma (float): sensitivity parameter, Gamma >= 1
+        gamma (float or array-like): finite values >= 1, broadcastable to p
 
     Returns:
         (tuple of np.array): (p_lower, p_upper) bounds on the true propensity
     """
+    _validate_gamma(gamma)
     p_lower = p / (p + gamma * (1 - p))
     p_upper = gamma * p / (gamma * p + (1 - p))
     return p_lower, p_upper
@@ -811,14 +819,14 @@ class SensitivityMSM(Sensitivity):
         """Return ATE bounds for a range of Gamma values.
 
         Args:
-            gamma (list of float, optional): sensitivity parameters, each >= 1
+            gamma (list of float, optional): sensitivity parameters, each finite and >= 1
 
         Returns:
             (pd.DataFrame): columns ["gamma", "ate_lower", "ate_upper"]
         """
         gamma_list = gamma if gamma is not None else self.gamma
-        if any(g < 1.0 for g in gamma_list):
-            raise ValueError("All gamma values must be >= 1.0")
+        for g in gamma_list:
+            _validate_gamma(g)
 
         X = self.df[self.inference_features].values
         p = self.df[self.p_col].values
