@@ -27,6 +27,7 @@ from causalml.inference.meta.utils import (
     collect_if_lazy,
     filter_mask,
     n_rows,
+    predict_positive_proba,
     to_numpy,
 )
 from causalml.metrics import regression_metrics, classification_metrics
@@ -521,11 +522,11 @@ class BaseTClassifier(BaseTLearner):
         X = collect_if_lazy(X)
         yhat_ts = {}
 
-        yhat_c = self.model_c.predict_proba(X)[:, 1]
+        yhat_c = predict_positive_proba(self.model_c, X)
         yhat_cs = {group: yhat_c for group in self.t_groups}
 
         for group in self.t_groups:
-            yhat_ts[group] = self.models_t[group].predict_proba(X)[:, 1]
+            yhat_ts[group] = predict_positive_proba(self.models_t[group], X)
 
             if (y is not None) and (treatment is not None) and verbose:
                 treatment_np = to_numpy(treatment)
