@@ -5,6 +5,7 @@ This module is highly experimental. It is not exported from
 ``causalml.optimize``, and its API may change without a deprecation period.
 """
 
+import numbers
 import warnings
 
 import numpy as np
@@ -19,6 +20,8 @@ class _BatchedThompsonSampler:
     """Input checks and allocation shared by the samplers in this module."""
 
     def __init__(self, n_arms, n_draws=10000, random_state=None):
+        _check_integer("n_arms", n_arms)
+        _check_integer("n_draws", n_draws)
         if n_arms < 2:
             raise ValueError(f"n_arms must be at least 2, got {n_arms}.")
         if n_draws < 1:
@@ -53,6 +56,12 @@ class _BatchedThompsonSampler:
         An arm's share is its posterior probability of being the best arm,
         estimated from ``n_draws`` posterior draws. Before the posterior has been
         updated, the shares are equal.
+
+        The shares are not cached. Every call after the first update takes fresh
+        draws and advances the random generator, so repeated calls before the
+        next ``update()`` return shares that differ by Monte Carlo error. Call
+        ``allocate()`` once per batch and keep the result, since the logged
+        assignment probabilities must be the shares that were actually used.
 
         Assign the units of the next batch at random with exactly these shares.
         The assignment probability of each unit is then ``p = shares[treatment]``,
@@ -176,8 +185,10 @@ class BatchedEffectThompsonSampler(_BatchedThompsonSampler):
     Supplement G of Kim (2026), the error in the probability of being the best arm
     reaches several percentage points with a handful of events per batch.
     ``update()`` warns when a batch has a single-digit number of either. A batch
-    with no events or no non-events carries no information about the effects under
-    the flat intercept prior, and is skipped with a warning.
+    with no events or no non-events, or with units in fewer than two arms, carries
+    no information about the effects under the flat intercept prior, and is skipped
+    with a warning. A sampler that has only seen skipped batches still allocates
+    equal shares.
 
     **Inference from the logs.** The shares depend on earlier outcomes, so the usual
     standard errors and confidence intervals need not be valid on data pooled over
@@ -215,6 +226,7 @@ class BatchedEffectThompsonSampler(_BatchedThompsonSampler):
         random_state=None,
     ):
         super().__init__(n_arms=n_arms, n_draws=n_draws, random_state=random_state)
+        _check_integer("control_name", control_name)
         if control_name not in range(n_arms):
             raise ValueError(
                 f"control_name must be an arm code between 0 and {n_arms - 1}, "
@@ -270,6 +282,13 @@ class BatchedEffectThompsonSampler(_BatchedThompsonSampler):
         return self.sample_effects(size)
 
     def _update_posterior(self, n, events):
+        if np.count_nonzero(n) < 2:
+            warnings.warn(
+                "The batch has units in fewer than two arms, so it carries no "
+                "information about the effects. The posterior is left unchanged.",
+                stacklevel=3,
+            )
+            return
         n_events, n_non_events = events.sum(), (n - events).sum()
         if min(n_events, n_non_events) == 0:
             warnings.warn(
@@ -351,6 +370,12 @@ class BetaBernoulliThompsonSampler(_BatchedThompsonSampler):
         self.alpha_ = self.alpha_ + events
         self.beta_ = self.beta_ + n - events
         self._updated = True
+
+
+def _check_integer(name, value):
+    """Rejects values that are not integers, including booleans."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral):
+        raise ValueError(f"{name} must be an integer, got {value!r}.")
 
 
 def _fit_batch(n, events, prior_mean, prior_precision, max_iter=100, tol=1e-10):

@@ -230,6 +230,42 @@ def test_batch_without_events_is_skipped():
     np.testing.assert_allclose(sampler.allocate(), [0.5, 0.5])
 
 
+def test_single_arm_batch_is_skipped():
+    # Without a second arm, the batch's own intercept absorbs everything.
+    sampler = BatchedEffectThompsonSampler(n_arms=3, random_state=RANDOM_SEED)
+    treatment, y = expand([0, 200, 0], [0, 80, 0])
+    with pytest.warns(UserWarning, match="fewer than two arms"):
+        sampler.update(treatment=treatment, y=y)
+
+    assert not sampler.effect_.any()
+    np.testing.assert_array_equal(sampler.allocate(), np.full(3, 1 / 3))
+
+
+def test_single_arm_batch_leaves_posterior_unchanged():
+    sampler = BatchedEffectThompsonSampler(n_arms=3)
+    treatment, y = expand([500, 500, 500], [50, 60, 90])
+    sampler.update(treatment=treatment, y=y)
+    effect, cov = sampler.effect_, sampler.effect_cov_
+
+    treatment, y = expand([200, 0, 0], [80, 0, 0])
+    with pytest.warns(UserWarning, match="fewer than two arms"):
+        sampler.update(treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(sampler.effect_, effect)
+    np.testing.assert_array_equal(sampler.effect_cov_, cov)
+
+
+def test_beta_bernoulli_uses_single_arm_batch():
+    sampler = BetaBernoulliThompsonSampler(n_arms=2)
+    treatment, y = expand([0, 200], [0, 80])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sampler.update(treatment=treatment, y=y)
+
+    np.testing.assert_array_equal(sampler.alpha_, [1.0, 81.0])
+    np.testing.assert_array_equal(sampler.beta_, [1.0, 121.0])
+
+
 def test_arm_with_only_events_has_finite_effect():
     sampler = BatchedEffectThompsonSampler(n_arms=2)
     treatment, y = expand([200, 20], [100, 20])
@@ -290,6 +326,36 @@ def test_update_rejects_invalid_batches(sampler_class, treatment, y, match):
 def test_invalid_shared_parameters(sampler_class, kwargs):
     with pytest.raises(ValueError):
         sampler_class(**kwargs)
+
+
+@pytest.mark.parametrize("sampler_class", SAMPLERS)
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"n_arms": True}, "n_arms must be an integer"),
+        ({"n_arms": 2.5}, "n_arms must be an integer"),
+        ({"n_arms": 3.0}, "n_arms must be an integer"),
+        ({"n_arms": "3"}, "n_arms must be an integer"),
+        ({"n_arms": 2, "n_draws": True}, "n_draws must be an integer"),
+        ({"n_arms": 2, "n_draws": 100.5}, "n_draws must be an integer"),
+    ],
+)
+def test_non_integer_shared_parameters(sampler_class, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        sampler_class(**kwargs)
+
+
+@pytest.mark.parametrize("control_name", [True, False, 1.0, 0.5, "control", None])
+def test_non_integer_control_name(control_name):
+    with pytest.raises(ValueError, match="control_name must be an integer"):
+        BatchedEffectThompsonSampler(n_arms=2, control_name=control_name)
+
+
+@pytest.mark.parametrize("sampler_class", SAMPLERS)
+def test_numpy_integer_parameters_are_accepted(sampler_class):
+    sampler = sampler_class(n_arms=np.int64(3), n_draws=np.int32(100))
+    assert sampler.allocate().shape == (3,)
+    BatchedEffectThompsonSampler(n_arms=3, control_name=np.int64(2))
 
 
 @pytest.mark.parametrize(
