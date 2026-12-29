@@ -49,7 +49,9 @@ test = [
     "causalml[polars]"
 ]
 tf = [
-    "tensorflow>=2.4.0"
+    "tensorflow>=2.4.0",
+    # TensorFlow 2.22.1 sets attributes on np.issubdtype, a builtin in NumPy 2.6.
+    "numpy<2.6",
 ]
 torch = [
     "torch",
