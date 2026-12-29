@@ -114,6 +114,12 @@ class BaseRLearner(BaseLearner):
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs
+
+        Note:
+            With multiple treatment groups, out-of-fold outcome estimates used
+            in the R-loss are cross-fitted separately on each ``{group, control}``
+            subset (one cross-fit per treatment group), while ``self.model_mu``
+            is fitted once on all rows for ``predict(return_components=True)``.
         """
         X = collect_if_lazy(X)
         if (self.learner is None) and (
@@ -168,31 +174,30 @@ class BaseRLearner(BaseLearner):
         self.vars_c = {}
         self.vars_t = {}
 
-        if verbose:
-            logger.info("generating out-of-fold CV outcome estimates")
-        y_residual, _ = compute_r_residuals(
-            X,
-            treatment_np,
-            y_np,
-            outcome_learner=self.model_mu,
-            n_folds=self.n_fold,
-            random_state=self.random_state,
-            n_jobs=self.cv_n_jobs,
-            compute_w_residual=False,
-        )
-        yhat = y_np - y_residual
-        # Fit the nuisance outcome model on the full data so it can be
-        # reused by predict(return_components=True).
-        self.model_mu.fit(X, y_np)
-
         for group in self.t_groups:
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = filter_mask(treatment, mask)
+            treatment_filt_np = to_numpy(treatment_filt)
             X_filt = filter_mask(X, mask)
             y_filt = y_np[mask]
-            yhat_filt = yhat[mask]
             p_filt = p[group][mask]
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (treatment_filt_np == group).astype(int)
+
+            if verbose:
+                logger.info(
+                    "generating out-of-fold CV outcome estimates for {}".format(group)
+                )
+            y_residual, _ = compute_r_residuals(
+                X_filt,
+                treatment_filt_np,
+                y_filt,
+                outcome_learner=self.model_mu,
+                n_folds=self.n_fold,
+                random_state=self.random_state,
+                n_jobs=self.cv_n_jobs,
+                compute_w_residual=False,
+            )
+            yhat_filt = y_filt - y_residual
 
             weight = (w - p_filt) ** 2
             diff_c = y_filt[w == 0] - yhat_filt[w == 0]
@@ -219,6 +224,10 @@ class BaseRLearner(BaseLearner):
             self.models_tau[group].fit(
                 X_filt, (y_filt - yhat_filt) / (w - p_filt), sample_weight=weight
             )
+
+        # Fit the nuisance outcome model on the full data so it can be
+        # reused by predict(return_components=True).
+        self.model_mu.fit(X, y_np)
         return self
 
     def predict(
@@ -232,7 +241,10 @@ class BaseRLearner(BaseLearner):
         Args:
             X (np.matrix, np.array, pd.DataFrame, pl.DataFrame, or pl.LazyFrame): a feature matrix.
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): propensity scores.
-            return_components (bool): whether to return nuisance components.
+            return_components (bool): whether to return nuisance components
+                ``(te, yhat, p)``. For multiple treatment groups, ``yhat`` comes
+                from ``self.model_mu`` fitted on all rows rather than the
+                per-arm pairwise cross-fitted estimates used in the R-loss.
 
         Returns:
             numpy.ndarray or tuple
@@ -605,6 +617,12 @@ class BaseRClassifier(BaseRLearner):
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs
+
+        Note:
+            With multiple treatment groups, out-of-fold outcome estimates used
+            in the R-loss are cross-fitted separately on each ``{group, control}``
+            subset (one cross-fit per treatment group), while ``self.model_mu``
+            is fitted once on all rows for ``predict(return_components=True)``.
         """
         X = collect_if_lazy(X)
         check_treatment_vector(treatment, self.control_name)
@@ -644,26 +662,26 @@ class BaseRClassifier(BaseRLearner):
         self.vars_c = {}
         self.vars_t = {}
 
-        if verbose:
-            logger.info("generating out-of-fold CV outcome estimates")
-        yhat = cross_val_predict(
-            self.model_mu,
-            X,
-            y_np,
-            cv=self.cv,
-            method="predict_proba",
-            n_jobs=self.cv_n_jobs,
-        )[:, 1]
-        self.model_mu.fit(X, y_np)
-
         for group in self.t_groups:
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = filter_mask(treatment, mask)
             X_filt = filter_mask(X, mask)
             y_filt = y_np[mask]
-            yhat_filt = yhat[mask]
             p_filt = p[group][mask]
             w = (to_numpy(treatment_filt) == group).astype(int)
+
+            if verbose:
+                logger.info(
+                    "generating out-of-fold CV outcome estimates for {}".format(group)
+                )
+            yhat_filt = cross_val_predict(
+                self.model_mu,
+                X_filt,
+                y_filt,
+                cv=self.cv,
+                method="predict_proba",
+                n_jobs=self.cv_n_jobs,
+            )[:, 1]
 
             weight = (w - p_filt) ** 2
             diff_c = y_filt[w == 0] - yhat_filt[w == 0]
@@ -690,6 +708,8 @@ class BaseRClassifier(BaseRLearner):
             self.models_tau[group].fit(
                 X_filt, (y_filt - yhat_filt) / (w - p_filt), sample_weight=weight
             )
+
+        self.model_mu.fit(X, y_np)
         return self
 
     def predict(
@@ -806,6 +826,12 @@ class XGBRRegressor(BaseRRegressor):
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs
+
+        Note:
+            With multiple treatment groups, out-of-fold outcome estimates used
+            in the R-loss are cross-fitted separately on each ``{group, control}``
+            subset (one cross-fit per treatment group), while ``self.model_mu``
+            is fitted once on all rows for ``predict(return_components=True)``.
         """
         X = collect_if_lazy(X)
         check_treatment_vector(treatment, self.control_name)
@@ -869,13 +895,6 @@ class XGBRRegressor(BaseRRegressor):
         self.vars_c = {}
         self.vars_t = {}
 
-        if verbose:
-            logger.info("generating out-of-fold CV outcome estimates")
-        yhat = cross_val_predict(
-            self.model_mu, X, y_np, cv=self.cv, n_jobs=self.cv_n_jobs
-        )
-        self.model_mu.fit(X, y_np)
-
         for group in self.t_groups:
             treatment_mask = (treatment_np == group) | (
                 treatment_np == self.control_name
@@ -885,9 +904,16 @@ class XGBRRegressor(BaseRRegressor):
 
             X_filt = filter_mask(X, treatment_mask)
             y_filt = y_np[treatment_mask]
-            yhat_filt = yhat[treatment_mask]
             p_filt = p[group][treatment_mask]
             sample_weight_filt = sample_weight[treatment_mask]
+
+            if verbose:
+                logger.info(
+                    "generating out-of-fold CV outcome estimates for {}".format(group)
+                )
+            yhat_filt = cross_val_predict(
+                self.model_mu, X_filt, y_filt, cv=self.cv, n_jobs=self.cv_n_jobs
+            )
 
             if verbose:
                 logger.info(
@@ -950,6 +976,8 @@ class XGBRRegressor(BaseRRegressor):
             sample_weight_filt_t = sample_weight_filt[w == 1]
             self.vars_c[group] = get_weighted_variance(diff_c, sample_weight_filt_c)
             self.vars_t[group] = get_weighted_variance(diff_t, sample_weight_filt_t)
+
+        self.model_mu.fit(X, y_np)
         return self
 
 
