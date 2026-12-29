@@ -204,6 +204,50 @@ def test_get_std_diffs_classifies_binary_covariates_once(threshold):
     assert result.loc["flag", 0] == pytest.approx(0.5 / np.sqrt(0.1875))
 
 
+def test_get_std_diffs_ignores_missing_values():
+    from causalml.metrics.visualize import get_std_diffs, get_simple_iptw
+
+    rng = np.random.default_rng(0)
+    n = 200
+    w = pd.Series(rng.integers(0, 2, n))
+    p = pd.Series(rng.uniform(0.2, 0.8, n))
+    weights = get_simple_iptw(w, p)
+    cont = rng.normal(10.0, 1.0, n)
+    binary = rng.integers(0, 2, n).astype(float)
+
+    cont_missing = cont.copy()
+    cont_missing[:40] = np.nan
+    binary_missing = binary.copy()
+    binary_missing[40:80] = np.nan
+
+    X = pd.DataFrame({"cont": cont_missing, "binary": binary_missing})
+    unw = get_std_diffs(X, w)[0]
+    w_series = get_std_diffs(X, w, weight=weights, weighted=True)[0]
+    w_array = get_std_diffs(X, w, weight=weights.to_numpy(), weighted=True)[0]
+
+    for col, vals, keep in (
+        ("cont", cont, np.arange(40, n)),
+        ("binary", binary, np.r_[np.arange(0, 40), np.arange(80, n)]),
+    ):
+        X_sub = pd.DataFrame({col: vals[keep]})
+        w_sub = w.iloc[keep].reset_index(drop=True)
+        wt_sub = weights.iloc[keep].reset_index(drop=True)
+        np.testing.assert_allclose(unw[col], get_std_diffs(X_sub, w_sub).loc[col, 0])
+        np.testing.assert_allclose(
+            w_series[col],
+            get_std_diffs(X_sub, w_sub, weight=wt_sub, weighted=True).loc[col, 0],
+        )
+    np.testing.assert_allclose(w_array, w_series)
+
+    all_nan_treat = cont.copy()
+    all_nan_treat[w == 1] = np.nan
+    X_all_nan = pd.DataFrame({"cont": all_nan_treat})
+    assert np.isnan(get_std_diffs(X_all_nan, w).loc["cont", 0])
+    assert np.isnan(
+        get_std_diffs(X_all_nan, w, weight=weights, weighted=True).loc["cont", 0]
+    )
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)

@@ -1172,10 +1172,11 @@ def _get_numeric_vars(X, threshold=5):
 
 def _get_mean_var(X):
     """Calculate the mean and variance of a variable."""
-    mean = X.mean()
-    var = X.var()
-
-    return [mean, var]
+    X = np.asarray(X, dtype=float)
+    X = X[~np.isnan(X)]
+    if X.size == 0:
+        return [np.nan, np.nan]
+    return [X.mean(), X.var()]
 
 
 def _get_wmean_wvar(X, weight):
@@ -1189,9 +1190,21 @@ def _get_wmean_wvar(X, weight):
     Observational Studies.
     Statistics in Medicine 34 (28): 3661 79. https://doi.org/10.1002/sim.6607.
     """
-    weighted_mean = np.sum(weight * X) / np.sum(weight)
+    X = np.asarray(X, dtype=float)
+    weight = np.asarray(weight, dtype=float)
+    valid = ~np.isnan(X) & ~np.isnan(weight)
+    X = X[valid]
+    weight = weight[valid]
+    w_sum = np.sum(weight)
+    if X.size == 0 or w_sum == 0:
+        return [np.nan, np.nan]
+
+    weighted_mean = np.sum(weight * X) / w_sum
+    denom = np.power(w_sum, 2) - np.sum(np.power(weight, 2))
     weighted_var = (
-        np.sum(weight) / (np.power(np.sum(weight), 2) - np.sum(np.power(weight, 2)))
-    ) * (np.sum(weight * np.power((X - weighted_mean), 2)))
+        (w_sum / denom) * np.sum(weight * np.power(X - weighted_mean, 2))
+        if denom != 0
+        else np.nan
+    )
 
     return [weighted_mean, weighted_var]
