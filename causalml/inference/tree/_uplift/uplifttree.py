@@ -203,8 +203,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         if self.honesty_prune_leaves:
             # Before `_maybe_prune`, which then also checks the splits above new leaves.
             self._prune_unestimated_leaves(X_est, y_est, sample_weight=sw_est)
-        # Prune first: `_honest_reestimate` only writes leaves, so a node promoted
-        # to a leaf afterwards would keep the value it held as an internal node.
+        # Prune first, so that the estimation rows do not affect the splits.
         self._maybe_prune()
         self._honest_reestimate(X_est, y_est, sample_weight=sw_est)
         # Per-group counts for plotting come from the structure (train) split.
@@ -335,20 +334,23 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         y_est: np.ndarray,
         sample_weight: Union[np.ndarray, None] = None,
     ) -> None:
-        """Overwrite each leaf's per-group P(Y=1|T=g) on the estimation split.
+        """Overwrite each node's per-group P(Y=1|T=g) on the estimation split.
 
-        Routes the estimation rows through the grown tree and, for every leaf,
+        Routes the estimation rows through the grown tree and, for every node,
         recomputes each group's rate as ``sum(w * y) / sum(w)`` over the estimation
-        rows reaching that leaf (0.0 when a group is absent); without weights this
+        rows reaching that node (0.0 when a group is absent); without weights this
         is the raw ``n_pos / n`` of legacy ``fillTree`` /
         ``uplift_classification_results``. ``tree_.value`` shares memory with the
         tree, so the assignment mutates the leaf estimates the predictions read.
+        Internal nodes are included because :meth:`prune` can turn them into leaves.
         """
         X_est = np.ascontiguousarray(X_est, dtype=DTYPE)
         leaf_ids = self.tree_.apply(X_est)
         value = self.tree_.value  # (node_count, n_groups, 1), writable view
         n_nodes = self.tree_.node_count
-        is_leaf = self.tree_.children_left == -1
+        left, right = self.tree_.children_left, self.tree_.children_right
+        # Children have larger ids than their parent, so this adds them up first.
+        internal = np.flatnonzero(left != -1)[::-1]
 
         for g in range(self.n_outputs_):
             col = y_est[:, g]
@@ -360,9 +362,11 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
                 weights = np.asarray(sample_weight, dtype=np.float64)[valid]
             n = np.bincount(leaves, weights=weights, minlength=n_nodes)
             n_pos = np.bincount(leaves, weights=weights * col[valid], minlength=n_nodes)
+            for node in internal:
+                n[node] = n[left[node]] + n[right[node]]
+                n_pos[node] = n_pos[left[node]] + n_pos[right[node]]
             # Not zeros_like(n): bincount returns integers when no row is valid.
-            p = np.divide(n_pos, n, out=np.zeros(n_nodes), where=n > 0)
-            value[is_leaf, g, 0] = p[is_leaf]
+            value[:, g, 0] = np.divide(n_pos, n, out=np.zeros(n_nodes), where=n > 0)
 
     def _compute_node_group_counts(self, X_enc: np.ndarray, y_2dim: np.ndarray):
         """Per-node, per-group sample counts N(T=g) reaching each node.
@@ -815,12 +819,11 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
         return np.nan_to_num(proba, nan=0.0)
 
     def fill(self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray):
-        """Re-estimate leaf probabilities and node counts on new data.
+        """Re-estimate node probabilities and counts on new data.
 
-        Routes ``(X, treatment, y)`` through the fitted tree and overwrites each
-        leaf's per-group ``P(Y=1|T=g)`` and every node's per-group counts from
-        the supplied data (typically a validation set) using the existing group
-        encoding -- mirroring the legacy ``UpliftTreeClassifier.fill`` used to
+        Routes ``(X, treatment, y)`` through the fitted tree and overwrites every
+        node's per-group ``P(Y=1|T=g)`` and counts from the supplied data
+        (typically a validation set) using the existing group encoding -- mirroring the legacy ``UpliftTreeClassifier.fill`` used to
         re-annotate the plotted tree. Returns ``self``.
         """
         check_is_fitted(self, "tree_")

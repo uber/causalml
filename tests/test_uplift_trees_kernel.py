@@ -1434,10 +1434,9 @@ def test_uplift_tree_prune_fraction_keeps_node_counts_consistent():
 def test_uplift_tree_prune_fraction_prunes_before_honest_reestimation():
     """Pruning runs before the honest re-estimation, not after.
 
-    `_honest_reestimate` only writes leaves, so a node that pruning turns into a
-    leaf afterwards would keep the value it held as an internal node. The order is
-    asserted directly because the fitted tree keeps no training rows to check the
-    leaf values against.
+    Otherwise the estimation rows, which set the node values that `prune` reads,
+    would affect which splits are kept. The order is asserted directly because the
+    fitted tree keeps no training rows to check the leaf values against.
     """
     X, treatment, y = _prune_data()
     calls = []
@@ -1519,6 +1518,56 @@ def test_uplift_tree_standalone_prune_remaps_node_group_counts():
     assert_array_almost_equal(
         model._node_group_counts, model._compute_node_group_counts(X_enc, y_2dim)
     )
+
+
+@pytest.mark.parametrize("criterion", ["KL", "IDDP"])
+def test_uplift_tree_standalone_prune_keeps_honest_rates(monkeypatch, criterion):
+    """A leaf that `prune()` makes in an honest tree holds the rates of the
+    estimation rows, not of the rows that chose the splits."""
+    rows = {}
+    reestimate = UpliftTreeClassifier._honest_reestimate
+
+    def spy(self, X_est, y_est, sample_weight=None):
+        rows.update(X=np.ascontiguousarray(X_est, dtype=np.float32), y=y_est)
+        reestimate(self, X_est, y_est, sample_weight=sample_weight)
+
+    monkeypatch.setattr(UpliftTreeClassifier, "_honest_reestimate", spy)
+    X, treatment, y = _prune_data()
+    train = np.random.RandomState(RANDOM_SEED).rand(len(y)) < 0.7
+    model = UpliftTreeClassifier(
+        control_name="control",
+        max_depth=None,
+        min_samples_leaf=20,
+        evaluationFunction=criterion,
+        honesty=True,
+        random_state=RANDOM_SEED,
+    ).fit(X=X[train], treatment=treatment[train], y=y[train])
+    n_nodes = model.tree_.node_count
+
+    model.prune(X=X[~train], treatment=treatment[~train], y=y[~train])
+
+    assert 1 < model.tree_.node_count < n_nodes
+    rates = pd.DataFrame(rows["y"]).groupby(model.tree_.apply(rows["X"])).mean()
+    np.testing.assert_allclose(
+        model.tree_.value[rates.index, :, 0], rates.fillna(0.0), rtol=1e-6
+    )
+
+
+def test_uplift_tree_fill_updates_internal_nodes():
+    """`fill()` shows the uplift of the new rows at the root, too."""
+    X, treatment, y = _prune_data()
+    new = np.random.RandomState(RANDOM_SEED).rand(len(y)) < 0.5
+    model = UpliftTreeClassifier(
+        control_name="control", max_depth=2, random_state=RANDOM_SEED
+    ).fit(X=X[~new], treatment=treatment[~new], y=y[~new])
+
+    model.fill(X=X[new], treatment=treatment[new], y=y[new])
+
+    rates = pd.Series(y[new]).groupby(treatment[new]).mean()
+    uplift = (rates.drop("control") - rates["control"]).max()
+    root = model.fitted_uplift_tree
+    assert root.trueBranch is not None
+    assert root.summary["upliftScore"][0] == pytest.approx(uplift, abs=1e-4)
 
 
 def test_uplift_tree_prune_fraction_refit():
