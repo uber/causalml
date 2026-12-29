@@ -247,6 +247,38 @@ def test_filter_d_rejects_non_divergence_method(generate_classification_data, me
 
 
 @pytest.mark.parametrize("method", ["KL", "ED", "Chi"])
+@pytest.mark.parametrize(
+    "groups, expected_error",
+    [
+        (
+            ["treatment"] * 20,
+            "Control group 'control' not found",
+        ),
+        (
+            ["control"] * 20,
+            "At least one treatment group besides 'control' is required",
+        ),
+    ],
+)
+def test_filter_d_requires_control_and_treatment_groups(method, groups, expected_error):
+    df = pd.DataFrame(
+        {
+            "feature_1": np.arange(20, dtype=float),
+            "treatment_group_key": groups,
+            CONVERSION: np.tile([0, 1], 10),
+        }
+    )
+
+    with pytest.raises(ValueError, match=expected_error):
+        FilterSelect().filter_D(
+            data=df,
+            features=["feature_1"],
+            y_name=CONVERSION,
+            method=method,
+        )
+
+
+@pytest.mark.parametrize("method", ["KL", "ED", "Chi"])
 def test_filter_d_gives_a_discrete_feature_one_bin_per_value(method):
     df = pd.DataFrame(
         [

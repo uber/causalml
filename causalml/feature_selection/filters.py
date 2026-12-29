@@ -688,6 +688,20 @@ class FilterSelect:
 
         _check_binary_outcome(data[y_name], y_name)
 
+        treatment_groups = data[experiment_group_column].dropna()
+
+        if not treatment_groups.eq(control_group).any():
+            raise ValueError(
+                f"Control group {control_group!r} not found in "
+                f"{experiment_group_column!r}."
+            )
+
+        if not treatment_groups.ne(control_group).any():
+            raise ValueError(
+                f"At least one treatment group besides {control_group!r} "
+                f"is required in {experiment_group_column!r}."
+            )
+
         all_result = pd.DataFrame()
 
         for x_name_i in features:
