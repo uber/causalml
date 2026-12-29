@@ -1,10 +1,11 @@
 """Analytic and numerical checks for the FARMA point estimator."""
 
 import unittest
+import warnings
 
 import numpy as np
 
-from causalml.inference.mediation import _project, estimate_farma
+from causalml.inference.mediation import MediationEffects, _project, estimate_farma
 
 
 def fit(data, seed=0, k=1, r=1, batch=None):
@@ -35,6 +36,28 @@ def balanced(seed=23, shift=2.0):
     X = np.outer(x, np.linspace(-2, 2, 64))
     M = np.outer(m, np.linspace(0.1, 2, 96))
     return X, y, a, M
+
+
+def factor_panel(n, width, rank, noise=1.0, seed=0):
+    rng = np.random.default_rng(seed)
+    signal = rng.normal(size=(n, rank)) @ rng.normal(size=(rank, width))
+    return signal + noise * rng.normal(size=(n, width))
+
+
+def selected(panel, batch=None, limit=100, n_train=None):
+    train = np.arange(n_train or len(panel))
+    return _project(panel, train, train[:1], None, "X", batch, limit).shape[1]
+
+
+def assert_same_fit(actual, expected):
+    np.testing.assert_equal(
+        (actual.rank_x, actual.rank_m), (expected.rank_x, expected.rank_m)
+    )
+    np.testing.assert_allclose(
+        [actual.theta00, actual.theta10, actual.theta11],
+        [expected.theta00, expected.theta10, expected.theta11],
+        atol=1e-9,
+    )
 
 
 class TestFarma(unittest.TestCase):
@@ -150,9 +173,14 @@ class TestFarma(unittest.TestCase):
                 fit((X, y, a, M), k=invalid)
 
     def test_reject_unavailable_training_rank(self):
-        for batch in (None, 7):
-            with self.assertRaisesRegex(ValueError, "numerical rank"):
-                fit(balanced(), seed=23, k=2, batch=batch)
+        X, y, a, M = balanced()
+        # The second panel varies by little more than the roundoff of its mean.
+        flat = 1e17 + 30 * np.random.default_rng(0).normal(size=(len(a), 3))
+        for X, rank in ((X, 2), (flat, None)):
+            for batch in (None, 7):
+                with self.subTest(rank=rank, batch=batch):
+                    with self.assertRaisesRegex(ValueError, "numerical rank"):
+                        fit((X, y, a, M), seed=23, k=rank, batch=batch)
 
     def test_rank_cutoff_uses_original_training_size(self):
         # The singular value ratio is above 2 * eps but below 64 * eps.
@@ -180,5 +208,88 @@ class TestFarma(unittest.TestCase):
         X, y, a, M = balanced()
         a[:] = 0
         a[0] = 1
-        with self.assertRaisesRegex(ValueError, "Too few"):
-            fit((X, y, a, M))
+        for rank in (1, None):
+            with self.assertRaisesRegex(ValueError, "Too few"):
+                fit((X, y, a, M), k=rank, r=rank)
+
+    def test_selected_ranks_reproduce_the_explicit_fit(self):
+        X, M = factor_panel(300, 60, 2), factor_panel(300, 45, 3, seed=1)
+        a = np.tile([0, 1], 150)
+        data = X, X[:, 0] + a + M[:, 0], a, M
+        for batch in (None, 40):
+            with self.subTest(batch=batch):
+                s = fit(data, k=None, r=None, batch=batch)
+                self.assertEqual((s.rank_x, s.rank_m), ((2, 2), (3, 3)))
+                assert_same_fit(s, fit(data, k=2, r=3, batch=batch))
+
+    def test_rank_selection_excludes_regression_rows(self):
+        panel = factor_panel(120, 30, 2)
+        panel[80:] = np.nan
+        for batch in (None, 25):
+            self.assertEqual(selected(panel, batch, n_train=80), 2)
+
+    def test_noiseless_panels_select_the_exact_rank(self):
+        # Neither a large mean nor a column with a much larger spread may turn
+        # roundoff into a factor.
+        shifted = 1e14 + factor_panel(300, 30, 14, noise=0)
+        scaled = factor_panel(300, 30, 13, noise=0)
+        scaled[:, 0] *= 1e8
+        for panel, rank in ((shifted, 14), (scaled, 13)):
+            for batch in (None, 30):
+                with self.subTest(rank=rank, batch=batch), warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    self.assertEqual(selected(panel, batch), rank)
+
+    def test_narrow_panels_keep_every_direction(self):
+        # The last column is an exact sum. Roundoff, which grows with the means,
+        # must not turn it into a direction. ICp1 would keep only one or two.
+        for width, rank in ((12, 11), (13, 2)):
+            half = np.round(100 * factor_panel(100, width, 1))
+            half[:, -1] = half[:, 0] + half[:, 1]
+            for mean, batch in ((0, None), (0, 30), (1e9, None), (1e9, 30)):
+                with self.subTest(width=width, mean=mean, batch=batch):
+                    panel = mean + np.vstack((half, -half))
+                    self.assertEqual(selected(panel, batch), rank)
+
+    def test_redundant_columns_do_not_change_narrow_panels(self):
+        rng = np.random.default_rng(8)
+        X = rng.normal(size=(300, 11))
+        a = (X.sum(axis=1) + 4 * rng.normal(size=300) > 0).astype(int)
+        M = rng.normal(size=(300, 1)) + a[:, None]
+        y = X.sum(axis=1) + a + M[:, 0] + rng.normal(size=300)
+        expected = fit((X, y, a, M), k=None)
+        self.assertEqual(expected.rank_x, (11, 11))
+        # Roundoff in the mean of the constant column must not matter either.
+        for column in (np.full(300, 987.65), X[:, 0]):
+            for batch in (None, 40):
+                with self.subTest(constant=np.ptp(column) == 0, batch=batch):
+                    wide = np.column_stack([X, column])
+                    assert_same_fit(fit((wide, y, a, M), k=None, batch=batch), expected)
+
+    def test_panel_without_common_factor_warns(self):
+        panel = np.random.default_rng(5).normal(size=(200, 20))
+        for batch in (None, 1):
+            with self.subTest(batch=batch):
+                with self.assertWarnsRegex(UserWarning, "No common factor found in X"):
+                    self.assertEqual(selected(panel, batch), 1)
+
+    def test_smallest_arm_limits_selected_ranks(self):
+        # Each arm has 40 rows per fold, so each automatic rank is at most 10.
+        a, train = np.empty(160), np.random.default_rng(0).permutation(160)
+        a[train] = np.tile([0, 1], 80)
+        X, M = np.random.default_rng(5).normal(size=(2, 160, 11))
+        data = X, X[:, 0] + a + M[:, 0], a, M
+        with self.assertWarnsRegex(UserWarning, "X reduced from 11 to 10"):
+            s = fit(data, k=None, r=None)
+        self.assertEqual((s.rank_x, s.rank_m), ((10, 10), (10, 10)))
+        # Entering a selected rank changes neither the other rank nor the effects.
+        assert_same_fit(s, fit(data, k=10, r=None))
+        assert_same_fit(s, fit(data, k=None, r=10))
+        # A larger given rank leaves less room.
+        X = np.random.default_rng(6).normal(size=(160, 25))
+        s = fit((X, *data[1:]), k=25, r=None)
+        self.assertEqual((s.rank_x, s.rank_m), ((25, 25), (5, 5)))
+
+    def test_rank_fields_are_optional(self):
+        s = MediationEffects(1.0, 5.0, 9.0)
+        self.assertEqual((s.te, s.rank_x, s.rank_m), (8.0, None, None))
