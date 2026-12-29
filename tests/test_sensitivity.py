@@ -332,6 +332,37 @@ def test_SensitivitySelectionBias_alpha_range_without_zero():
     assert np.allclose(analysis["ATE"], expected_ate)
 
 
+@pytest.mark.parametrize("writeable", [True, False])
+@pytest.mark.parametrize("entry_point", ["constructor", "sensitivity_analysis"])
+def test_alpha_range_is_sorted_without_changing_the_input(
+    entry_point, writeable, monkeypatch
+):
+    df = pd.DataFrame({"x": [1], "p": [0.5], "w": [0], "y": [1]})
+    args = (df, ["x"], "p", "w", "y", None)
+    alpha_range = np.array([1.0, 0.0, -1.0])
+    alpha_range.flags.writeable = writeable
+
+    if entry_point == "constructor":
+        used = SensitivitySelectionBias(*args, alpha_range=alpha_range).alpha_range
+    else:
+        received = []
+
+        class RecordAlphaRange:
+            def __init__(self, *args, alpha_range, **kwargs):
+                received.append(alpha_range)
+
+            def summary(self, method):
+                return pd.DataFrame([[method, 0, 0, 0, 0]])
+
+        sens = Sensitivity(*args)
+        monkeypatch.setattr(sens, "get_class_object", lambda method: RecordAlphaRange)
+        sens.sensitivity_analysis(methods=["Selection Bias"], alpha_range=alpha_range)
+        (used,) = received
+
+    np.testing.assert_array_equal(used, [-1.0, 0.0, 1.0])
+    np.testing.assert_array_equal(alpha_range, [1.0, 0.0, -1.0])
+
+
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
 @pytest.mark.parametrize("ci", [False, True])
 @pytest.mark.parametrize(
