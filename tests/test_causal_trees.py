@@ -1232,6 +1232,98 @@ def test_causal_tree_cv_penalty_with_node_pvalues():
     assert set(model._node_pvalues) == set(range(model.tree_.node_count))
 
 
+@pytest.fixture
+def honest_objective_data():
+    X = np.repeat([0.0, 1.0], 12).reshape(-1, 1)
+    treatment = np.tile(np.repeat(np.arange(3), 4), 2)
+    y = np.arange(len(X)) % 4 + 4 * X[:, 0] * treatment
+    model = CausalTreeRegressor(
+        honesty=False,
+        max_depth=1,
+        min_samples_split=4,
+        min_samples_leaf=2,
+        min_group_samples=2,
+        random_state=RANDOM_SEED,
+    ).fit(X, treatment=treatment, y=y)
+    assert model.tree_.n_leaves == 2
+    X, outcomes = model._prepare_data(X, treatment, y)
+    return model, X, outcomes
+
+
+def test_honest_objective_integer_weights_match_repeated_rows(honest_objective_data):
+    model, X, y = honest_objective_data
+    weights = 1 + np.arange(len(X)) % 5
+    repeated = np.repeat(np.arange(len(X)), weights)
+
+    assert model._honest_objective(
+        model.tree_, X, y, sample_weight=weights
+    ) == pytest.approx(model._honest_objective(model.tree_, X[repeated], y[repeated]))
+
+
+def test_honest_objective_matches_weighted_splitter_impurity():
+    """On the rows it was grown on, the score is minus the impurity of the leaves."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(400, 2))
+    treatment = rng.randint(0, 2, len(X))
+    y = X[:, 0] * treatment + rng.normal(size=len(X))
+    weights = rng.uniform(0.5, 3, len(X))
+    weights[:20] = -0.5
+    model = CausalTreeRegressor(
+        honesty=False, max_depth=2, min_samples_leaf=40, random_state=RANDOM_SEED
+    ).fit(X, treatment=treatment, y=y, sample_weight=weights)
+    X, outcomes = model._prepare_data(X, treatment, y)
+    tree = model.tree_
+    assert tree.n_leaves > 1
+
+    share = np.bincount(tree.apply(X.astype(np.float32)), weights) / weights.sum()
+    assert model._honest_objective(tree, X, outcomes, weights) == pytest.approx(
+        -np.sum(share * tree.impurity)
+    )
+
+
+def test_honest_objective_unit_weights_and_positive_row_support(honest_objective_data):
+    model, X, y = honest_objective_data
+    weights = np.ones(len(X))
+    tree = model.tree_
+    assert model._honest_objective(tree, X, y, weights) == model._honest_objective(
+        tree, X, y
+    )
+
+    # The left leaf has a single positive-weight control, even with weight 10.
+    left = X[:, 0] == 0
+    weights[:4] = [10, 0, 0, 0]
+    right_score = model._honest_objective(tree, X[~left], y[~left])
+    assert model._honest_objective(tree, X, y, weights) == pytest.approx(
+        right_score * weights[~left].sum() / weights.sum()
+    )
+    weights[left] = 0
+    assert model._honest_objective(tree, X, y, weights) == right_score
+    y[left] *= 1e200  # zero weight: the squares must not overflow into the score
+    assert model._honest_objective(tree, X, y, weights) == right_score
+    assert model._honest_objective(tree, X, y, np.zeros(len(X))) == 0.0
+
+
+def test_causal_tree_cv_penalty_ignores_zero_weight_outcomes():
+    rng = np.random.RandomState(0)
+    X = np.repeat([0.0, 1.0], 200).reshape(-1, 1)
+    treatment = np.tile([0, 1], 200)
+    weights = (rng.rand(len(X)) > 0.25).astype(float)
+    y = (1 + 3 * X[:, 0]) * treatment + rng.normal(size=len(X))
+    changed = y.copy()
+    masked = weights == 0
+    changed[masked] += 12 * (1 - 2 * X[masked, 0]) * treatment[masked]
+
+    def fit(outcomes, weights):
+        return CausalTreeRegressor(
+            ccp_alpha="cv", max_depth=1, min_samples_leaf=10, random_state=RANDOM_SEED
+        ).fit(X, treatment=treatment, y=outcomes, sample_weight=weights)
+
+    baseline = fit(y, weights)
+    for other in (fit(changed, weights), fit(y, weights.astype(object))):
+        assert baseline.ccp_alpha_ == other.ccp_alpha_
+        np.testing.assert_array_equal(baseline.predict(X), other.predict(X))
+
+
 @pytest.mark.parametrize(
     "estimation_sample_size, expected", [(0.5, 1.0), (0.25, 3.0), (0.75, 1 / 3)]
 )
@@ -1299,7 +1391,7 @@ def _spy_on_honest_objective(monkeypatch, score):
     """
     calls, folds = [], {}
 
-    def objective(self, tree, X, y):
+    def objective(self, tree, X, y, sample_weight=None):
         fold = folds.setdefault(X.tobytes(), len(folds))
         n_leaves = int((tree.children_left == -1).sum())
         calls.append((fold, n_leaves))
@@ -1397,7 +1489,8 @@ def test_causal_forest_cv_penalty_reaches_every_tree():
     assert all(tree.cv_folds == 3 for tree in cth.estimators_)
     # Each tree runs its own cross-validation, so the penalties are not shared.
     assert len({tree.ccp_alpha_ for tree in cth.estimators_}) > 1
-    assert all(tree.ccp_alpha_ > 0.0 for tree in cth.estimators_)
+    # The weighted bootstrap sample can favor the unpruned tree.
+    assert all(tree.ccp_alpha_ >= 0.0 for tree in cth.estimators_)
 
     preds = cth.predict(X)
     assert np.isfinite(preds).all()
