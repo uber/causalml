@@ -413,6 +413,17 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         for k in range(self.n_outputs):
             dest[k] = self.state.node.outcome_mean(k)
 
+    cdef bint child_lacks_group(self) noexcept nogil:
+        """Whether the split leaves a child without rows of one of the groups.
+
+        Such a child has no treatment effect, so the causal criteria reject the split.
+        """
+        cdef intp_t k
+        for k in range(self.n_outputs):
+            if self.state.left.count_1d[k] < 1 or self.state.right.count_1d[k] < 1:
+                return True
+        return False
+
     cdef float64_t get_groups_penalty(self, NodeState node) noexcept nogil:
         """Penalty for unequal sizes of the treatment groups and the control group.
 

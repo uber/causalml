@@ -428,6 +428,61 @@ def test_CausalRandomForestRegressor_no_inf_predictions_ttest():
     assert np.all(np.isfinite(preds)), "Predictions contain inf or NaN values"
 
 
+def _rare_treatment_data(n=2000, seed=RANDOM_SEED):
+    """Binary outcome and few treated rows, so small nodes often have no treated row."""
+    rng = np.random.RandomState(seed)
+    X = rng.normal(size=(n, 5))
+    treatment = (rng.uniform(size=n) < 0.1).astype(int)
+    y = (rng.uniform(size=n) < 0.1 + 0.05 * treatment * (X[:, 0] > 0)).astype(float)
+    return X, treatment, y
+
+
+_SMALL_LEAVES = dict(
+    control_name=0, min_samples_leaf=5, min_samples_split=10, min_group_samples=2
+)
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+@pytest.mark.parametrize(
+    "params",
+    [{}, {"max_leaf_nodes": 100}],
+    ids=["depth_first", "best_first"],
+)
+@pytest.mark.parametrize("as_sparse", [False, True])
+def test_causal_tree_leaves_have_rows_of_every_group(criterion, params, as_sparse):
+    """No split may leave a child without treated or control rows.
+
+    Such a leaf has no treatment effect, so ``predict`` returned NaN for its rows.
+    """
+    X, treatment, y = _rare_treatment_data()
+    if as_sparse:
+        X = csr_matrix(X)
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        honesty=False,
+        random_state=RANDOM_SEED,
+        **_SMALL_LEAVES,
+        **params,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    leaves = tree.apply(X)
+    assert len(np.unique(leaves)) > 10
+    for group in (0, 1):
+        assert set(leaves[treatment == group]) == set(leaves)
+    assert np.isfinite(tree.predict(X)).all()
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_forest_effects_are_finite_with_small_leaves(criterion):
+    """One tree without an effect for a row made the forest's prediction NaN."""
+    X, treatment, y = _rare_treatment_data()
+    forest = CausalRandomForestRegressor(
+        criterion=criterion, n_estimators=20, random_state=RANDOM_SEED, **_SMALL_LEAVES
+    )
+    forest.fit(X=X, treatment=treatment, y=y)
+    assert np.isfinite(forest.predict(X)).all()
+
+
 # ---------------------------------------------------------------------------
 # Native missing-value (NaN) support (prerequisite for issue #955)
 #
@@ -1965,15 +2020,14 @@ def test_causal_forest_oob_score_leaves_out_rows_drawn_by_every_tree():
 
 def test_causal_forest_oob_score_with_leaves_that_lack_a_group():
     # Such a leaf has a NaN outcome for the group. One tree must not take away the
-    # out-of-bag predictions of the others.
+    # out-of-bag predictions of the others. With five rows per tree, some trees draw
+    # rows of one group only.
     X, treatment, y = _make_heterogeneous_effect_data(n=1000)
     forest = CausalRandomForestRegressor(
         n_estimators=50,
         oob_score=True,
         honesty=False,
-        min_samples_split=10,
-        min_samples_leaf=5,
-        min_group_samples=1,
+        max_samples=5,
         random_state=RANDOM_SEED,
     ).fit(X=X, treatment=treatment, y=y)
 

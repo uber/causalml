@@ -55,6 +55,9 @@ cdef class StandardMSE(CausalRegressionCriterion):
         cdef intp_t k
         cdef float64_t proxy = 0.0
 
+        if self.child_lacks_group():
+            return -INFINITY
+
         for k in range(self.n_outputs):
             if self.state.left.w_count_1d[k] > 0:
                 proxy += self.sum_left[k] * self.sum_left[k] / self.state.left.w_count_1d[k]
@@ -176,6 +179,13 @@ cdef class CausalMSE(CausalRegressionCriterion):
         impurity_left[0] /= (self.n_outputs - 1)
         impurity_right[0] += self.get_groups_penalty(self.state.right) * _within_group_mse(self.state.right, self.n_outputs)
         impurity_left[0] += self.get_groups_penalty(self.state.left) * _within_group_mse(self.state.left, self.n_outputs)
+
+    cdef float64_t proxy_impurity_improvement(self) noexcept nogil:
+        """The proxy of the base class, or ``-inf`` if a child would lack a group."""
+        if self.child_lacks_group():
+            return -INFINITY
+
+        return CausalRegressionCriterion.proxy_impurity_improvement(self)
 
 
 cdef class TTest(CausalRegressionCriterion):
@@ -302,6 +312,10 @@ cdef class TTest(CausalRegressionCriterion):
         """
         cdef float64_t impurity_left
         cdef float64_t impurity_right
+
+        if self.child_lacks_group():
+            return -INFINITY
+
         self.children_impurity(&impurity_left, &impurity_right)
 
         return self.state.left.split_metric
