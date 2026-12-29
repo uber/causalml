@@ -132,7 +132,9 @@ class TMLELearner:
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
             p (np.ndarray or pd.Series or dict): an array of propensity scores of float (0,1) in the single-treatment
-                case; or, a dictionary of treatment groups that map to propensity vectors of float (0,1)
+                case; or, a dictionary of treatment groups that map to propensity vectors of float (0,1).
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             segment (np.array, optional): An optional segment vector of int. If given, the ATE and its CI will be
                                           estimated for each segment.
             return_ci (bool, optional): Whether to return confidence intervals
