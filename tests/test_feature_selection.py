@@ -357,3 +357,48 @@ def test_filter_powers_do_not_overflow_the_feature_dtype(method, order, dtype):
 
     assert expected.loc["age", "p_value"] < 1e-6
     assert actual.loc["age", "score"] == pytest.approx(expected.loc["age", "score"])
+
+
+@pytest.mark.parametrize("order", [2, 3])
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_scores_do_not_depend_on_the_units_of_a_feature(method, order):
+    """A linear change of a feature leaves the polynomial model the same."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    w = rng.randint(0, 2, n)
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "standard": x,
+            "area": 1800 + 500 * x,
+            "rate": 0.003 + 0.0005 * x,
+            "timestamp": 1.65e9 + 3e7 * x,
+            "group": np.where(w == 1, "treatment", "control"),
+            "y": (rng.uniform(size=n) < 0.3 + 0.12 * w * np.clip(x, -2, 2)).astype(int),
+        }
+    )
+    imp = _importance(df, ["standard", "area", "rate", "timestamp"], method, order)
+
+    assert imp.loc["standard", "p_value"] < 1e-6
+    assert imp["score"].to_numpy() == pytest.approx(imp.loc["standard", "score"])
+    assert imp["p_value"].to_numpy() == pytest.approx(imp.loc["standard", "p_value"])
+
+
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_order_3_scores_four_values_the_same_for_any_spacing(method):
+    """A cubic fits any four values exactly, so an outlying one changes nothing."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    w = rng.randint(0, 2, n)
+    level = rng.randint(0, 4, n)
+    df = pd.DataFrame(
+        {
+            "level": level,
+            "outlier": np.where(level == 3, 5000, level),
+            "group": np.where(w == 1, "treatment", "control"),
+            "y": (rng.uniform(size=n) < 0.3 + 0.2 * w * (level == 1)).astype(int),
+        }
+    )
+    imp = _importance(df, ["level", "outlier"], method, order=3)
+
+    assert imp.loc["outlier", "score"] == pytest.approx(imp.loc["level", "score"])
