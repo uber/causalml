@@ -50,7 +50,9 @@ Behavior Changes
   ``(pZ * (1 - pZ) * compliance)**2`` (with ``pZ * (1 - pZ)`` normalized by its mean)
   and match ``p``/``pZ`` Series by position (#1250).
 * **Evaluation & sensitivity:** average over tied scores in ``get_cumlift``,
-  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); scale
+  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); keep
+  tied scores together in ``get_tmlegain`` and ``get_tmleqini`` to prevent
+  row-order-dependent TMLE AUUC and Qini scores (#1355); scale
   unnormalized ``auuc_score``/``qini_score`` bootstrap half-samples to full sample size
   (#1104); fit an outcome model (instead of CATE predictions) for ``rsqs``/``partial_rsqs``
   in ``SensitivitySelectionBias`` (#1168); bin discrete features individually in KL/ED/Chi
