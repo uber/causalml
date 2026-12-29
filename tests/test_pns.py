@@ -131,3 +131,19 @@ def test_get_pns_bounds_allows_empty_pn_or_ps_cell_for_pns(empty_t, empty_y, exp
     bounds = get_pns_bounds(data_exp, data_obs, "T", "Y", type="PNS")
 
     assert bounds == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("kind, arm", [("PNS", 1), ("PN", 0), ("PS", 1)])
+def test_pns_missing_experimental_outcomes(kind, arm):
+    exp, obs = _pns_data()
+    exp.loc[exp["T"] == arm, "Y"] = float("nan")
+    with pytest.raises(ValueError, match="missing"):
+        get_pns_bounds(exp, obs, "T", "Y", type=kind)
+
+
+@pytest.mark.parametrize("column", ["T", "Y"])
+def test_pns_missing_observations(column):
+    exp, obs = _pns_data()
+    obs.loc[0, column] = float("nan")
+    with pytest.raises(ValueError, match="missing"):
+        get_pns_bounds(exp, obs, "T", "Y")
