@@ -91,8 +91,9 @@ Bug Fixes
   ``plot_lift`` random baseline flat (#1175); fix ``SensitivitySelectionBias`` sign and
   zero-alpha handling (#1085, #1153, #1214); fix ``NearestNeighborMatch`` candidate,
   zero-caliper, duplicate-index, and small-group cases (#1076, #1161, #1163, #1192);
-  avoid mutating input and handle binary/constant features in ``FilterSelect`` (#1080,
-  #1191); skip ``MatchOptimizer`` trials without both arms (#1246).
+  avoid mutating input, handle binary/constant features, and avoid integer overflow in
+  the F and LR filters in ``FilterSelect`` (#1080, #1191, #1299); skip
+  ``MatchOptimizer`` trials without both arms (#1246).
 * **Optimization & datasets:** create per-instance default models, use supplied
   ``treatment_learner``, honor ``clip_bounds < 0.001``, and accept pandas inputs in
   ``PolicyLearner`` (#1089, #1177, #1195, #1222); order ``get_treatment_costs`` columns

@@ -102,7 +102,8 @@ class FilterSelect:
             )
 
         Y = data[y_name]
-        X = data[[treatment_indicator, feature_name]]
+        # Powers of small integer types would wrap around, so compute them as floats.
+        X = data[[treatment_indicator, feature_name]].astype(float)
         X = sm.add_constant(X)
         X["{}-{}".format(treatment_indicator, feature_name)] = X[
             [treatment_indicator, feature_name]
@@ -242,7 +243,8 @@ class FilterSelect:
         # Restricted model
         x_name_r = ["const", treatment_indicator, feature_name]
         x_name_f = x_name_r.copy()
-        X = data[[treatment_indicator, feature_name]]
+        # Powers of small integer types would wrap around, so compute them as floats.
+        X = data[[treatment_indicator, feature_name]].astype(float)
         X = sm.add_constant(X)
 
         X["{}-{}".format(treatment_indicator, feature_name)] = X[
