@@ -730,6 +730,22 @@ def test_zero_caliper_compares_unscaled_scores(scores, treatment_to_control):
     assert matcher.matched_indexes_.values.tolist() == [[0, 2]]
 
 
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+def test_match_skips_rows_with_missing_scores(dtype):
+    df = pd.DataFrame(
+        {
+            "w": [1, 1, 1, 0, 0, 0],
+            "score": [0.2, 0.5, np.nan, 0.21, 0.51, np.nan],
+        }
+    ).astype({"score": dtype})
+    matcher = NearestNeighborMatch(random_state=RANDOM_SEED)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    assert sorted(matched.index) == [0, 1, 3, 4]
+    assert sorted(matcher.matched_indexes_.values.tolist()) == [[0, 3], [1, 4]]
+
+
 def test_zero_caliper_rejects_missing_scores_with_replacement():
     # Two missing scores are not an exact match.
     df = pd.DataFrame({"w": [1, 0, 0], "score": [np.nan, np.nan, 0.5]})
