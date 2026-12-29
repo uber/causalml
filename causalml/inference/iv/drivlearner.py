@@ -504,7 +504,7 @@ class BaseDRIVLearner(SerializableLearner):
             bootstrap_size (int): number of samples per bootstrap
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
-            seed (int): random seed for cross-fitting
+            seed (int): random seed for cross-fitting and for the bootstrap samples
         Returns:
             (numpy.ndarray): Predictions of treatment effects for units whose treatment status
                 changes with assignment. Output dim: [n_samples, n_treatment]
@@ -608,6 +608,10 @@ class BaseDRIVLearner(SerializableLearner):
         with a higher compliance count more here. The two agree on average if the effect does not
         vary together with the compliance.
 
+        The bootstrap draws rows with replacement and refits on each sample, so copies of one row can be in
+        both the training and the evaluation folds of the cross-fitting. ``DoubleMLIIVM`` instead uses a
+        multiplier bootstrap, which keeps the fitted models and reweights the score.
+
         Args:
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             assignment (np.array or pd.Series): an assignment vector. The assignment is the
@@ -625,7 +629,7 @@ class BaseDRIVLearner(SerializableLearner):
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int): number of samples per bootstrap
-            seed (int): random seed for cross-fitting
+            seed (int): random seed for cross-fitting and for the bootstrap samples
             pretrain (bool): whether a model has been fit, default False. When True
                 the fitted models are reused instead of being refit, so these rows
                 can be ones they never saw. ``p`` is required in that case: the
@@ -748,7 +752,8 @@ class BaseDRIVLearner(SerializableLearner):
     def _late(self, assignment, treatment, y, p, pZ, yhat_cs, yhat_ts):
         """LATE and its standard error for each treatment, from the Neyman-orthogonal score
         dr_y - LATE * dr_w of Chernozhukov et al (2018). Both are NaN where the mean of dr_w
-        cancels to 0, by the same relative threshold as DoubleML."""
+        cancels to 0, by the same relative threshold as DoubleML. A score that is not finite
+        raises an error, as that has another cause."""
         pZ = convert_pd_to_np(pZ)
         late = np.zeros(self.t_groups.shape[0])
         se = np.zeros(self.t_groups.shape[0])
@@ -764,7 +769,12 @@ class BaseDRIVLearner(SerializableLearner):
                 mu_t=yhat_ts[group][mask],
                 mu_c=yhat_cs[group][mask],
             )
-            if not np.abs(dr_w.mean()) > 1e-12 * np.abs(dr_w).mean():
+            if not (np.isfinite(dr_y).all() and np.isfinite(dr_w).all()):
+                raise ValueError(
+                    f"The doubly robust score of group {group} has NaN or infinite values. "
+                    "Check y, p, pZ and the predictions of the outcome learners."
+                )
+            if np.abs(dr_w.mean()) <= 1e-12 * np.abs(dr_w).mean():
                 late[i] = se[i] = np.nan
                 continue
             late[i] = dr_y.mean() / dr_w.mean()
@@ -840,9 +850,13 @@ class BaseDRIVLearner(SerializableLearner):
         ]
 
     def _fit_bootstrap_sample(self, X, assignment, treatment, y, p, pZ, size, seed):
-        """Fits on a bootstrapped sample and returns that sample."""
+        """Fits on a bootstrapped sample and returns that sample. ``seed`` sets both the rows
+        drawn and the cross-fitting split."""
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
-        idxs = np.random.choice(np.arange(0, X.shape[0]), size=size)
+        rng = np.random if seed is None else np.random.RandomState(seed)
+        idxs = rng.choice(np.arange(0, X.shape[0]), size=size)
+        if seed is not None:
+            seed = rng.randint(np.iinfo(np.int32).max)
         X_b = X[idxs]
 
         if isinstance(p[0], (np.ndarray, pd.Series)):

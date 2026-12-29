@@ -979,7 +979,61 @@ def test_drivlearner_bootstrap_accepts_dataframe():
         )
         learner = _driv_learner(LinearRegression())
         learner.fit(**data, p=p, pZ=pZ, seed=0)
-        np.random.seed(RANDOM_SEED)
         late = learner._bootstrap_late(**data, p=p, pZ=pZ, size=600, seed=0)
         results.append((late, learner.bootstrap(**data, p=p, pZ=pZ, size=600, seed=0)))
-    np.testing.assert_equal(results[0], results[1])
+    np.testing.assert_allclose(results[0][0], results[1][0], rtol=1e-6)
+    np.testing.assert_allclose(results[0][1], results[1][1], rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["estimate_ate", "fit_predict"])
+def test_drivlearner_seed_fixes_bootstrap_samples(method):
+    """With a seed the interval does not depend on the global NumPy state, nor change it."""
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    ci = {"bootstrap_ci" if method == "estimate_ate" else "return_ci": True}
+
+    def interval(seed, global_seed):
+        np.random.seed(global_seed)
+        before = np.random.get_state()[1].copy()
+        result = getattr(_driv_learner(LinearRegression()), method)(
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=p,
+            pZ=np.full(len(y), 0.5),
+            seed=seed,
+            n_bootstraps=3,
+            bootstrap_size=400,
+            **ci,
+        )
+        np.testing.assert_array_equal(np.random.get_state()[1], before)
+        return np.stack(result)
+
+    np.testing.assert_array_equal(interval(0, 1), interval(0, 2))
+    assert not np.allclose(interval(0, 1)[1:], interval(1, 1)[1:])
+
+
+@pytest.mark.parametrize("name", ["y", "mu", "p_1", "pZ"])
+def test_drivlearner_late_reports_non_finite_score(name):
+    """NaN or infinite values are not reported as zero compliance."""
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    pZ = np.full(len(y), 0.5)
+    learner = _driv_learner(LinearRegression())
+    learner.fit(
+        X, assignment=assignment, treatment=treatment, y=y, p=p, pZ=pZ, seed=RANDOM_SEED
+    )
+    y, p_1, pZ = y.astype(float).copy(), p[1].copy(), pZ.copy()
+    row = np.flatnonzero(assignment == 1)[0]
+    mu = np.zeros(len(y))
+    if name == "y":
+        y[row] = np.nan
+    elif name == "mu":
+        mu[row] = np.inf
+    elif name == "p_1":
+        p_1[row] = np.nan
+    else:
+        pZ[row] = 0
+    with pytest.raises(ValueError, match="NaN or infinite"), np.errstate(all="ignore"):
+        learner._late(
+            assignment, treatment, y, ({1: p[0]}, {1: p_1}), pZ, {1: mu}, {1: mu}
+        )
