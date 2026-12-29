@@ -3799,3 +3799,21 @@ def test_rlearner_multi_arm_outcome_cv_isolates_other_treatments(
     np.testing.assert_allclose(ub1[0], ub2[0], atol=1e-12)
     np.testing.assert_allclose(te1[:, 0], te2[:, 0], atol=1e-12)
     assert yhat1.shape == (n,)
+
+
+@pytest.mark.parametrize(
+    "make_learner",
+    [
+        lambda: BaseXRegressor(LinearRegression()),
+        lambda: BaseRRegressor(LinearRegression(), random_state=RANDOM_SEED),
+        lambda: BaseDRRegressor(LinearRegression()),
+        lambda: TMLELearner(LinearRegression()),
+    ],
+    ids=["X", "R", "DR", "TMLE"],
+)
+def test_meta_learners_reject_column_vector_propensity(make_learner):
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=300)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e.reshape(-1, 1))
+    # The same scores as a 1-D array still work.
+    make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e)
