@@ -89,8 +89,10 @@ def alignment_att(alpha, p, treatment):
 
 
 def _validate_gamma(gamma):
-    if not np.isfinite(gamma) or gamma < 1.0:
-        raise ValueError("All gamma values must be >= 1.0 and finite")
+    values = np.asarray(gamma)
+    invalid = values[~np.isfinite(values) | (values < 1.0)]
+    if invalid.size:
+        raise ValueError(f"gamma must be finite and >= 1.0, got {invalid[0]}")
 
 
 def msm_propensity_bounds(p, gamma):
@@ -102,7 +104,7 @@ def msm_propensity_bounds(p, gamma):
 
     Args:
         p (np.array): estimated propensity score vector, in (0, 1)
-        gamma (float): sensitivity parameter, finite Gamma >= 1
+        gamma (float or array-like): finite values >= 1, broadcastable to p
 
     Returns:
         (tuple of np.array): (p_lower, p_upper) bounds on the true propensity
