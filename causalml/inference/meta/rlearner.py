@@ -144,11 +144,19 @@ class BaseRLearner(BaseLearner):
 
         self.model_p = self._make_propensity_model()
 
+        # The folds of each {group, control} pair, as positions in the pair and in X.
+        splits, folds = {}, {}
         if p is None:
             cv = StratifiedKFold(
                 n_splits=self.n_fold, shuffle=True, random_state=self.random_state
             )
-            self._set_crossfit_propensity(X=X, treatment=treatment_np, cv=cv)
+            for group in self.t_groups:
+                rows = np.flatnonzero(
+                    (treatment_np == group) | (treatment_np == self.control_name)
+                )
+                splits[group] = list(cv.split(rows, treatment_np[rows]))
+                folds[group] = [(rows[tr], rows[te]) for tr, te in splits[group]]
+            self._set_crossfit_propensity(X=X, treatment=treatment_np, folds=folds)
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
@@ -196,6 +204,7 @@ class BaseRLearner(BaseLearner):
                 random_state=self.random_state,
                 n_jobs=self.cv_n_jobs,
                 compute_w_residual=False,
+                splits=splits.get(group),
             )
             yhat_filt = y_filt - y_residual
 
@@ -276,17 +285,21 @@ class BaseRLearner(BaseLearner):
 
         return te, yhat, p
 
-    def _set_crossfit_propensity(self, X, treatment, cv):
+    def _set_crossfit_propensity(self, X, treatment, cv=None, folds=None):
         """Set self.propensity to out-of-fold scores per arm, fit on the folds of cv.
 
+        If given, folds[arm] is used instead: a list of (train, test) positions in X.
+        Rows in no test part must be outside the arm and the control: they keep the
+        full-data scores.
         self.propensity_model keeps full-data models for predict(p=None).
         """
         self._set_propensity_models(X=X, treatment=treatment, y=None)
         n = len(treatment)
         for group in self.t_groups:
             arm = (treatment == group) | (treatment == self.control_name)
-            p = np.empty(n)
-            for train, test in cv.split(np.zeros(n), treatment):
+            p = self.propensity[group].astype(float)
+            splits = cv.split(np.zeros(n), treatment) if folds is None else folds[group]
+            for train, test in splits:
                 fit_rows, test_rows = np.zeros(n, bool), np.zeros(n, bool)
                 fit_rows[train], test_rows[test] = True, True
                 fit_rows &= arm
@@ -718,6 +731,19 @@ class BaseRClassifier(BaseRLearner):
         p=None,
         return_components=False,
     ):
+        """Predict treatment effects.
+
+        Args:
+            X (np.matrix, np.array, pd.DataFrame, pl.DataFrame, or pl.LazyFrame): a feature matrix.
+            p (np.ndarray, pd.Series, pl.Series, or dict, optional): propensity scores.
+            return_components (bool): whether to return nuisance components
+                ``(te, yhat, p)``. For multiple treatment groups, ``yhat`` comes
+                from ``self.model_mu`` fitted on all rows rather than the
+                per-arm pairwise cross-fitted estimates used in the R-loss.
+
+        Returns:
+            numpy.ndarray or tuple
+        """
 
         X = collect_if_lazy(X)
 

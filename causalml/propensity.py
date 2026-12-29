@@ -319,12 +319,13 @@ def compute_r_residuals(
     random_state=None,
     n_jobs=-1,
     compute_w_residual=True,
+    *,
+    splits=None,
 ):
     """Cross-fitted outcome/treatment residuals for the R-loss (Nie & Wager, 2021).
 
     Computes out-of-fold m_hat(X) = E[Y|X] and e_hat(X) = E[W|X] via
-    n_folds-fold cross-fitting, stratified on treatment so every fold retains
-    both arms, and returns:
+    cross-fitting with treatment-stratified folds by default, and returns:
 
         y_residual = y - m_hat(X)
         w_residual = w - e_hat(X)
@@ -365,6 +366,9 @@ def compute_r_residuals(
             BaseRLearner.fit(), which already has propensity scores from
             elsewhere and would otherwise pay for a redundant per-fold
             propensity fit whose output is discarded. Default True.
+        splits (list of tuple, optional): (train, test) position arrays in X.
+            Test positions must partition the rows of X. If supplied, these
+            folds are used instead of drawing splits with n_folds and random_state.
 
     Returns:
         (tuple):
@@ -380,11 +384,12 @@ def compute_r_residuals(
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
 
-    splits = list(
-        StratifiedKFold(
-            n_splits=n_folds, shuffle=True, random_state=random_state
-        ).split(X, treatment)
-    )
+    if splits is None:
+        splits = list(
+            StratifiedKFold(
+                n_splits=n_folds, shuffle=True, random_state=random_state
+            ).split(X, treatment)
+        )
 
     if compute_w_residual and p is not None:
         p = np.asarray(p, dtype=float)
