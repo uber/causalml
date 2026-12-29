@@ -123,6 +123,44 @@ def test_compute_dr_pseudo_outcomes_rejects_invalid_groups(groups, message):
         )
 
 
+@pytest.mark.parametrize("shape", [(9,), (7,), (8, 1), (1, 8), (8, 2), (1,), ()])
+def test_dr_pseudo_outcomes_reject_invalid_propensity_shape(shape):
+    X = np.arange(8.0)[:, None]
+    df = pd.DataFrame({"w": np.tile([0, 1], 4), "y": np.arange(8.0), "model": 1.0})
+    p = np.full(shape, 0.5)
+    options = {"p": p, "learner": LinearRegression(), "n_folds": 2}
+
+    with pytest.raises(ValueError, match=r"p must have shape \(8,\)") as error:
+        compute_dr_pseudo_outcomes(X, df["w"], df["y"], **options)
+    assert f"had shape {shape}" in str(error.value)
+    assert ("p.ravel()" in str(error.value)) == (shape == (8, 1))
+
+    with pytest.raises(ValueError, match="p must have shape"):
+        dr_score(df, X=X, **options)
+
+    # p is unused, and so not validated, with precomputed pseudo-outcomes.
+    assert dr_score(df.assign(phi=1.0), pseudo_outcome_col="phi", p=p)["model"] == 0
+
+
+@pytest.mark.parametrize(
+    "convert", [list, lambda p: pd.Series(p, index=np.arange(8)[::-1])]
+)
+def test_dr_pseudo_outcomes_match_propensity_by_position(convert):
+    p = np.linspace(0.2, 0.8, 8)
+    kwargs = {
+        "X": np.arange(8.0)[:, None],
+        "treatment": np.tile([0, 1], 4),
+        "y": np.arange(8.0) ** 2,
+        "learner": LinearRegression(),
+        "n_folds": 2,
+        "random_state": RANDOM_SEED,
+    }
+    np.testing.assert_array_equal(
+        compute_dr_pseudo_outcomes(p=convert(p), **kwargs),
+        compute_dr_pseudo_outcomes(p=p, **kwargs),
+    )
+
+
 def test_compute_dr_pseudo_outcomes_recovers_ate(synthetic_data):
     df, X = synthetic_data
     phi = compute_dr_pseudo_outcomes(
