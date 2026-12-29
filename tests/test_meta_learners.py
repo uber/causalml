@@ -1787,16 +1787,17 @@ def test_BaseDRLearner_estimate_ate_se_uses_propensity():
     # The out-of-fold outcome predictions from fit() enter the influence function.
     yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
     yhat_t = yhat_ts[1]
-    se = _dr_influence_function_se(y, treatment, e, yhat_c, yhat_t)
+    p = np.clip(e, *learner.p_clip_bounds)
+    se = _dr_influence_function_se(y, treatment, p, yhat_c, yhat_t)
     z = norm.ppf(1 - learner.ate_alpha / 2)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
     np.testing.assert_allclose(ate - lb, z * se, rtol=1e-8)
 
-    # Propensity scores fit() estimated are used when p is not given.
+    # Propensity scores fit() estimated are used, clipped, when p is not given.
     ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, seed=0)
     yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
     yhat_t = yhat_ts[1]
-    p_hat = learner.propensity[1]
+    p_hat = np.clip(learner.propensity[1], *learner.p_clip_bounds)
     se = _dr_influence_function_se(y, treatment, p_hat, yhat_c, yhat_t)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
 
@@ -1880,6 +1881,43 @@ def test_BaseDRLearner_estimate_ate_se_with_overfitting_outcome_model():
     coverage = np.mean(np.abs(estimates - 1) <= norm.ppf(0.975) * ses)
     assert ratio > 0.78
     assert coverage >= 0.88
+
+
+def test_BaseDRLearner_estimated_propensity_does_not_dominate_ate():
+    """On a randomized trial, estimated propensities at the 1e-3 clip of the
+    propensity model used to move the ATE by more than its true value."""
+    for seed in (0, 2, 3):
+        np.random.seed(seed)
+        y, X, treatment, tau, _, _ = synthetic_data(mode=2, n=4000, p=5, sigma=0.5)
+        ate, _, _ = BaseDRRegressor(LinearRegression()).estimate_ate(
+            X=X, treatment=treatment, y=y, seed=seed
+        )
+        assert abs(ate[0] - tau.mean()) < 0.3
+
+
+def test_BaseDRLearner_clips_user_supplied_propensity():
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
+    p = e.copy()
+    p[:20], p[20:40] = 1e-4, 1 - 1e-4
+
+    def estimate(p, **kwargs):
+        learner = BaseDRRegressor(LinearRegression(), **kwargs)
+        return np.ravel(
+            learner.estimate_ate(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+        )
+
+    np.testing.assert_allclose(estimate(p), estimate(np.clip(p, 0.02, 0.98)))
+    np.testing.assert_allclose(
+        estimate(p, p_clip_bounds=(0.1, 0.9)), estimate(np.clip(p, 0.1, 0.9))
+    )
+
+
+@pytest.mark.parametrize("p_clip_bounds", [(0, 0.98), (0.9, 0.1), (0.02, 1), None])
+def test_BaseDRLearner_rejects_invalid_p_clip_bounds(p_clip_bounds):
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=100)
+    learner = BaseDRRegressor(LinearRegression(), p_clip_bounds=p_clip_bounds)
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        learner.fit(X=X, treatment=treatment, y=y, p=e)
 
 
 def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
