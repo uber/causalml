@@ -302,6 +302,30 @@ def test_get_std_diffs_ignores_missing_values():
     )
 
 
+@pytest.mark.parametrize("dtype", ["Int64", "Float64"])
+@pytest.mark.parametrize("weighted, x_diff", [(False, 3.575277), (True, 3.031089)])
+def test_get_std_diffs_accepts_nullable_covariates(dtype, weighted, x_diff):
+    """A nullable column with pd.NA raised TypeError next to any other column."""
+    from causalml.metrics.visualize import get_std_diffs
+
+    X = pd.DataFrame(
+        {
+            "x": [1, 2, 3, np.nan, 4, 5, 6, 7],
+            "flag": [0, 1, np.nan, 0, 1, 1, 0, 1],
+            "plain": np.arange(8) ** 2,
+            "cat": pd.Categorical([1, 2, 2, 2, 1, 1, 2, 1]),
+        },
+        index=list("abcdefgh"),
+    )
+    w = np.repeat([0, 1], 4)
+    kwargs = {"weight": np.ones(8), "weighted": weighted}
+
+    expected = get_std_diffs(X, w, **kwargs)
+    assert expected.loc["x", 0] == pytest.approx(x_diff)
+    nullable = X.astype({"x": dtype, "flag": "boolean"})
+    pd.testing.assert_frame_equal(get_std_diffs(nullable, w, **kwargs), expected)
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)

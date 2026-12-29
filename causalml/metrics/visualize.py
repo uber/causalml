@@ -1149,6 +1149,11 @@ def get_std_diffs(X, W, weight=None, weighted=False, numeric_threshold=5):
         X_1[col] = X_1[col].eq(higher_level).astype(float).where(X_1[col].notna())
         X_0[col] = X_0[col].eq(higher_level).astype(float).where(X_0[col].notna())
 
+    # np.apply_along_axis would build an object array from nullable and other
+    # columns, and the pd.NA left in it cannot be cast to float.
+    X_1 = X_1.to_numpy(dtype=float, na_value=np.nan)
+    X_0 = X_0.to_numpy(dtype=float, na_value=np.nan)
+
     cont_index = np.array([col in cont_cols for col in cols])
     prop_index = np.array([col in prop_cols for col in cols])
 
