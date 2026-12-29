@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 from copy import deepcopy
 
 import numpy as np
@@ -10,7 +11,6 @@ from causalml.inference.meta.utils import (
     check_treatment_vector,
     check_p_conditions,
     convert_pd_to_np,
-    filter_index,
 )
 from causalml.metrics import regression_metrics
 from causalml.propensity import compute_propensity_score
@@ -43,6 +43,14 @@ def _initial_effect(compliance, dr_y, dr_w):
     return np.sum(compliance * dr_y) / denominator
 
 
+def _assignment_effects(y, w, z, p_1, p_0, pZ, mu_t, mu_c):
+    """Doubly robust effects of the assignment on the outcome and on the treatment for each unit,
+    each corrected with the residuals of the unit's own arm."""
+    dr_y = z * (y - mu_t) / pZ - (1 - z) * (y - mu_c) / (1 - pZ) + mu_t - mu_c
+    dr_w = z * (w - p_1) / pZ - (1 - z) * (w - p_0) / (1 - pZ) + p_1 - p_0
+    return dr_y, dr_w
+
+
 def _pseudo_outcome(y, w, z, p_1, p_0, pZ, mu_t, mu_c, tau_init=None):
     """Regression target and weight for the effect model.
 
@@ -61,10 +69,7 @@ def _pseudo_outcome(y, w, z, p_1, p_0, pZ, mu_t, mu_c, tau_init=None):
         (tuple): the doubly robust pseudo-outcome and its weight, (pZ * (1 - pZ) * compliance)**2 with
             the clipped compliance and pZ * (1 - pZ) divided by its mean.
     """
-    # Effects of the assignment on the outcome and on the treatment,
-    # each corrected with the residuals of the unit's own arm.
-    dr_y = z * (y - mu_t) / pZ - (1 - z) * (y - mu_c) / (1 - pZ) + mu_t - mu_c
-    dr_w = z * (w - p_1) / pZ - (1 - z) * (w - p_0) / (1 - pZ) + p_1 - p_0
+    dr_y, dr_w = _assignment_effects(y, w, z, p_1, p_0, pZ, mu_t, mu_c)
     # dr_w contains the unit's own treatment, which is confounded with
     # the outcome, so it must not be a regressor or a weight. Only the
     # compliance, a function of X, can take that role. Keep its sign, so
@@ -501,7 +506,7 @@ class BaseDRIVLearner(SerializableLearner):
                 of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
-            seed (int): random seed for cross-fitting
+            seed (int): random seed for cross-fitting and for the bootstrap samples
         Returns:
             (numpy.ndarray): Predictions of treatment effects for units whose treatment status
                 changes with assignment. Output dim: [n_samples, n_treatment]
@@ -554,35 +559,29 @@ class BaseDRIVLearner(SerializableLearner):
         if not return_ci:
             return te
         else:
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_global = deepcopy(self.models_tau)
-            fit_data_global = (self._cv_seed, self._fit_data)
             te_bootstraps = np.zeros(
                 shape=(X.shape[0], self.t_groups.shape[0], n_bootstraps)
             )
 
             logger.info("Bootstrap Confidence Intervals")
-            for i in tqdm(range(n_bootstraps)):
-                te_b = self.bootstrap(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
-                )
-                te_bootstraps[:, :, i] = te_b
+            seeds = self._bootstrap_seeds(seed, n_bootstraps)
+            with self._keep_fitted_state():
+                for i in tqdm(range(n_bootstraps)):
+                    te_bootstraps[:, :, i] = self.bootstrap(
+                        X,
+                        assignment,
+                        treatment,
+                        y,
+                        p,
+                        pZ,
+                        size=bootstrap_size,
+                        seed=seeds[i],
+                    )
 
             te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
             te_upper = np.percentile(
                 te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau = deepcopy(models_tau_global)
-            self._cv_seed, self._fit_data = fit_data_global
 
             return (te, te_lower, te_upper)
 
@@ -603,8 +602,17 @@ class BaseDRIVLearner(SerializableLearner):
     ):
         """Estimate the Average Treatment Effect (ATE) for compliers.
 
-        This is the mean of the predicted effects. If the treatment effect model cannot represent the effect,
-        its predictions, and so this mean, depend on the weights chosen with ``opt_reweighted``.
+        This is the local average treatment effect (LATE) of the doubly robust score, the ratio of the average
+        effects of the assignment on the outcome and on the treatment, with the variance of that score. It is
+        the estimator of ``DoubleMLIIVM`` in DoubleML. It does not use the treatment effect model.
+
+        It can differ from ``predict().mean()``, which averages the predicted effects over all units: units
+        with a higher compliance count more here. The two agree on average if the effect does not
+        vary together with the compliance.
+
+        The bootstrap draws rows with replacement and refits on each sample, so copies of one row can be in
+        both the training and the evaluation folds of the cross-fitting. ``DoubleMLIIVM`` instead uses a
+        multiplier bootstrap, which keeps the fitted models and reweights the score.
 
         Args:
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
@@ -624,30 +632,35 @@ class BaseDRIVLearner(SerializableLearner):
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
                 of rows in X. Intervals are not rescaled for other sizes.
-            seed (int): random seed for cross-fitting
+            seed (int): random seed for cross-fitting and for the bootstrap samples
             pretrain (bool): whether a model has been fit, default False. When True
                 the fitted models are reused instead of being refit, so these rows
                 can be ones they never saw. ``p`` is required in that case: the
                 propensity :meth:`fit` stored belongs to the rows it was fit on, and
-                the standard error needs the propensity of the rows estimated here.
-                ``assignment`` and ``pZ`` are only used to fit, so they go unused.
+                the estimate needs the propensity of the rows passed here. The same
+                holds for ``assignment`` and ``pZ``.
         Returns:
-            The mean and confidence interval (LB, UB) of the ATE estimate.
+            The LATE estimate and its confidence interval (LB, UB) for each treatment.
         """
         if pretrain:
             if not hasattr(self, "t_groups"):
                 raise ValueError(
                     "No fitted model found. Call fit() before estimate_ate(pretrain=True)."
                 )
-            if p is None:
+            missing = [
+                name
+                for name, value in (("assignment", assignment), ("p", p), ("pZ", pZ))
+                if value is None
+            ]
+            if missing:
                 raise ValueError(
-                    "estimate_ate(pretrain=True) requires p, the propensity of the rows "
-                    "passed here. The propensity stored by fit() belongs to the rows it "
-                    "was fit on, and the standard error indexes it by these rows."
+                    f"estimate_ate(pretrain=True) requires {' and '.join(missing)} of the "
+                    "rows passed here. The values stored by fit() belong to the rows it "
+                    "was fit on."
                 )
-            te, yhat_cs, yhat_ts = self.predict(X, treatment, y, return_components=True)
+            _, yhat_cs, yhat_ts = self.predict(X, treatment, y, return_components=True)
         else:
-            te, yhat_cs, yhat_ts = self.fit_predict(
+            _, yhat_cs, yhat_ts = self.fit_predict(
                 X,
                 assignment,
                 treatment,
@@ -691,95 +704,86 @@ class BaseDRIVLearner(SerializableLearner):
                 },
             )
 
-        ate = np.zeros(self.t_groups.shape[0])
-        ate_lb = np.zeros(self.t_groups.shape[0])
-        ate_ub = np.zeros(self.t_groups.shape[0])
-
-        for i, group in enumerate(self.t_groups):
-            _ate = te[:, i].mean()
-
-            mask = (treatment == group) | (treatment == self.control_name)
-            mask_1, mask_0 = mask & (assignment == 1), mask & (assignment == 0)
-            Gamma = (treatment[mask_1] == group).mean() - (
-                treatment[mask_0] == group
-            ).mean()
-
-            y_filt_1, y_filt_0 = y[mask_1], y[mask_0]
-            yhat_0 = yhat_cs[group][mask_0]
-            yhat_1 = yhat_ts[group][mask_1]
-            treatment_filt_1 = (treatment[mask_1] == group).astype(int)
-            treatment_filt_0 = (treatment[mask_0] == group).astype(int)
-            prob_treatment_1, prob_treatment_0 = (
-                p[1][group][mask_1],
-                p[0][group][mask_0],
+        ate, se = self._late(assignment, treatment, y, p, pZ, yhat_cs, yhat_ts)
+        if np.isnan(ate).any():
+            raise ValueError(
+                "The average effect of the assignment on the treatment is 0 for "
+                f"{self.t_groups[np.isnan(ate)].tolist()}, so the effect among compliers "
+                "is undefined."
             )
-            w = (assignment[mask]).mean()
-
-            # As the variance of one residual, these cannot be negative when the
-            # outcome or propensity predictions are biased.
-            part_1 = (
-                (y_filt_1 - yhat_1) - _ate * (treatment_filt_1 - prob_treatment_1)
-            ).var()
-            part_0 = (
-                (y_filt_0 - yhat_0) - _ate * (treatment_filt_0 - prob_treatment_0)
-            ).var()
-            part_2 = np.mean(
-                (
-                    yhat_ts[group][mask]
-                    - yhat_cs[group][mask]
-                    - _ate * (p[1][group][mask] - p[0][group][mask])
-                )
-                ** 2
-            )
-
-            # SE formula is based on the lower bound formula (9) from Frölich, Markus. 2006.
-            # "Nonparametric IV estimation of local average treatment effects wth covariates."
-            # Journal of Econometrics.
-            se = (
-                np.sqrt(((part_1 / w + part_0 / (1 - w)) + part_2) / mask.sum()) / Gamma
-            )
-
-            _ate_lb = _ate - se * norm.ppf(1 - self.ate_alpha / 2)
-            _ate_ub = _ate + se * norm.ppf(1 - self.ate_alpha / 2)
-
-            ate[i] = _ate
-            ate_lb[i] = _ate_lb
-            ate_ub[i] = _ate_ub
 
         if not bootstrap_ci:
-            return ate, ate_lb, ate_ub
+            margin = se * norm.ppf(1 - self.ate_alpha / 2)
+            return ate, ate - margin, ate + margin
         else:
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_mu_c_global = deepcopy(self.models_mu_c)
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_global = deepcopy(self.models_tau)
-            fit_data_global = (self._cv_seed, self._fit_data)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
 
-            for n in tqdm(range(n_bootstraps)):
-                cate_b = self.bootstrap(
-                    X, assignment, treatment, y, p, pZ, size=bootstrap_size, seed=seed
-                )
-                ate_bootstraps[:, n] = cate_b.mean(axis=0)
+            seeds = self._bootstrap_seeds(seed, n_bootstraps)
+            with self._keep_fitted_state():
+                for n in tqdm(range(n_bootstraps)):
+                    ate_bootstraps[:, n] = self._bootstrap_late(
+                        X,
+                        assignment,
+                        treatment,
+                        y,
+                        p,
+                        pZ,
+                        size=bootstrap_size,
+                        seed=seeds[n],
+                    )
 
-            ate_lower = np.percentile(
+            n_undefined = np.isnan(ate_bootstraps).sum(axis=1)
+            for group, count in zip(self.t_groups, n_undefined):
+                if count:
+                    logger.warning(
+                        f"The LATE of group {group} is undefined in {count} of "
+                        f"{n_bootstraps} bootstrap samples, where the average effect of "
+                        "the assignment on the treatment is 0. The interval leaves them "
+                        "out and is not reliable: the assignment is a weak instrument."
+                    )
+
+            ate_lower = np.nanpercentile(
                 ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
             )
-            ate_upper = np.percentile(
+            ate_upper = np.nanpercentile(
                 ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models_mu_c = deepcopy(models_mu_c_global)
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau = deepcopy(models_tau_global)
-            self._cv_seed, self._fit_data = fit_data_global
             return ate, ate_lower, ate_upper
+
+    def _late(self, assignment, treatment, y, p, pZ, yhat_cs, yhat_ts):
+        """LATE and its standard error for each treatment, from the Neyman-orthogonal score
+        dr_y - LATE * dr_w of Chernozhukov et al (2018). Both are NaN where the mean of dr_w
+        cancels to 0, by the same relative threshold as DoubleML. A score that is not finite
+        raises an error, as that has another cause."""
+        pZ = convert_pd_to_np(pZ)
+        late = np.zeros(self.t_groups.shape[0])
+        se = np.zeros(self.t_groups.shape[0])
+        for i, group in enumerate(self.t_groups):
+            mask = (treatment == group) | (treatment == self.control_name)
+            dr_y, dr_w = _assignment_effects(
+                y=y[mask],
+                w=(treatment[mask] == group).astype(int),
+                z=assignment[mask],
+                p_1=p[1][group][mask],
+                p_0=p[0][group][mask],
+                pZ=pZ[mask],
+                mu_t=yhat_ts[group][mask],
+                mu_c=yhat_cs[group][mask],
+            )
+            if not (np.isfinite(dr_y).all() and np.isfinite(dr_w).all()):
+                raise ValueError(
+                    f"The doubly robust score of group {group} has NaN or infinite values. "
+                    "Check y, p, pZ and the predictions of the outcome learners."
+                )
+            if np.abs(dr_w.mean()) <= 1e-12 * np.abs(dr_w).mean():
+                late[i] = se[i] = np.nan
+                continue
+            late[i] = dr_y.mean() / dr_w.mean()
+            score = dr_y - late[i] * dr_w
+            se[i] = np.sqrt(score.var() / mask.sum()) / np.abs(dr_w.mean())
+        return late, se
 
     def _out_of_fold_outcomes(self, X):
         """Outcome predictions for the rows fit() saw, each from the fold models
@@ -800,12 +804,63 @@ class BaseDRIVLearner(SerializableLearner):
                 )
         return yhat_cs, yhat_ts
 
+    @contextmanager
+    def _keep_fitted_state(self):
+        """Puts back what fit() stored, after the bootstrap has refit this learner."""
+        names = (
+            "t_groups",
+            "_classes",
+            "models_mu_c",
+            "models_mu_t",
+            "models_tau",
+            "propensity_1",
+            "propensity_0",
+            "propensity_assign",
+            "_cv_seed",
+            "_fit_data",
+        )
+        # fit() assigns new objects to these, so there is nothing to copy
+        state = {name: getattr(self, name) for name in names}
+        try:
+            yield
+        finally:
+            for name, value in state.items():
+                setattr(self, name, value)
+
+    @staticmethod
+    def _bootstrap_seeds(seed, n_bootstraps):
+        """One cross-fitting seed for each bootstrap sample, so they do not share one split."""
+        if seed is None:
+            return [None] * n_bootstraps
+        rng = np.random.RandomState(seed)
+        return rng.randint(np.iinfo(np.int32).max, size=n_bootstraps).tolist()
+
     def bootstrap(self, X, assignment, treatment, y, p, pZ, size=None, seed=None):
         """Fit on a bootstrap sample and predict on the whole population.
 
         If size is None, draw as many samples as there are rows in X.
         """
-        idxs = _bootstrap_indices(X, size)
+        self._fit_bootstrap_sample(X, assignment, treatment, y, p, pZ, size, seed)
+        return self.predict(X=X)
+
+    def _bootstrap_late(self, X, assignment, treatment, y, p, pZ, size=None, seed=None):
+        """Runs a single bootstrap. Fits on bootstrapped sample, then estimates the LATE on that sample."""
+        X_b, assignment_b, treatment_b, y_b, p_b, pZ_b = self._fit_bootstrap_sample(
+            X, assignment, treatment, y, p, pZ, size, seed
+        )
+        yhat_cs, yhat_ts = self._out_of_fold_outcomes(X_b)
+        return self._late(assignment_b, treatment_b, y_b, p_b, pZ_b, yhat_cs, yhat_ts)[
+            0
+        ]
+
+    def _fit_bootstrap_sample(self, X, assignment, treatment, y, p, pZ, size, seed):
+        """Fits on a bootstrapped sample and returns that sample. ``seed`` sets both the rows
+        drawn and the cross-fitting split."""
+        X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
+        rng = np.random if seed is None else np.random.RandomState(seed)
+        idxs = _bootstrap_indices(X, size, rng)
+        if seed is not None:
+            seed = rng.randint(np.iinfo(np.int32).max)
         X_b = X[idxs]
 
         if isinstance(p[0], (np.ndarray, pd.Series)):
@@ -818,9 +873,9 @@ class BaseDRIVLearner(SerializableLearner):
             p1_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[1].items()}
 
         pZ_b = convert_pd_to_np(pZ)[idxs]
-        assignment_b = filter_index(assignment, idxs)
-        treatment_b = filter_index(treatment, idxs)
-        y_b = filter_index(y, idxs)
+        assignment_b = assignment[idxs]
+        treatment_b = treatment[idxs]
+        y_b = y[idxs]
         self.fit(
             X=X_b,
             assignment=assignment_b,
@@ -830,8 +885,7 @@ class BaseDRIVLearner(SerializableLearner):
             pZ=pZ_b,
             seed=seed,
         )
-        te_b = self.predict(X=X)
-        return te_b
+        return X_b, assignment_b, treatment_b, y_b, (p0_b, p1_b), pZ_b
 
     def get_importance(
         self,
