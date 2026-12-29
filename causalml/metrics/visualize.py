@@ -198,6 +198,14 @@ def get_cumlift(
     return lift
 
 
+def _validate_normalization_scale(scale, metric_name):
+    """Raise an error when a metric cannot be normalized."""
+    if np.any(np.asarray(scale) == 0):
+        raise ValueError(
+            f"Cannot normalize {metric_name} because the normalization scale is zero."
+        )
+
+
 def get_cumgain(
     df,
     outcome_col="y",
@@ -237,7 +245,9 @@ def get_cumgain(
     gain = lift.mul(lift.index.values, axis=0)
 
     if normalize:
-        gain = gain.div(np.abs(gain.iloc[-1, :]), axis=1)
+        scale = np.abs(gain.iloc[-1, :])
+        _validate_normalization_scale(scale, "cumulative gain")
+        gain = gain.div(scale, axis=1)
 
     return gain
 
@@ -330,7 +340,9 @@ def get_qini(
     qini.columns = model_names
 
     if normalize:
-        qini = qini.div(np.abs(qini.iloc[-1, :]), axis=1)
+        scale = np.abs(qini.iloc[-1, :])
+        _validate_normalization_scale(scale, "Qini")
+        qini = qini.div(scale, axis=1)
 
     return qini
 
@@ -490,7 +502,9 @@ def get_tmlegain(
 
     if normalize:
         # One scale for every column, so the LB/UB bands stay around their curve.
-        lift = lift / np.abs(ate_all[0])
+        scale = np.abs(ate_all[0])
+        _validate_normalization_scale(scale, "TMLE gain")
+        lift = lift / scale
 
     return lift
 
@@ -612,7 +626,9 @@ def get_tmleqini(
 
     if normalize:
         # One scale for every column, so the LB/UB bands stay around their curve.
-        qini = qini / np.abs(ate_all[0] * n_treated)
+        scale = np.abs(ate_all[0] * n_treated)
+        _validate_normalization_scale(scale, "TMLE Qini")
+        qini = qini / scale
 
     return qini
 

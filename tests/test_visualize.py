@@ -39,6 +39,59 @@ def test_incomplete_treatment_effects_use_observed_data(curve, tau):
     pd.testing.assert_frame_equal(curve(df.assign(tau=tau)), curve(df))
 
 
+def _zero_endpoint_data():
+    n = 20
+    tau = np.r_[np.ones(10), -np.ones(10)]
+
+    return pd.DataFrame(
+        {
+            "y": np.tile([0, 1], n // 2),
+            "w": np.tile([1, 0], n // 2),
+            "tau": tau,
+            "model": tau.copy(),
+        }
+    )
+
+
+@pytest.mark.parametrize("curve", [get_cumgain, get_qini])
+def test_normalization_rejects_zero_endpoint(curve):
+    df = _zero_endpoint_data()
+
+    with pytest.raises(ValueError, match="normalization scale is zero"):
+        curve(df, normalize=True)
+
+
+@pytest.mark.parametrize("score", [auuc_score, qini_score])
+def test_uplift_scores_reject_zero_normalization_endpoint(score):
+    df = _zero_endpoint_data()
+
+    with pytest.raises(ValueError, match="normalization scale is zero"):
+        score(df)
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+def test_tmle_normalization_rejects_zero_ate(curve):
+    n = 100
+    df = pd.DataFrame(
+        {
+            "x": np.linspace(-2, 2, n),
+            "y": np.zeros(n),
+            "w": np.tile([0, 1], n // 2),
+            "p": 0.5,
+            "model": np.linspace(-2, 2, n),
+        }
+    )
+
+    with pytest.raises(ValueError, match="normalization scale is zero"):
+        curve(
+            df,
+            inference_col=["x"],
+            learner=LinearRegression(),
+            cv=KFold(n_splits=2),
+            normalize=True,
+        )
+
+
 def test_plot_tmlegain(generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
 
