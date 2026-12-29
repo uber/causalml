@@ -102,6 +102,58 @@ def test_get_synthetic_auuc():
     print(auuc_df)
 
 
+def _synthetic_auuc_and_lines(learner, columns):
+    outcome_col, treatment_col, treatment_effect_col = columns
+    plt.close("all")
+    auuc_df = get_synthetic_auuc(
+        {
+            learner: [0.1, 0.7, 0.3, 0.9],
+            "other": [0.4, 0.1, 0.3, 0.2],
+            "generated_data": {
+                outcome_col: [0, 1, 0, 1],
+                treatment_col: [0, 1, 1, 0],
+                treatment_effect_col: [0.1, 0.4, 0.2, 0.3],
+            },
+        },
+        outcome_col=outcome_col,
+        treatment_col=treatment_col,
+        treatment_effect_col=treatment_effect_col,
+    )
+    lines = {x.get_label(): list(x.get_ydata()) for x in plt.gca().get_lines()}
+    plt.close("all")
+    return dict(zip(auuc_df["Learner"], auuc_df["cum_gain_auuc"])), lines
+
+
+@pytest.mark.parametrize(
+    "learner, columns",
+    [
+        ("model", ("outcome", "arm", "effect")),
+        ("model", ("y", "w", "effect")),
+        # The learner has the same name as a column of the generated data.
+        ("effect", ("y", "w", "effect")),
+        ("outcome", ("outcome", "arm", "effect")),
+        ("arm", ("outcome", "arm", "effect")),
+        ("tau", ("y", "w", "tau")),
+        ("generated_data['tau']", ("y", "w", "tau")),
+    ],
+)
+def test_get_synthetic_auuc_with_custom_column_names(learner, columns):
+    # Custom column names raised an AssertionError or plotted the generated data as
+    # learners, and a learner named y, w or tau was left out of the scores.
+    expected_auuc, expected_lines = _synthetic_auuc_and_lines(
+        "model", ("y", "w", "tau")
+    )
+    assert set(expected_auuc) == {"model", "other"}
+    assert set(expected_lines) == {"model", "other", "Random"}
+
+    auuc, lines = _synthetic_auuc_and_lines(learner, columns)
+
+    expected_auuc[learner] = expected_auuc.pop("model")
+    expected_lines[learner] = expected_lines.pop("model")
+    assert auuc == expected_auuc
+    assert lines == expected_lines
+
+
 def test_get_synthetic_preds_holdout_uses_given_estimators():
     # The default labels are "<S|T|X|R> Learner (LR|XGB)", so a name outside that
     # set can only appear if the estimators argument is actually used.
