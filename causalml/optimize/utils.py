@@ -106,7 +106,8 @@ def get_actual_value(
     actual_ic = impression_cost_flat[cost_filter]
 
     # Calculate the actual value of having a user in their actual treatment
-    actual_value = (conversion_value - actual_cc) * observed_outcome - actual_ic
+    margin = np.subtract(conversion_value, actual_cc, dtype=float)
+    actual_value = margin * observed_outcome - actual_ic
 
     return actual_value
 

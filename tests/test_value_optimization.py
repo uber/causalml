@@ -161,3 +161,33 @@ def test_counterfactual_value_estimator_keeps_masked_arrays():
 
     assert np.ma.getmaskarray(values)[0].all()
     np.testing.assert_array_equal(best, [0, 2, 1, 0])
+
+
+def test_unsigned_costs_keep_negative_campaign_values():
+    treatment = np.array(["control", "coupon"])
+    value = np.array([4, 4], dtype=np.uint8)
+    conversion_cost = np.array([[0, 6], [0, 6]], dtype=np.uint8)
+    impression_cost = np.array([[0, 1], [0, 1]], dtype=np.uint8)
+
+    actual = get_actual_value(
+        treatment=treatment,
+        observed_outcome=np.array([0, 1], dtype=np.uint8),
+        conversion_value=value,
+        conditions=["control", "coupon"],
+        conversion_cost=conversion_cost,
+        impression_cost=impression_cost,
+    )
+    np.testing.assert_array_equal(actual, [0, -3])
+
+    estimator = CounterfactualValueEstimator(
+        treatment=treatment,
+        control_name="control",
+        treatment_names=["coupon"],
+        y_proba=np.array([0.5, 0.75]),
+        cate=np.full((2, 1), 0.25),
+        value=value,
+        conversion_cost=conversion_cost,
+        impression_cost=impression_cost,
+    )
+    np.testing.assert_allclose(estimator.predict_counterfactuals(), [[2, -2.5]] * 2)
+    np.testing.assert_array_equal(estimator.predict_best(), [0, 0])
