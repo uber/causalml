@@ -23,8 +23,27 @@ def ape(y, p):
     return np.abs(1 - p / y)
 
 
+def _percentage_error_inputs(y, p):
+    """Pair a single treatment column with a vector without broadcasting to (n, n)."""
+    # Promote before taking absolute values or subtracting to avoid integer overflow.
+    y = np.asarray(y, dtype=float)
+    p = np.asarray(p, dtype=float)
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y[:, 0]
+    if p.ndim == 2 and p.shape[1] == 1:
+        p = p[:, 0]
+    if y.shape != p.shape:
+        raise ValueError(
+            f"Incompatible target and prediction shapes: {y.shape} and {p.shape}"
+        )
+    return y, p
+
+
 def mape(y, p):
     """Mean Absolute Percentage Error (MAPE).
+
+    Inputs must have matching shapes, treating (n,) and (n, 1) as equivalent.
+
     Args:
         y (numpy.array): target
         p (numpy.array): prediction
@@ -33,8 +52,7 @@ def mape(y, p):
         e (numpy.float64): MAPE
     """
 
-    # The absolute value of the smallest signed integer overflows its dtype.
-    y = np.asarray(y, dtype=float)
+    y, p = _percentage_error_inputs(y, p)
     filt = np.abs(y) > EPS
     if not filt.any():
         raise ValueError(
@@ -46,6 +64,9 @@ def mape(y, p):
 
 def smape(y, p):
     """Symmetric Mean Absolute Percentage Error (sMAPE).
+
+    Inputs must have matching shapes, treating (n,) and (n, 1) as equivalent.
+
     Args:
         y (numpy.array): target
         p (numpy.array): prediction
@@ -53,9 +74,7 @@ def smape(y, p):
     Returns:
         e (numpy.float64): sMAPE
     """
-    # Promote before subtraction and addition to avoid integer wraparound.
-    y = np.asarray(y, dtype=float)
-    p = np.asarray(p, dtype=float)
+    y, p = _percentage_error_inputs(y, p)
     denominator = np.abs(y) + np.abs(p)
     # Where the target and the prediction are both zero the prediction is exact,
     # and the 0 / 0 term is defined as 0 rather than propagating a NaN.
