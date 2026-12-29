@@ -437,6 +437,7 @@ class MatchOptimizer:
         Args:
             - treatment_col (str): name of the treatment column
             - ps_col (str): name of the propensity score column
+            - user_col (str, optional): name of the user ID column
             - max_smd (float): maximum acceptable SMD
             - max_deviation (float): maximum acceptable deviation for
                 important variables
@@ -500,7 +501,7 @@ class MatchOptimizer:
             num_users_per_group = matched.groupby(self.treatment_col).size().min()
         else:
             num_users_per_group = (
-                matched.groupby(self.treatment_col)[self.user_col].count().min()
+                matched.groupby(self.treatment_col)[self.user_col].nunique().min()
             )
         deviations = []
         for col, trans in self.dev_cols_transformations.items():
