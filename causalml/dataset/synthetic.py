@@ -656,22 +656,18 @@ def get_synthetic_auuc(
     synthetic_preds_df = pd.DataFrame(synthetic_preds_df)
     synthetic_preds_df = synthetic_preds_df.drop(drop_learners, axis=1)
 
-    synthetic_preds_df["y"] = generated_data[outcome_col]
-    synthetic_preds_df["w"] = generated_data[treatment_col]
+    # Use unique labels so generated columns cannot overwrite learner predictions.
+    y, w, tau = object(), object(), object()
+    synthetic_preds_df[y] = generated_data[outcome_col]
+    synthetic_preds_df[w] = generated_data[treatment_col]
     if treatment_effect_col in generated_data.keys():
-        synthetic_preds_df["tau"] = generated_data[treatment_effect_col]
-
-    assert (
-        (outcome_col in synthetic_preds_df.columns)
-        and (treatment_col in synthetic_preds_df.columns)
-        or treatment_effect_col in synthetic_preds_df.columns
-    )
+        synthetic_preds_df[tau] = generated_data[treatment_effect_col]
 
     cumlift = get_cumgain(
         synthetic_preds_df,
-        outcome_col="y",
-        treatment_col="w",
-        treatment_effect_col="tau",
+        outcome_col=y,
+        treatment_col=w,
+        treatment_effect_col=tau,
     )
     auuc_df = pd.DataFrame(cumlift.columns)
     auuc_df.columns = ["Learner"]
@@ -684,9 +680,9 @@ def get_synthetic_auuc(
     if plot:
         plot_gain(
             synthetic_preds_df,
-            outcome_col=outcome_col,
-            treatment_col=treatment_col,
-            treatment_effect_col=treatment_effect_col,
+            outcome_col=y,
+            treatment_col=w,
+            treatment_effect_col=tau,
         )
 
     return auuc_df
