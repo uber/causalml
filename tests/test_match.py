@@ -849,3 +849,18 @@ def test_nearest_neighbor_match_tells_large_integer_scores_apart():
     matched = matcher.match(df, treatment_col="treatment", score_cols=["score"])
 
     assert matched.index.tolist() == [0, 2]
+
+
+@pytest.mark.parametrize("with_counts", [False, True])
+def test_create_table_one_reversed_categories(with_counts):
+    df = pd.DataFrame(
+        {
+            "w": pd.Categorical([1, 1, 0, 0, 0], categories=[1, 0], ordered=True),
+            "x": [8, 10, 1, 2, 3],
+        }
+    )
+    table = create_table_one(df, "w", ["x"], with_std=False, with_counts=with_counts)
+    assert table.loc["x", "Control"] == "2.00"
+    assert table.loc["x", "Treatment"] == "9.00"
+    if with_counts:
+        assert table.loc["n", ["Control", "Treatment"]].tolist() == [3, 2]

@@ -71,6 +71,9 @@ def create_table_one(data, treatment_col, features, with_std=True, with_counts=T
 
         t1 = pd.concat([n_row, t1], axis=0)
 
+    # A categorical treatment can put 1 before 0 in both the pivot and counts.
+    if list(t1.columns) == [1, 0, "SMD"]:
+        t1 = t1[[0, 1, "SMD"]]
     t1.columns.name = ""
     t1.columns = ["Control", "Treatment", "SMD"]
     t1.index.name = "Variable"
