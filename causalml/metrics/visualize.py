@@ -335,6 +335,57 @@ def get_qini(
     return qini
 
 
+def _tmle_score_segments(scores, n_segment):
+    """Keep tied scores together when they cross a quantile boundary.
+
+    The ordinary equal-count bins are unchanged if none of their boundaries
+    cuts a tie. Otherwise, replace each such boundary with both ends of the
+    tied block, so it gets a single TMLE estimate and can be interpolated
+    within that block rather than ranked by the input row order.
+
+    Returns the segment labels in ascending score order and, when a tie
+    crosses a boundary, the actual segment sizes in the same order.
+    """
+    segments = pd.qcut(scores.rank(method="first"), n_segment, labels=False)
+    if not scores.duplicated().any() or scores.isna().any():
+        return segments, None
+
+    # The first-rank bins determine only the requested cut *positions* here,
+    # not which tied observations are assigned to those positions.
+    cuts = segments.value_counts().sort_index().cumsum().to_numpy()[:-1]
+    ranks = scores.rank(method="min").to_numpy()
+    _, tie_counts = np.unique(ranks, return_counts=True)
+    tie_boundaries = np.r_[0, tie_counts.cumsum()]
+    right = np.searchsorted(tie_boundaries, cuts)
+    crossing = tie_boundaries[right] != cuts
+    if not crossing.any():
+        return segments, None
+
+    boundaries = np.unique(
+        np.r_[
+            0, len(scores), tie_boundaries[right], tie_boundaries[right[crossing] - 1]
+        ]
+    )
+    labels = np.searchsorted(boundaries[1:], ranks, side="left")
+    return pd.Series(labels, index=scores.index), np.diff(boundaries)
+
+
+def _tmle_segment_curve(estimates, endpoint, weights, sizes, n_segment):
+    """Accumulate the segment estimates from highest to lowest score.
+
+    For tie-aware segments, the x-axis uses their actual population sizes.
+    Interpolate the contributions across a tied block at the original
+    quantile grid; all units with that score have equal priority.
+    """
+    # As for the original curve, the full-population endpoint is the
+    # overall TMLE estimate, not the sum of separately targeted segments.
+    cumulative = np.r_[0.0, np.cumsum(estimates[:0:-1] * weights[:0:-1]), endpoint]
+    if sizes is None:
+        return cumulative
+    population = np.r_[0.0, np.cumsum(sizes[::-1]) / sizes.sum()]
+    return np.interp(np.linspace(0, 1, n_segment + 1), population, cumulative)
+
+
 def get_tmlegain(
     df,
     inference_col,
@@ -348,6 +399,9 @@ def get_tmlegain(
     normalize=False,
 ):
     """Get TMLE based average uplifts of model estimates of segments.
+
+    Equal model scores are kept together across quantile cuts; contributions
+    within a tied block are interpolated without using input row order.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -393,9 +447,7 @@ def get_tmlegain(
     lift_ub = []
 
     for col in model_names:
-        # Create `n_segment` equal segments from sorted model estimates. Rank is used to break ties.
-        # ref: https://stackoverflow.com/a/46979206/3216742
-        segments = pd.qcut(df[col].rank(method="first"), n_segment, labels=False)
+        segments, sizes = _tmle_score_segments(df[col], n_segment)
 
         ate_model, ate_model_lb, ate_model_ub = tmle.estimate_ate(
             X=df[inference_col],
@@ -404,32 +456,24 @@ def get_tmlegain(
             y=df[outcome_col],
             segment=segments,
         )
-        lift_model = [0.0] * (n_segment + 1)
-        lift_model[n_segment] = ate_all[0]
-        for i in range(1, n_segment):
-            lift_model[i] = (
-                ate_model[0][n_segment - i] * (1 / n_segment) + lift_model[i - 1]
-            )
-        lift.append(lift_model)
+        weights = (
+            np.full(n_segment, 1 / n_segment) if sizes is None else sizes / sizes.sum()
+        )
+        lift.append(
+            _tmle_segment_curve(ate_model[0], ate_all[0], weights, sizes, n_segment)
+        )
 
         if ci:
-            lift_lb_model = [0.0] * (n_segment + 1)
-            lift_lb_model[n_segment] = ate_all_lb[0]
-
-            lift_ub_model = [0.0] * (n_segment + 1)
-            lift_ub_model[n_segment] = ate_all_ub[0]
-            for i in range(1, n_segment):
-                lift_lb_model[i] = (
-                    ate_model_lb[0][n_segment - i] * (1 / n_segment)
-                    + lift_lb_model[i - 1]
+            lift_lb.append(
+                _tmle_segment_curve(
+                    ate_model_lb[0], ate_all_lb[0], weights, sizes, n_segment
                 )
-                lift_ub_model[i] = (
-                    ate_model_ub[0][n_segment - i] * (1 / n_segment)
-                    + lift_ub_model[i - 1]
+            )
+            lift_ub.append(
+                _tmle_segment_curve(
+                    ate_model_ub[0], ate_all_ub[0], weights, sizes, n_segment
                 )
-
-            lift_lb.append(lift_lb_model)
-            lift_ub.append(lift_ub_model)
+            )
 
     lift = pd.DataFrame(lift).T
     lift.columns = model_names
@@ -464,6 +508,9 @@ def get_tmleqini(
     normalize=False,
 ):
     """Get TMLE based Qini of model estimates by segments.
+
+    Equal model scores are kept together across quantile cuts; contributions
+    within a tied block are interpolated without using input row order.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -507,11 +554,10 @@ def get_tmleqini(
     qini = []
     qini_lb = []
     qini_ub = []
+    n_treated = df[treatment_col].sum()
 
     for col in model_names:
-        # Create `n_segment` equal segments from sorted model estimates. Rank is used to break ties.
-        # ref: https://stackoverflow.com/a/46979206/3216742
-        segments = pd.qcut(df[col].rank(method="first"), n_segment, labels=False)
+        segments, sizes = _tmle_score_segments(df[col], n_segment)
 
         ate_model, ate_model_lb, ate_model_ub = tmle.estimate_ate(
             X=df[inference_col],
@@ -521,23 +567,35 @@ def get_tmleqini(
             segment=segments,
         )
 
-        qini_model = [0]
-        for i in range(1, n_segment):
-            n_tr = df[segments == (n_segment - i)][treatment_col].sum()
-            qini_model.append(ate_model[0][n_segment - i] * n_tr)
-
-        qini.append(qini_model)
+        n_bins = n_segment if sizes is None else len(sizes)
+        weights = np.array(
+            [df.loc[segments == i, treatment_col].sum() for i in range(n_bins)]
+        )
+        qini.append(
+            _tmle_segment_curve(
+                ate_model[0], ate_all[0] * n_treated, weights, sizes, n_segment
+            )
+        )
 
         if ci:
-            qini_lb_model = [0]
-            qini_ub_model = [0]
-            for i in range(1, n_segment):
-                n_tr = df[segments == (n_segment - i)][treatment_col].sum()
-                qini_lb_model.append(ate_model_lb[0][n_segment - i] * n_tr)
-                qini_ub_model.append(ate_model_ub[0][n_segment - i] * n_tr)
-
-            qini_lb.append(qini_lb_model)
-            qini_ub.append(qini_ub_model)
+            qini_lb.append(
+                _tmle_segment_curve(
+                    ate_model_lb[0],
+                    ate_all_lb[0] * n_treated,
+                    weights,
+                    sizes,
+                    n_segment,
+                )
+            )
+            qini_ub.append(
+                _tmle_segment_curve(
+                    ate_model_ub[0],
+                    ate_all_ub[0] * n_treated,
+                    weights,
+                    sizes,
+                    n_segment,
+                )
+            )
 
     qini = pd.DataFrame(qini).T
     qini.columns = model_names
@@ -550,12 +608,6 @@ def get_tmleqini(
         qini_ub.columns = [x + " UB" for x in model_names]
         qini = pd.concat([qini, qini_lb, qini_ub], axis=1)
 
-    qini = qini.cumsum()
-    n_treated = df[treatment_col].sum()
-    qini.loc[n_segment, model_names] = ate_all[0] * n_treated
-    if ci:
-        qini.loc[n_segment, qini_lb.columns] = ate_all_lb[0] * n_treated
-        qini.loc[n_segment, qini_ub.columns] = ate_all_ub[0] * n_treated
     qini.index = np.linspace(0, 1, n_segment + 1) * df.shape[0]
 
     if normalize:
