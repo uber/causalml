@@ -1242,6 +1242,59 @@ def test_causal_tree_cv_penalty_stops_overfitting_under_noise():
     assert rmse_cth < rmse_plain
 
 
+def _spy_on_honest_objective(monkeypatch, score):
+    """Replace the held-out score with ``score(fold, n_leaves)`` and record the calls.
+
+    Folds are numbered in the order they are first scored, by their held-out rows.
+    """
+    calls, folds = [], {}
+
+    def objective(self, tree, X, y):
+        fold = folds.setdefault(X.tobytes(), len(folds))
+        n_leaves = int((tree.children_left == -1).sum())
+        calls.append((fold, n_leaves))
+        return score(fold, n_leaves)
+
+    monkeypatch.setattr(CausalTreeRegressor, "_honest_objective", objective)
+    return calls
+
+
+def test_causal_tree_cv_penalty_averages_every_candidate_over_all_folds(monkeypatch):
+    """One fold that likes large trees cannot outvote the others.
+
+    The folds' trees almost never share a penalty, so averaging a penalty only over
+    the folds whose own path holds it left it with a single score, and the luckiest
+    fold chose the tree.
+    """
+    X, treatment, y, _ = _make_noisy_effect_data(n=2000)
+    calls = _spy_on_honest_objective(
+        monkeypatch, lambda fold, n_leaves: (1.1 if fold == 0 else -1.0) * n_leaves
+    )
+
+    model = CausalTreeRegressor(ccp_alpha="cv", cv_folds=5, **CT_H_PARAMS).fit(
+        X=X, treatment=treatment, y=y
+    )
+
+    n_scored = np.bincount([fold for fold, _ in calls])
+    assert len(n_scored) == 5
+    assert len(set(n_scored)) == 1
+    # Four folds of five prefer the root, and pruning them to it takes a large penalty.
+    assert (model.tree_.children_left == -1).sum() == 1
+
+
+def test_causal_tree_cv_penalty_breaks_ties_toward_the_smaller_tree(monkeypatch):
+    """Equal scores pick the largest penalty, not the unpruned tree."""
+    X, treatment, y, _ = _make_noisy_effect_data(n=2000)
+    _spy_on_honest_objective(monkeypatch, lambda fold, n_leaves: 1.0)
+
+    model = CausalTreeRegressor(ccp_alpha="cv", **CT_H_PARAMS).fit(
+        X=X, treatment=treatment, y=y
+    )
+
+    assert model.ccp_alpha_ > 0.0
+    assert (model.tree_.children_left == -1).sum() == 1
+
+
 def test_causal_tree_explicit_ccp_alpha_skips_cross_validation():
     """A ``ccp_alpha`` the caller set wins over the cross-validated one."""
     X, treatment, y, _ = _make_noisy_effect_data(n=2000)
