@@ -823,8 +823,9 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
 
         Routes ``(X, treatment, y)`` through the fitted tree and overwrites every
         node's per-group ``P(Y=1|T=g)`` and counts from the supplied data
-        (typically a validation set) using the existing group encoding -- mirroring the legacy ``UpliftTreeClassifier.fill`` used to
-        re-annotate the plotted tree. Returns ``self``.
+        (typically a validation set) using the existing group encoding --
+        mirroring the legacy ``UpliftTreeClassifier.fill`` used to re-annotate the
+        plotted tree. Returns ``self``.
         """
         check_is_fitted(self, "tree_")
         X = check_array(
