@@ -662,6 +662,39 @@ def test_causal_tree_node_pvalues_ignore_the_pandas_index(rows):
     assert models[0]._node_pvalues == models[1]._node_pvalues
 
 
+@pytest.mark.parametrize("frame_X", [False, True], ids=["array_X", "frame_X"])
+def test_causal_tree_bootstrap_ignores_the_pandas_index(frame_X):
+    """A bootstrap draw takes rows by position, whatever the index labels are.
+
+    Labels looked up as positions pair each row with another row's outcome, so the
+    confidence intervals of ``fit_predict(return_ci=True)`` missed the estimates.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame(rng.randn(2000, 3), columns=["x0", "x1", "x2"])
+    df["w"] = rng.randint(0, 2, len(df))
+    df["y"] = df["x0"] + 2 * (df["x0"] > 0) * df["w"] + rng.randn(len(df))
+    df = df.sample(frac=1, random_state=RANDOM_SEED)
+    X = df[["x0", "x1", "x2"]]
+
+    model = CausalTreeRegressor(min_samples_leaf=50, random_state=RANDOM_SEED)
+    from_arrays = model.bootstrap(
+        X=X.values,
+        treatment=df["w"].values,
+        y=df["y"].values,
+        sample_size=None,
+        seed=RANDOM_SEED,
+    )
+    from_pandas = model.bootstrap(
+        X=X if frame_X else X.values,
+        treatment=df["w"],
+        y=df["y"],
+        sample_size=None,
+        seed=RANDOM_SEED,
+    )
+
+    np.testing.assert_array_equal(from_pandas, from_arrays)
+
+
 def test_causal_tree_node_pvalues_not_computed_by_default():
     """Node p-values are not computed when node_pvalues=False (default)."""
     rng = np.random.RandomState(RANDOM_SEED)
