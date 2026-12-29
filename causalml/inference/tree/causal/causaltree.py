@@ -14,7 +14,11 @@ from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.utils import check_array
 from sklearn.utils.validation import check_is_fitted
 
-from causalml.inference.meta.utils import _bootstrap_indices, check_treatment_vector
+from causalml.inference.meta.utils import (
+    _bootstrap_indices,
+    check_treatment_vector,
+    filter_index,
+)
 from causalml.inference.serialization import SerializableLearner
 
 from ._tree import BaseCausalDecisionTree
@@ -591,7 +595,12 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         """
         _rnd = np.random.RandomState(seed=seed)
         idxs = _bootstrap_indices(X, sample_size, _rnd)
-        X_b, y_b, treatment_b = X[idxs], y[idxs], treatment[idxs]
+        # The draws are row positions; `y[idxs]` on a Series would look up index labels.
+        X_b, y_b, treatment_b = (
+            filter_index(X, idxs),
+            filter_index(y, idxs),
+            filter_index(treatment, idxs),
+        )
         self.fit(X=X_b, treatment=treatment_b, y=y_b)
         te_b = self.predict(X=X)
         return te_b
