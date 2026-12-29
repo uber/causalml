@@ -193,7 +193,8 @@ class NearestNeighborMatch:
         # Picks whether to use treatment or control for matching direction
         match_from = treatment if self.treatment_to_control else control
         match_to = control if self.treatment_to_control else treatment
-        sdcal = self.caliper * np.std(data[score_cols].values)
+        # Rows without a score do not count towards the caliper.
+        sdcal = self.caliper * np.nanstd(data[score_cols].astype(float).values)
 
         if self.replace:
             if len(match_from) == 0 or len(match_to) == 0:
@@ -264,6 +265,8 @@ class NearestNeighborMatch:
                 "replacement method (if matching on multiple columns, set "
                 "replace=True)."
             )
+            # Rows with a missing score cannot be matched.
+            match_from, match_to = match_from.dropna(), match_to.dropna()
             # unpack score_cols for the single-variable matching case
             score_col = score_cols[0]
             score_dtype = match_to[score_col].dtype
