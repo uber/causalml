@@ -18,6 +18,9 @@ def logloss(y, p):
     """
 
     p = np.clip(p, EPS, 1 - EPS)
+    # A treatment subgroup can contain only successes or only failures.
+    if np.ndim(y) == 1 and np.isin(y, [0, 1]).all():
+        return log_loss(y, p, labels=[0, 1])
     return log_loss(y, p)
 
 

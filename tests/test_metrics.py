@@ -32,6 +32,13 @@ def test_qini_score():
     assert isclose(full_result["learner_2"], learner_2_result["learner_2"])
 
 
+@pytest.mark.parametrize("label", [0, 1])
+def test_logloss_single_binary_class(label):
+    p = np.array([0.2, 0.6])
+    expected = -np.log(p if label else 1 - p).mean()
+    assert logloss(np.full(2, label), p) == pytest.approx(expected)
+
+
 def test_logloss_does_not_modify_prediction():
     y = np.array([0, 1, 0, 1, 1])
     p = np.array([0.0, 1.0, 0.2, 0.8, 0.9])
