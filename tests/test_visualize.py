@@ -532,14 +532,47 @@ def test_tmle_scores_without_crossing_ties_preserve_previous_calculation(
         else np.array([df.loc[segments == i, "w"].sum() for i in range(n_segment)])
     )
     scale = 1 if curve == get_tmlegain else df["w"].sum()
-    for col, endpoint, values in zip(
-        ["model", "model LB", "model UB"], overall, by_segment
-    ):
-        expected = [0.0]
-        for i in range(n_segment - 1, 0, -1):
-            expected.append(expected[-1] + values[0][i] * weights[i])
-        expected.append(endpoint[0] * scale)
-        np.testing.assert_allclose(actual[col], expected, atol=1e-10)
+    expected, variance = [0.0], [0.0]
+    for i in range(n_segment - 1, 0, -1):
+        margin = (by_segment[2][0][i] - by_segment[0][0][i]) * weights[i]
+        expected.append(expected[-1] + by_segment[0][0][i] * weights[i])
+        variance.append(variance[-1] + margin**2)
+    expected.append(overall[0][0] * scale)
+    variance.append(((overall[2][0] - overall[0][0]) * scale) ** 2)
+    margins = np.sqrt(variance)
+    np.testing.assert_allclose(actual["model"], expected, atol=1e-10)
+    np.testing.assert_allclose(actual["model LB"], expected - margins, atol=1e-10)
+    np.testing.assert_allclose(actual["model UB"], expected + margins, atol=1e-10)
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("ties", [False, True])
+def test_tmle_intervals_are_as_wide_as_those_of_a_direct_estimate(curve, ties):
+    from causalml.inference.meta import TMLELearner
+
+    rng = np.random.default_rng(0)
+    n = 5000
+    x = rng.normal(size=n)
+    w = rng.integers(0, 2, n)
+    y = x + w * (1 + x) + rng.normal(size=n)
+    df = pd.DataFrame({"x": x, "w": w, "y": y, "p": 0.5, "model": x})
+    if ties:
+        df["model"] = np.floor(3 * x)
+    result = curve(
+        df, inference_col=["x"], learner=LinearRegression(), n_segment=10, ci=True
+    )
+    margin = (result["model UB"] - result["model LB"]).to_numpy() / 2
+
+    # One TMLE estimate for all rows of the top part, instead of one per segment.
+    rank = df["model"].rank(method="first", ascending=False)
+    for i in range(1, 10):
+        top = rank <= n * i / 10
+        _, lb, ub = TMLELearner(LinearRegression()).estimate_ate(
+            X=df[["x"]], treatment=w, y=y, p=df["p"], segment=top.to_numpy()
+        )
+        size = i / 10 if curve == get_tmlegain else w[top].sum()
+        direct = (ub[0][1] - lb[0][1]) / 2 * size
+        assert margin[i] == pytest.approx(direct, rel=0.15)
 
 
 @pytest.mark.parametrize("kind", ["gain", "qini"])

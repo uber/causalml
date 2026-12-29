@@ -398,6 +398,24 @@ def _tmle_segment_curve(estimates, endpoint, weights, sizes, n_segment):
     return np.interp(np.linspace(0, 1, n_segment + 1), population, cumulative)
 
 
+def _tmle_segment_margin(margins, endpoint, weights, sizes, n_segment):
+    """Margin of error of each point of ``_tmle_segment_curve``.
+
+    The segments have no rows in common, so the variances of their estimates add
+    up, not their margins of error.
+    """
+    sizes = np.ones(n_segment) if sizes is None else sizes
+    ends = np.cumsum(sizes[::-1]) / sizes.sum()
+    starts = np.r_[0.0, ends[:-1]]
+    # The share of each segment that is in the top part of the population, for each
+    # point of the curve (rows) and each segment from highest to lowest score (columns).
+    top = np.linspace(0, 1, n_segment + 1).reshape(-1, 1)
+    share = np.clip((top - starts) / (ends - starts), 0, 1)
+    margin = np.sqrt(np.square(share * (margins * weights)[::-1]).sum(axis=1))
+    margin[-1] = endpoint
+    return margin
+
+
 def get_tmlegain(
     df,
     inference_col,
@@ -476,16 +494,15 @@ def get_tmlegain(
         )
 
         if ci:
-            lift_lb.append(
-                _tmle_segment_curve(
-                    ate_model_lb[0], ate_all_lb[0], weights, sizes, n_segment
-                )
+            margin = _tmle_segment_margin(
+                (ate_model_ub[0] - ate_model_lb[0]) / 2,
+                (ate_all_ub[0] - ate_all_lb[0]) / 2,
+                weights,
+                sizes,
+                n_segment,
             )
-            lift_ub.append(
-                _tmle_segment_curve(
-                    ate_model_ub[0], ate_all_ub[0], weights, sizes, n_segment
-                )
-            )
+            lift_lb.append(lift[-1] - margin)
+            lift_ub.append(lift[-1] + margin)
 
     lift = pd.DataFrame(lift).T
     lift.columns = model_names
@@ -592,24 +609,15 @@ def get_tmleqini(
         )
 
         if ci:
-            qini_lb.append(
-                _tmle_segment_curve(
-                    ate_model_lb[0],
-                    ate_all_lb[0] * n_treated,
-                    weights,
-                    sizes,
-                    n_segment,
-                )
+            margin = _tmle_segment_margin(
+                (ate_model_ub[0] - ate_model_lb[0]) / 2,
+                (ate_all_ub[0] - ate_all_lb[0]) / 2 * n_treated,
+                weights,
+                sizes,
+                n_segment,
             )
-            qini_ub.append(
-                _tmle_segment_curve(
-                    ate_model_ub[0],
-                    ate_all_ub[0] * n_treated,
-                    weights,
-                    sizes,
-                    n_segment,
-                )
-            )
+            qini_lb.append(qini[-1] - margin)
+            qini_ub.append(qini[-1] + margin)
 
     qini = pd.DataFrame(qini).T
     qini.columns = model_names
