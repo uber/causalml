@@ -2,7 +2,7 @@ import logging
 
 import numpy as np
 import pandas as pd
-from causalml.propensity import compute_propensity_score
+from causalml.propensity import _validate_clip_bounds, compute_propensity_score
 from causalml.inference._arg_order import shim_arg_order
 from sklearn.base import clone
 from sklearn.ensemble import GradientBoostingRegressor
@@ -75,7 +75,7 @@ class PolicyLearner:
             policy_learner (optional): a classification model to estimate treatment assignment. It needs to take
                 `sample_weight` as an input argument for `fit()`. Defaults to DecisionTreeClassifier
             clip_bounds (tuple, optional): lower and upper bounds for clipping propensity scores to avoid division by
-                zero in PolicyLearner.fit()
+                zero in PolicyLearner.fit(). Must satisfy 0 < lower < upper < 1
             n_fold (int, optional): the number of cross validation folds for outcome_learner
             random_state (int or RandomState, optional): a seed (int) or random number generator (RandomState)
             calibration (bool, optional): whether to calibrate the default propensity model. Ignored when
@@ -168,8 +168,10 @@ class PolicyLearner:
             self: returns an instance of self.
 
         Raises:
-            ValueError: If all doubly robust scores are zero.
+            ValueError: If clip_bounds are invalid or all doubly robust scores are zero.
         """
+        clip_bounds = _validate_clip_bounds(self.clip_bounds)
+
         # The folds are selected by row position, not by index label.
         X = _as_feature_matrix(X)
         treatment, y = np.asarray(treatment), np.asarray(y)
@@ -185,7 +187,7 @@ class PolicyLearner:
         if p is None:
             self._treatment_estimate(X, treatment)
         else:
-            self._w_pred = np.clip(np.asarray(p), *self.clip_bounds)
+            self._w_pred = np.clip(np.asarray(p, dtype=float), *clip_bounds)
 
         # Doubly Robust Modification
         self._dr_score = self._tau_pred + (treatment - self._w_pred) / self._w_pred / (

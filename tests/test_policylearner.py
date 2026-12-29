@@ -175,6 +175,60 @@ def test_fit_clips_estimated_propensity_to_clip_bounds(lower):
     np.testing.assert_allclose(learner._w_pred, lower)
 
 
+@pytest.mark.parametrize("clip_bounds", [(0.8, 0.2), (0, 1)])
+def test_fit_rejects_invalid_clip_bounds_with_supplied_propensity(clip_bounds):
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=clip_bounds,
+        random_state=RANDOM_SEED,
+    )
+
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        learner.fit(
+            np.arange(12).reshape(6, 2),
+            treatment=np.array([0, 1] * 3),
+            y=np.ones(6),
+            p=np.full(6, 0.5),
+        )
+
+
+def test_fit_clips_supplied_propensity_to_clip_bounds():
+    clip_bounds = [0.2, 0.8]
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=clip_bounds,
+        random_state=RANDOM_SEED,
+    )
+
+    learner.fit(
+        np.arange(12).reshape(6, 2),
+        treatment=np.array([0, 1] * 3),
+        y=np.ones(6),
+        p=np.array([0.0, 0.1, 0.4, 0.6, 0.9, 1.0]),
+    )
+
+    np.testing.assert_array_equal(learner._w_pred, [0.2, 0.2, 0.4, 0.6, 0.8, 0.8])
+    assert learner.clip_bounds is clip_bounds
+
+
+def test_fit_clips_float32_propensity_below_one():
+    # The upper bound rounds to 1 in float32, making the DR score undefined.
+    upper = np.float64(1 - 1e-9)
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=(np.float64(1e-9), upper),
+        random_state=RANDOM_SEED,
+    )
+    learner.fit(
+        np.arange(12).reshape(6, 2),
+        treatment=np.array([0, 1] * 3),
+        y=np.ones(6),
+        p=np.array([0.5, 1.0] * 3, dtype=np.float32),
+    )
+    np.testing.assert_array_equal(learner._w_pred[1::2], np.full(3, upper))
+    assert np.isfinite(learner._dr_score).all()
+
+
 def test_default_models_are_not_shared_between_learners():
     # The defaults used to be created once in the signature, so fitting a second
     # learner replaced the policy of the first.
