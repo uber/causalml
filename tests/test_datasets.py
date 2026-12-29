@@ -102,6 +102,58 @@ def test_get_synthetic_auuc():
     print(auuc_df)
 
 
+def _synthetic_auuc_and_lines(learner, columns):
+    outcome_col, treatment_col, treatment_effect_col = columns
+    plt.close("all")
+    auuc_df = get_synthetic_auuc(
+        {
+            learner: [0.1, 0.7, 0.3, 0.9],
+            "other": [0.4, 0.1, 0.3, 0.2],
+            "generated_data": {
+                outcome_col: [0, 1, 0, 1],
+                treatment_col: [0, 1, 1, 0],
+                treatment_effect_col: [0.1, 0.4, 0.2, 0.3],
+            },
+        },
+        outcome_col=outcome_col,
+        treatment_col=treatment_col,
+        treatment_effect_col=treatment_effect_col,
+    )
+    lines = {x.get_label(): list(x.get_ydata()) for x in plt.gca().get_lines()}
+    plt.close("all")
+    return dict(zip(auuc_df["Learner"], auuc_df["cum_gain_auuc"])), lines
+
+
+@pytest.mark.parametrize(
+    "learner, columns",
+    [
+        ("model", ("outcome", "arm", "effect")),
+        ("model", ("y", "w", "effect")),
+        # The learner has the same name as a column of the generated data.
+        ("effect", ("y", "w", "effect")),
+        ("outcome", ("outcome", "arm", "effect")),
+        ("arm", ("outcome", "arm", "effect")),
+        ("tau", ("y", "w", "tau")),
+        ("generated_data['tau']", ("y", "w", "tau")),
+    ],
+)
+def test_get_synthetic_auuc_with_custom_column_names(learner, columns):
+    # Custom column names raised an AssertionError or plotted the generated data as
+    # learners, and a learner named y, w or tau was left out of the scores.
+    expected_auuc, expected_lines = _synthetic_auuc_and_lines(
+        "model", ("y", "w", "tau")
+    )
+    assert set(expected_auuc) == {"model", "other"}
+    assert set(expected_lines) == {"model", "other", "Random"}
+
+    auuc, lines = _synthetic_auuc_and_lines(learner, columns)
+
+    expected_auuc[learner] = expected_auuc.pop("model")
+    expected_lines[learner] = expected_lines.pop("model")
+    assert auuc == expected_auuc
+    assert lines == expected_lines
+
+
 def test_get_synthetic_preds_holdout_uses_given_estimators():
     # The default labels are "<S|T|X|R> Learner (LR|XGB)", so a name outside that
     # set can only appear if the estimators argument is actually used.
@@ -194,6 +246,35 @@ def test_make_uplift_classification_logistic_rejects_mix_without_uplift_features
         )
 
 
+def test_make_uplift_classification_logistic_true_effects_in_every_group():
+    # Each effect was added on top of the effect of the treatment a row had been
+    # assigned to, so a row's true effects depended on its own assignment.
+    df, _ = make_uplift_classification_logistic(
+        n_samples=100,
+        n_uplift_dict={"treatment1": 1, "treatment2": 1},
+        n_mix_informative_uplift_dict={},
+        delta_uplift_dict={"treatment1": 0.1, "treatment2": -0.05},
+    )
+    control = df["control_conversion_prob_linear"]
+
+    # The effect on the log-odds is linear in the treatment's own uplift feature.
+    for treatment, uplift_feature in [
+        ("treatment1", "x11_uplift_transformed"),
+        ("treatment2", "x12_uplift_transformed"),
+    ]:
+        effect = df[f"{treatment}_conversion_prob_linear"] - control
+        assert np.corrcoef(effect, df[uplift_feature])[0, 1] == pytest.approx(1)
+
+    # treatment3 has no delta, so it has no effect on any row.
+    assert (df["treatment3_true_effect"] == 0).all()
+
+    # The outcome is still drawn from the probability under the assigned treatment.
+    for group, rows in df.groupby("treatment_group_key"):
+        np.testing.assert_allclose(
+            rows["conversion_prob"], rows[f"{group}_conversion_prob"]
+        )
+
+
 @pytest.fixture
 def synthetic_summary():
     yield pd.DataFrame(
@@ -229,8 +310,12 @@ def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
 
 
 def _single_uplift(direction, delta, positive_class_proportion):
-    counts = {"increase": 0, "decrease": 0, direction: 2}
-    deltas = {"increase": 0.0, "decrease": 0.0, direction: delta}
+    return _uplift({direction: delta}, positive_class_proportion)
+
+
+def _uplift(deltas, positive_class_proportion):
+    counts = {"increase": 0, "decrease": 0, **dict.fromkeys(deltas, 2)}
+    deltas = {"increase": 0.0, "decrease": 0.0, **deltas}
     df, _ = make_uplift_classification(
         n_samples=50000,
         treatment_name=["control", "treatment1"],
@@ -265,3 +350,53 @@ def test_make_uplift_classification_accepts_negative_decrease_delta():
 def test_make_uplift_classification_rejects_decrease_above_base_rate(delta):
     with pytest.raises(ValueError, match="positive_class_proportion"):
         _single_uplift("decrease", delta, 0.1)
+
+
+@pytest.mark.parametrize(
+    "positive_class_proportion, increase, decrease",
+    [
+        (0.1, 0.2, 0.05),
+        (0.1, 0.1, 0.1),
+        (0.2, 0.3, 0.1),
+        (0.5, 0.1, 0.1),
+        (0.9, 0.05, 0.3),
+    ],
+)
+def test_make_uplift_classification_increase_and_decrease_in_one_arm(
+    positive_class_proportion, increase, decrease
+):
+    # The decrease was scaled by the control group's positive share, and labels
+    # raised twice kept their 1, so the two deltas did not add up.
+    effect = _uplift(
+        {"increase": increase, "decrease": decrease}, positive_class_proportion
+    )
+
+    assert effect == pytest.approx(increase - decrease, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "direction, positive_class_proportion", [("increase", 1.0), ("decrease", 0.0)]
+)
+def test_make_uplift_classification_zero_delta_without_labels_to_change(
+    direction, positive_class_proportion
+):
+    # Dividing the zero delta by the empty share raised ZeroDivisionError.
+    effect = _single_uplift(direction, 0.0, positive_class_proportion)
+
+    assert effect == pytest.approx(0.0, abs=0.01)
+
+
+def test_make_uplift_classification_increase_up_to_the_negative_share():
+    effect = _single_uplift("increase", 0.1, 0.9)
+
+    assert effect == pytest.approx(0.1, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "delta, positive_class_proportion", [(0.2, 0.9), (0.6, 0.5), (0.1, 1.0)]
+)
+def test_make_uplift_classification_rejects_increase_above_negative_share(
+    delta, positive_class_proportion
+):
+    with pytest.raises(ValueError, match="1 - positive_class_proportion"):
+        _single_uplift("increase", delta, positive_class_proportion)

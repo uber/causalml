@@ -407,6 +407,9 @@ def make_uplift_classification_logistic(
     df1["control_conversion_prob_linear"] = df1["conversion_prob_linear"].values
 
     # uplift conversion
+    # Start from the control value for every row, because the loop updates
+    # conversion_prob_linear with the effect of the treatment a row is assigned to.
+    control_linear = df1["control_conversion_prob_linear"].values
     for treatment_key_i in treatment_name:
         if (
             treatment_key_i in delta_uplift_dict
@@ -424,9 +427,7 @@ def make_uplift_classification_logistic(
             ].values
             p2 = mean_dict[treatment_key_i]
             a20 = np.log(p2 / (1.0 - p2)) - a1
-            xb_array = df1["conversion_prob_linear"].values + (
-                x_uplift * coef_uplift
-            ).sum(axis=1)
+            xb_array = control_linear + (x_uplift * coef_uplift).sum(axis=1)
             xb_array_treatment = xb_array[treatment_index]
             a2 = fsolve(_softmax, a20, args=(p2, xb_array_treatment))[0]
             df1["%s_conversion_prob_linear" % (treatment_key_i)] = a2 + xb_array
@@ -434,9 +435,7 @@ def make_uplift_classification_logistic(
                 treatment_index, "%s_conversion_prob_linear" % (treatment_key_i)
             ].values
         else:
-            df1["%s_conversion_prob_linear" % (treatment_key_i)] = df1[
-                "conversion_prob_linear"
-            ].values
+            df1["%s_conversion_prob_linear" % (treatment_key_i)] = control_linear
 
     # generate conversion probability and true treatment effect ---------------------------------#
     df1["conversion_prob"] = 1 / (1 + np.exp(-df1["conversion_prob_linear"].values))
@@ -518,7 +517,7 @@ def make_uplift_classification(
         Dictionary of {treatment_key: number_of_features_for_increase_uplift}.
     delta_uplift_increase_dict: dictionary, optional (default: {'treatment1': .02, 'treatment2': .05, 'treatment3': .1})
         Positive treatment effect created by the positive uplift features on the base classification label.
-        Dictionary of {treatment_key: increase_delta}.
+        It cannot exceed 1 - positive_class_proportion. Dictionary of {treatment_key: increase_delta}.
     delta_uplift_decrease_dict: dictionary, optional (default: {'treatment1': 0., 'treatment2': 0., 'treatment3': 0.})
         Negative treatment effect created by the negative uplift features on the base classification label.
         It cannot exceed positive_class_proportion. Dictionary of {treatment_key: decrease_delta}.
@@ -611,6 +610,8 @@ def make_uplift_classification(
     Y = Y1.copy()
     Y_increase = np.zeros_like(Y1)
     Y_decrease = np.zeros_like(Y1)
+    # expected share of positive labels in each group, before any decrease
+    positive_proportion = dict.fromkeys(treatment_name, positive_class_proportion)
 
     # generate uplift (positive)
     for treatment_key_i in treatment_name:
@@ -622,8 +623,21 @@ def make_uplift_classification(
             and n_uplift_increase_dict[treatment_key_i] > 0
         ):
             x_uplift_increase_name = []
-            adjust_class_proportion = (delta_uplift_increase_dict[treatment_key_i]) / (
-                1 - positive_class_proportion
+            increase_delta = delta_uplift_increase_dict[treatment_key_i]
+            negative_proportion = 1 - positive_class_proportion
+
+            # The tolerance is for rounding, e.g. 1 - 0.9 is slightly below 0.1.
+            if increase_delta > negative_proportion + 1e-12:
+                raise ValueError(
+                    f"delta_uplift_increase_dict[{treatment_key_i!r}] cannot exceed "
+                    f"1 - positive_class_proportion ({negative_proportion:g})"
+                )
+
+            # Only a negative label can increase, so scale by the negative share.
+            adjust_class_proportion = (
+                min(increase_delta / negative_proportion, 1.0)
+                if negative_proportion > 0
+                else 0.0
             )
             X_increase, Y_increase = make_classification(
                 n_samples=n_all,
@@ -638,7 +652,12 @@ def make_uplift_classification(
                 x_name.append(x_name_i)
                 x_uplift_increase_name.append(x_name_i)
                 df_res[x_name_i] = X_increase[:, xi]
-            Y[treatment_index] = Y[treatment_index] + Y_increase[treatment_index]
+            # A label that is already positive stays 1, so a decrease can still lower it.
+            Y[treatment_index] = np.maximum(
+                Y[treatment_index], Y_increase[treatment_index]
+            )
+            # A negative increase delta is not applied, so it does not lower the share.
+            positive_proportion[treatment_key_i] += max(increase_delta, 0)
             if n_uplift_increase_mix_informative_dict[treatment_key_i] > 0:
                 for xi in range(
                     n_uplift_increase_mix_informative_dict[treatment_key_i]
@@ -670,8 +689,13 @@ def make_uplift_classification(
                     f"positive_class_proportion ({positive_class_proportion})"
                 )
 
-            # Only a positive label can decrease, so scale by the positive share.
-            adjust_class_proportion = decrease_delta / positive_class_proportion
+            # Only a positive label can decrease, so scale by the positive share, which
+            # includes the labels that the increase has turned positive.
+            adjust_class_proportion = (
+                decrease_delta / positive_proportion[treatment_key_i]
+                if decrease_delta
+                else 0.0
+            )
             X_decrease, Y_decrease = make_classification(
                 n_samples=n_all,
                 n_features=n_uplift_decrease_dict[treatment_key_i],

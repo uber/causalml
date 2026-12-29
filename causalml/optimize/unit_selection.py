@@ -28,7 +28,7 @@ class CounterfactualUnitSelector:
     defier_payoff : float
         The payoff from targeting a defier
 
-    organic_conversion : float, optional (default=None)
+    organic_conversion : float or array-like, optional (default=None)
         The organic conversion rate in the population without an intervention.
         If None, the organic conversion rate is obtained from tne control group.
 
@@ -155,6 +155,17 @@ class CounterfactualUnitSelector:
         self.trt_model = trt_learner.fit(X[treated], y[treated])
         self.ctr_model = ctr_learner.fit(X[~treated], y[~treated])
 
+    @staticmethod
+    def _conversion_probability(model, X):
+        """
+        Returns Pr(Y = 1) as a column, also if the arm has only one outcome.
+        """
+        proba = model.predict_proba(X)
+        if len(model.classes_) == 1:
+            # Column 1 can be missing (random forest) or wrong (LightGBM).
+            return np.full((len(proba), 1), float(model.classes_[0] == 1))
+        return proba[:, [1]]
+
     def _get_exact_benefit(self, data, treatment, outcome):
         """
         Calculates the exact benefit function of Theorem 4 in Li and Pearl (2019).
@@ -166,8 +177,8 @@ class CounterfactualUnitSelector:
 
         X = data.drop([treatment, outcome], axis=1)
 
-        pr_y1_w1 = self.trt_model.predict_proba(X)[:, [1]]
-        pr_y1_w0 = self.ctr_model.predict_proba(X)[:, [1]]
+        pr_y1_w1 = self._conversion_probability(self.trt_model, X)
+        pr_y1_w0 = self._conversion_probability(self.ctr_model, X)
 
         benefit = (beta - theta) * pr_y1_w1 + (gamma - beta) * pr_y1_w0 + theta
 
@@ -217,12 +228,22 @@ class CounterfactualUnitSelector:
         theta = self.nevertaker_payoff
         delta = self.defier_payoff
 
-        pr_y0_w1, pr_y1_w1 = np.split(
-            self.trt_model.predict_proba(X), indices_or_sections=2, axis=1
-        )
-        pr_y0_w0, pr_y1_w0 = np.split(
-            self.ctr_model.predict_proba(X), indices_or_sections=2, axis=1
-        )
+        pr_y1_w1 = self._conversion_probability(self.trt_model, X)
+        pr_y1_w0 = self._conversion_probability(self.ctr_model, X)
+        pr_y0_w1 = 1 - pr_y1_w1
+        pr_y0_w0 = 1 - pr_y1_w0
+
+        if 1 in (len(self.trt_model.classes_), len(self.ctr_model.classes_)):
+            # If all or no units of an arm convert, the smaller conversion probability
+            # is the share of always-takers. The payoff then needs no bounds.
+            always_taker = np.minimum(pr_y1_w1, pr_y1_w0)
+            payoff = (
+                beta * (pr_y1_w1 - always_taker)
+                + gamma * always_taker
+                + theta * (1 - np.maximum(pr_y1_w1, pr_y1_w0))
+                + delta * (pr_y1_w0 - always_taker)
+            )
+            return payoff.ravel()
 
         segment_prob = self.segment_model.predict_proba(X)
         segment_name = self.segment_model.classes_
@@ -233,7 +254,14 @@ class CounterfactualUnitSelector:
         pr_y0w1_x = segment_prob[:, segment_name == "ND"]
 
         if self.organic_conversion is not None:
-            pr_y_x = self.organic_conversion
+            pr_y_x = np.asarray(self.organic_conversion, dtype=float)
+            if pr_y_x.ndim > 0:
+                if pr_y_x.shape not in ((X.shape[0],), (X.shape[0], 1)):
+                    raise ValueError(
+                        f"organic_conversion must be a scalar or have shape "
+                        f"({X.shape[0]},) or ({X.shape[0]}, 1), got {pr_y_x.shape}"
+                    )
+                pr_y_x = pr_y_x.reshape(-1, 1)
 
         else:
             pr_y_x = pr_y1_w0

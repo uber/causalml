@@ -3,6 +3,7 @@ import numpy as np
 from sklearn.metrics import mean_squared_error as mse
 from sklearn.metrics import mean_absolute_error as mae  # noqa
 from sklearn.metrics import r2_score  # noqa
+from sklearn.utils.validation import check_consistent_length, column_or_1d
 
 from .const import EPS
 
@@ -23,8 +24,27 @@ def ape(y, p):
     return np.abs(1 - p / y)
 
 
+def _percentage_error_inputs(y, p):
+    """Pair a single treatment column with a vector without broadcasting to (n, n)."""
+    # Promote before taking absolute values or subtracting to avoid integer overflow.
+    y = np.asarray(y, dtype=float)
+    p = np.asarray(p, dtype=float)
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y[:, 0]
+    if p.ndim == 2 and p.shape[1] == 1:
+        p = p[:, 0]
+    if y.shape != p.shape:
+        raise ValueError(
+            f"Incompatible target and prediction shapes: {y.shape} and {p.shape}"
+        )
+    return y, p
+
+
 def mape(y, p):
     """Mean Absolute Percentage Error (MAPE).
+
+    Inputs must have matching shapes, treating (n,) and (n, 1) as equivalent.
+
     Args:
         y (numpy.array): target
         p (numpy.array): prediction
@@ -33,8 +53,7 @@ def mape(y, p):
         e (numpy.float64): MAPE
     """
 
-    # The absolute value of the smallest signed integer overflows its dtype.
-    y = np.asarray(y, dtype=float)
+    y, p = _percentage_error_inputs(y, p)
     filt = np.abs(y) > EPS
     if not filt.any():
         raise ValueError(
@@ -46,6 +65,9 @@ def mape(y, p):
 
 def smape(y, p):
     """Symmetric Mean Absolute Percentage Error (sMAPE).
+
+    Inputs must have matching shapes, treating (n,) and (n, 1) as equivalent.
+
     Args:
         y (numpy.array): target
         p (numpy.array): prediction
@@ -53,9 +75,7 @@ def smape(y, p):
     Returns:
         e (numpy.float64): sMAPE
     """
-    # Promote before subtraction and addition to avoid integer wraparound.
-    y = np.asarray(y, dtype=float)
-    p = np.asarray(p, dtype=float)
+    y, p = _percentage_error_inputs(y, p)
     denominator = np.abs(y) + np.abs(p)
     # Where the target and the prediction are both zero the prediction is exact,
     # and the 0 / 0 term is defined as 0 rather than propagating a NaN.
@@ -63,7 +83,7 @@ def smape(y, p):
         np.abs(y - p),
         denominator,
         out=np.zeros_like(denominator, dtype=float),
-        where=denominator > EPS,
+        where=(denominator > EPS) | np.isnan(denominator),
     )
     return 2.0 * np.mean(ratio)
 
@@ -88,18 +108,16 @@ def gini(y, p):
     """Normalized Gini Coefficient.
 
     Args:
-        y (numpy.array): target
-        p (numpy.array): prediction
+        y (numpy.array): target of shape (n,) or (n, 1)
+        p (numpy.array): prediction of shape (n,) or (n, 1)
 
     Returns:
         e (numpy.float64): normalized Gini coefficient
     """
 
-    # check and get number of samples
-    assert y.shape == p.shape
-
-    y = np.asarray(y, dtype=float)
-    p = np.asarray(p)
+    y = column_or_1d(y, dtype=float)
+    p = column_or_1d(p)
+    check_consistent_length(y, p)
     if y.size and np.all(y == y.flat[0]):
         # A constant target has no variation to rank: every ordering
         # gives the same Lorenz curve, so the normalized coefficient
@@ -113,7 +131,8 @@ def gini(y, p):
     def _gini_sorted_by(key):
         # Bitwise inversion reverses integer order without overflowing
         # at the minimum value or losing precision on large uint64 scores.
-        descending = ~key if np.issubdtype(key.dtype, np.integer) else -key
+        # NumPy cannot negate booleans, so they are inverted as well.
+        descending = ~key if key.dtype.kind in "biu" else -key
         order = np.argsort(descending, kind="stable")
         y_sorted = y[order]
         # rows with tied keys have no order between them, so give each

@@ -244,6 +244,21 @@ class GradientBoostedPropensityModel(PropensityModel):
             super().fit(X, y)
 
 
+def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):
+    """Return the propensity scores of a fitted propensity model.
+
+    Probabilities from ``predict_proba`` are clipped to ``clip_bounds``. A model
+    without it, such as a PropensityModel, returns its scores with ``predict``,
+    which already applies the model's own bounds.
+    """
+    try:
+        p = p_model.predict_proba(X)[:, 1]
+    except AttributeError:
+        logger.info("predict_proba not available, using predict instead")
+        return p_model.predict(X)
+    return np.clip(p, *clip_bounds)
+
+
 def compute_propensity_score(
     X,
     treatment,
@@ -283,11 +298,7 @@ def compute_propensity_score(
 
     X_pred = X if X_pred is None else X_pred
 
-    try:
-        p = p_model.predict_proba(X_pred)[:, 1]
-    except AttributeError:
-        logger.info("predict_proba not available, using predict instead")
-        p = p_model.predict(X_pred)
+    p = _predict_propensity_score(p_model, X_pred, clip_bounds)
 
     # PropensityModel.predict already clips, but a user-supplied classifier
     # does not, and a score of exactly 0 or 1 divides by zero in the DR-learner
@@ -337,7 +348,8 @@ def compute_r_residuals(
             compute_propensity_score(). Ignored if `p` is given.
             Defaults to ElasticNetPropensityModel
         p (numpy.ndarray or pandas.Series, optional): pre-computed propensity
-            scores. If given, propensity is not re-estimated in-fold
+            scores, of shape (n,) or (n, 1) with one score per row of X. If
+            given, propensity is not re-estimated in-fold
         method (str, optional): "predict" or "predict_proba" (for classifier
             outcome learners, e.g. BaseRClassifier). Only the positive-class
             column is used for "predict_proba". Default "predict"
@@ -359,6 +371,10 @@ def compute_r_residuals(
             - w_residual (numpy.ndarray or None): w - e_hat(X), out-of-fold
               (or w - p directly if `p` was supplied), or None if
               compute_w_residual=False
+
+    Raises:
+        ValueError: if `p` is given with a shape other than (n,) or (n, 1),
+            unless compute_w_residual=False, in which case `p` is unused
     """
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
@@ -368,6 +384,16 @@ def compute_r_residuals(
             n_splits=n_folds, shuffle=True, random_state=random_state
         ).split(X, treatment)
     )
+
+    if compute_w_residual and p is not None:
+        p = np.asarray(p, dtype=float)
+        n = len(treatment)
+        if p.shape not in ((n,), (n, 1)):
+            raise ValueError(
+                f"p must have shape ({n},) or ({n}, 1), but had shape {p.shape}"
+            )
+        # Match treatment, so that treatment - p does not broadcast to (n, n).
+        p = p.reshape(treatment.shape)
 
     if method == "predict_proba":
         yhat = cross_val_predict(
@@ -382,7 +408,7 @@ def compute_r_residuals(
         return y_residual, None
 
     if p is not None:
-        w_residual = treatment - np.asarray(p, dtype=float)
+        w_residual = treatment - p
     else:
         X_rows = getattr(X, "iloc", X)
         w_residual = np.empty(len(treatment), dtype=float)

@@ -4,11 +4,14 @@ import pandas as pd
 import pytest
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, train_test_split
+from sklearn.tree import DecisionTreeRegressor
 
 from causalml.metrics.visualize import (
     RANDOM_COL,
     auuc_score,
+    get_cumgain,
     get_cumlift,
+    get_qini,
     get_tmlegain,
     get_tmleqini,
     plot,
@@ -27,6 +30,13 @@ def test_visualize_get_cumlift_errors_on_nan():
 
     with pytest.raises(Exception):
         get_cumlift(df)
+
+
+@pytest.mark.parametrize("curve", [get_cumlift, get_cumgain, get_qini])
+@pytest.mark.parametrize("tau", [np.nan, [1, np.nan, 1, 1]])
+def test_incomplete_treatment_effects_use_observed_data(curve, tau):
+    df = pd.DataFrame({"y": [1, 0, 1, 0], "w": [1, 0, 1, 0], "model": [4, 3, 2, 1]})
+    pd.testing.assert_frame_equal(curve(df.assign(tau=tau)), curve(df))
 
 
 def test_plot_tmlegain(generate_regression_data, monkeypatch):
@@ -195,6 +205,50 @@ def test_get_std_diffs_classifies_binary_covariates_once(threshold):
     assert result.loc["flag", 0] == pytest.approx(0.5 / np.sqrt(0.1875))
 
 
+def test_get_std_diffs_ignores_missing_values():
+    from causalml.metrics.visualize import get_std_diffs, get_simple_iptw
+
+    rng = np.random.default_rng(0)
+    n = 200
+    w = pd.Series(rng.integers(0, 2, n))
+    p = pd.Series(rng.uniform(0.2, 0.8, n))
+    weights = get_simple_iptw(w, p)
+    cont = rng.normal(10.0, 1.0, n)
+    binary = rng.integers(0, 2, n).astype(float)
+
+    cont_missing = cont.copy()
+    cont_missing[:40] = np.nan
+    binary_missing = binary.copy()
+    binary_missing[40:80] = np.nan
+
+    X = pd.DataFrame({"cont": cont_missing, "binary": binary_missing})
+    unw = get_std_diffs(X, w)[0]
+    w_series = get_std_diffs(X, w, weight=weights, weighted=True)[0]
+    w_array = get_std_diffs(X, w, weight=weights.to_numpy(), weighted=True)[0]
+
+    for col, vals, keep in (
+        ("cont", cont, np.arange(40, n)),
+        ("binary", binary, np.r_[np.arange(0, 40), np.arange(80, n)]),
+    ):
+        X_sub = pd.DataFrame({col: vals[keep]})
+        w_sub = w.iloc[keep].reset_index(drop=True)
+        wt_sub = weights.iloc[keep].reset_index(drop=True)
+        np.testing.assert_allclose(unw[col], get_std_diffs(X_sub, w_sub).loc[col, 0])
+        np.testing.assert_allclose(
+            w_series[col],
+            get_std_diffs(X_sub, w_sub, weight=wt_sub, weighted=True).loc[col, 0],
+        )
+    np.testing.assert_allclose(w_array, w_series)
+
+    all_nan_treat = cont.copy()
+    all_nan_treat[w == 1] = np.nan
+    X_all_nan = pd.DataFrame({"cont": all_nan_treat})
+    assert np.isnan(get_std_diffs(X_all_nan, w).loc["cont", 0])
+    assert np.isnan(
+        get_std_diffs(X_all_nan, w, weight=weights, weighted=True).loc["cont", 0]
+    )
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
@@ -287,6 +341,152 @@ def test_uplift_scores_of_a_constant_model_are_random(with_tau):
     assert qini == pytest.approx(0, abs=1e-9)
     assert auuc_score(shuffled, normalize=True)["const"] == pytest.approx(auuc)
     assert qini_score(shuffled, normalize=True)["const"] == pytest.approx(qini)
+
+
+def _tmle_tied_scores_frame():
+    # Balanced treatment assignment and deterministic heterogeneous effects,
+    # including different effects within the middle tied score.
+    x = np.repeat(np.arange(4), 10)
+    w = np.tile([0, 1], 20)
+    return pd.DataFrame(
+        {
+            "x": x,
+            "w": w,
+            "y": 2 + x + w * (1 + 2 * x),
+            "p": 0.5,
+            "constant": 0.5,
+            "partial": np.repeat([0, 1, 1, 2], 10),
+        }
+    )
+
+
+@pytest.mark.parametrize("score, chance", [(auuc_score, 0.5), (qini_score, 0.0)])
+@pytest.mark.parametrize("n_segment", [2, 5, 7])
+def test_tmle_constant_prediction_has_no_ranking_signal(score, chance, n_segment):
+    x = np.repeat([0, 1], 20)
+    w = np.tile([0, 1], 20)
+    df = pd.DataFrame(
+        {
+            "x": x,
+            "w": w,
+            "y": 2 + x + w * (1 + 4 * x),
+            "p": 0.5,
+            "constant": 0.5,
+            "stable": np.r_[np.arange(0, 40, 2), np.arange(1, 40, 2)],
+        }
+    )
+    kwargs = dict(
+        tmle=True,
+        inference_col=["x"],
+        learner=DecisionTreeRegressor(max_depth=3, random_state=0),
+        n_segment=n_segment,
+        normalize=True,
+    )
+    # Original issue #1355: merely reversing rows used to move a constant
+    # predictor above/below chance without changing any data values.
+    original = score(df, **kwargs)
+    assert original["constant"] == pytest.approx(chance, abs=1e-10)
+    for data in (df.iloc[::-1], df.sample(frac=1, random_state=42)):
+        pd.testing.assert_series_equal(
+            original, score(data, **kwargs), atol=1e-8, rtol=1e-8
+        )
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("normalize", [False, True])
+def test_tmle_partial_ties_are_order_invariant_and_interpolated(curve, normalize):
+    df = _tmle_tied_scores_frame()
+    kwargs = dict(
+        inference_col=["x"],
+        learner=DecisionTreeRegressor(max_depth=4, random_state=0),
+        n_segment=4,
+        normalize=normalize,
+        ci=True,
+    )
+    original = curve(df, **kwargs)
+    for shuffled in (df.iloc[::-1], df.sample(frac=1, random_state=42)):
+        pd.testing.assert_frame_equal(
+            original, curve(shuffled, **kwargs), atol=1e-8, rtol=1e-8
+        )
+    # The middle score contains half of the population, including units with
+    # different treatment effects. The 50% point is the halfway interpolation
+    # within that score block, also for the reported interval.
+    np.testing.assert_allclose(
+        original.iloc[2][["partial", "partial LB", "partial UB"]],
+        (
+            original.iloc[1][["partial", "partial LB", "partial UB"]]
+            + original.iloc[3][["partial", "partial LB", "partial UB"]]
+        )
+        / 2,
+        atol=1e-10,
+    )
+    np.testing.assert_allclose(
+        original["constant"],
+        np.linspace(0, original["constant"].iloc[-1], len(original)),
+        atol=1e-10,
+    )
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+def test_tmle_tied_groups_spanning_multiple_quantiles(curve):
+    df = _tmle_tied_scores_frame()
+    kwargs = dict(
+        inference_col=["x"],
+        learner=DecisionTreeRegressor(max_depth=4, random_state=0),
+        n_segment=7,
+        normalize=True,
+        ci=True,
+    )
+    result = curve(df, **kwargs)
+    # Several requested cuts fall inside the same score block; the fixed
+    # number of curve points is retained, without empty segment estimates.
+    assert result.shape == (8, 6)
+    assert np.isfinite(result.to_numpy()).all()
+    pd.testing.assert_frame_equal(
+        result, curve(df.iloc[::-1], **kwargs), atol=1e-8, rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("ties_within_bins", [False, True])
+def test_tmle_scores_without_crossing_ties_preserve_previous_calculation(
+    curve, ties_within_bins
+):
+    from causalml.inference.meta import TMLELearner
+
+    # Unequal bin sizes exercise the existing unaltered quantile calculation.
+    df = _tmle_tied_scores_frame().drop(columns=["constant", "partial"])
+    df["model"] = np.arange(len(df))
+    n_segment = 3
+    if ties_within_bins:
+        # Every tie stays inside the original quantile boundaries.
+        df["model"] = pd.qcut(df["model"], n_segment, labels=False)
+    kwargs = dict(
+        inference_col=["x"],
+        learner=DecisionTreeRegressor(max_depth=4, random_state=0),
+        n_segment=n_segment,
+        ci=True,
+    )
+    actual = curve(df, **kwargs)
+    segments = pd.qcut(df["model"].rank(method="first"), n_segment, labels=False)
+    tmle = TMLELearner(DecisionTreeRegressor(max_depth=4, random_state=0))
+    data = dict(X=df[["x"]], treatment=df["w"], y=df["y"], p=df["p"])
+    overall = tmle.estimate_ate(**data)
+    by_segment = tmle.estimate_ate(**data, segment=segments)
+    weights = (
+        np.full(n_segment, 1 / n_segment)
+        if curve == get_tmlegain
+        else np.array([df.loc[segments == i, "w"].sum() for i in range(n_segment)])
+    )
+    scale = 1 if curve == get_tmlegain else df["w"].sum()
+    for col, endpoint, values in zip(
+        ["model", "model LB", "model UB"], overall, by_segment
+    ):
+        expected = [0.0]
+        for i in range(n_segment - 1, 0, -1):
+            expected.append(expected[-1] + values[0][i] * weights[i])
+        expected.append(endpoint[0] * scale)
+        np.testing.assert_allclose(actual[col], expected, atol=1e-10)
 
 
 @pytest.mark.parametrize("kind", ["gain", "qini"])

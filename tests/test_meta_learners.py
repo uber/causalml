@@ -49,6 +49,7 @@ from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import concat_treatment_col, prepend_column
+from causalml.propensity import ElasticNetPropensityModel
 from causalml.metrics import ape, auuc_score
 
 from .const import RANDOM_SEED, N_SAMPLE, ERROR_THRESHOLD, CONTROL_NAME, CONVERSION
@@ -1786,16 +1787,17 @@ def test_BaseDRLearner_estimate_ate_se_uses_propensity():
     # The out-of-fold outcome predictions from fit() enter the influence function.
     yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
     yhat_t = yhat_ts[1]
-    se = _dr_influence_function_se(y, treatment, e, yhat_c, yhat_t)
+    p = np.clip(e, *learner.p_clip_bounds)
+    se = _dr_influence_function_se(y, treatment, p, yhat_c, yhat_t)
     z = norm.ppf(1 - learner.ate_alpha / 2)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
     np.testing.assert_allclose(ate - lb, z * se, rtol=1e-8)
 
-    # Propensity scores fit() estimated are used when p is not given.
+    # Propensity scores fit() estimated are used, clipped, when p is not given.
     ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, seed=0)
     yhat_c, yhat_ts = learner._out_of_fold_outcomes(X)
     yhat_t = yhat_ts[1]
-    p_hat = learner.propensity[1]
+    p_hat = np.clip(learner.propensity[1], *learner.p_clip_bounds)
     se = _dr_influence_function_se(y, treatment, p_hat, yhat_c, yhat_t)
     np.testing.assert_allclose(ub - ate, z * se, rtol=1e-8)
 
@@ -1879,6 +1881,77 @@ def test_BaseDRLearner_estimate_ate_se_with_overfitting_outcome_model():
     coverage = np.mean(np.abs(estimates - 1) <= norm.ppf(0.975) * ses)
     assert ratio > 0.78
     assert coverage >= 0.88
+
+
+def test_BaseDRLearner_estimated_propensity_does_not_dominate_ate():
+    """On a randomized trial, estimated propensities at the 1e-3 clip of the
+    propensity model used to move the ATE by more than its true value."""
+    for seed in (0, 2, 3):
+        np.random.seed(seed)
+        y, X, treatment, tau, _, _ = synthetic_data(mode=2, n=4000, p=5, sigma=0.5)
+        ate, _, _ = BaseDRRegressor(LinearRegression()).estimate_ate(
+            X=X, treatment=treatment, y=y, seed=seed
+        )
+        assert abs(ate[0] - tau.mean()) < 0.3
+
+
+@pytest.mark.parametrize("kind", ["categorical", "nullable", "sparse"])
+def test_BaseDRLearner_accepts_X_the_outcome_learner_accepts(kind):
+    from scipy import sparse
+
+    from causalml.inference.meta.drlearner import _data_fingerprint
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 600
+    if kind == "sparse":
+        X = sparse.random(n, 5, density=0.3, format="csr", random_state=RANDOM_SEED)
+        X_other = X.copy()
+        X_other.data = X_other.data + 1
+    else:
+        X = pd.DataFrame(
+            {
+                "age": rng.normal(40, 10, n),
+                "city": pd.Categorical(rng.choice(["NY", "SF", "LA"], n)),
+            }
+        )
+        if kind == "nullable":
+            X["city"] = X["city"].cat.codes.astype("Int64")
+            X.loc[0, "city"] = pd.NA
+        X_other = X.iloc[::-1].reset_index(drop=True)
+    treatment = rng.integers(0, 2, n)
+    y = rng.normal(size=n) + treatment
+    p = np.full(n, 0.5)
+
+    learner = BaseDRRegressor(LGBMRegressor(n_estimators=20, verbose=-1))
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p, seed=1)
+    assert np.isfinite([ate[0], lb[0], ub[0]]).all()
+    assert learner._fit_data == _data_fingerprint(X, treatment)
+    assert learner._fit_data != _data_fingerprint(X_other, treatment)
+
+
+def test_BaseDRLearner_clips_user_supplied_propensity():
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
+    p = e.copy()
+    p[:20], p[20:40] = 1e-4, 1 - 1e-4
+
+    def estimate(p, **kwargs):
+        learner = BaseDRRegressor(LinearRegression(), **kwargs)
+        return np.ravel(
+            learner.estimate_ate(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+        )
+
+    np.testing.assert_allclose(estimate(p), estimate(np.clip(p, 0.02, 0.98)))
+    np.testing.assert_allclose(
+        estimate(p, p_clip_bounds=(0.1, 0.9)), estimate(np.clip(p, 0.1, 0.9))
+    )
+
+
+@pytest.mark.parametrize("p_clip_bounds", [(0, 0.98), (0.9, 0.1), (0.02, 1), None])
+def test_BaseDRLearner_rejects_invalid_p_clip_bounds(p_clip_bounds):
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=100)
+    learner = BaseDRRegressor(LinearRegression(), p_clip_bounds=p_clip_bounds)
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        learner.fit(X=X, treatment=treatment, y=y, p=e)
 
 
 def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
@@ -2021,6 +2094,30 @@ def test_BaseRLearner_refit_with_p_discards_propensity(kind):
     np.testing.assert_array_equal(p[1], e_b)
 
 
+@pytest.mark.parametrize("kind", ["regressor", "classifier"])
+def test_BaseRLearner_predict_returns_scores_of_a_classifier_propensity_learner(kind):
+    learner, X, treatment, y, _ = _r_learner_and_data(kind, RANDOM_SEED, 1.5)
+    learner.propensity_learner = LogisticRegression()
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    expected = learner.propensity_model[1].predict_proba(X)[:, 1]
+    np.testing.assert_allclose(p[1], np.clip(expected, 1e-3, 1 - 1e-3))
+    assert len(np.unique(p[1])) > 2
+
+
+def test_BaseRLearner_predict_keeps_the_clip_bounds_of_the_propensity_model():
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
+    learner.propensity_learner = ElasticNetPropensityModel(clip_bounds=(1e-5, 0.9999))
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    _, _, p = learner.predict(X=X, return_components=True)
+
+    assert p[1].min() == 1e-5
+    np.testing.assert_array_equal(p[1], learner.propensity_model[1].predict(X))
+
+
 def test_BaseRLearner_bootstrap_keeps_propensity():
     """The bootstrap refits with p, which must not discard the propensity
     models of the fit without p."""
@@ -2088,6 +2185,28 @@ def test_BaseXLearner_refit_with_p_discards_propensity_multi_treatment():
 
     te = learner.predict(X=X, p=p)
     assert te.shape == (n, 2) and np.all(np.isfinite(te))
+
+
+@pytest.mark.parametrize("estimate_ate", [False, True])
+def test_BaseXLearner_bootstrap_restores_shared_control_model(estimate_ate):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = np.tile([0, 1, 2], 40)
+    y = X[:, 0] + treatment + rng.normal(size=len(X))
+    p = {group: np.full(len(X), 0.5) for group in (1, 2)}
+    learner = BaseXRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    kwargs = dict(X=X, treatment=treatment, y=y, p=p, n_bootstraps=3, bootstrap_size=90)
+
+    if estimate_ate:
+        learner.estimate_ate(bootstrap_ci=True, **kwargs)
+    else:
+        learner.fit_predict(return_ci=True, **kwargs)
+
+    control = treatment == 0
+    expected = LinearRegression().fit(X[control], y[control])
+    np.testing.assert_allclose(learner.model_mu_c.predict(X), expected.predict(X))
+    for group in (1, 2):
+        assert learner.models_mu_c[group] is learner.model_mu_c
 
 
 def test_BaseXLearner_bootstrap_keeps_propensity_of_fit():
@@ -3316,6 +3435,41 @@ def test_r_learner_cross_val_predict_respects_cv_n_jobs(make_learner, binary_out
     assert cross_val_predict.call_args.kwargs["n_jobs"] == 1
 
 
+@pytest.mark.parametrize(
+    "learner_cls, outcome_cls",
+    [(BaseRRegressor, LinearRegression), (BaseRClassifier, LogisticRegression)],
+)
+def test_rlearner_copies_supplied_models_on_each_fit(learner_cls, outcome_cls):
+    from causalml.propensity import ElasticNetPropensityModel
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = rng.integers(0, 2, size=len(X))
+    y = rng.integers(0, 2, size=len(X))
+    outcome = outcome_cls()
+    effect = LinearRegression()
+    propensity = ElasticNetPropensityModel()
+    learner = learner_cls(
+        outcome_learner=outcome,
+        effect_learner=effect,
+        propensity_learner=propensity,
+        random_state=RANDOM_SEED,
+    )
+
+    p = np.full(len(X), 0.5)
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert hasattr(learner.model_mu, "coef_")
+    assert not hasattr(outcome, "coef_")
+    assert learner.model_tau is not effect
+    assert learner.model_p is not propensity
+
+    mu, tau, prop = learner.model_mu, learner.model_tau, learner.model_p
+    learner.fit(X=X, treatment=treatment, y=y, p=p)
+    assert learner.model_mu is not mu
+    assert learner.model_tau is not tau
+    assert learner.model_p is not prop
+
+
 def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     y, X, treatment, _, _, _ = generate_regression_data()
     treatment = np.where(treatment == 1, np.random.choice(["a", "b"], len(y)), "c")
@@ -3324,6 +3478,8 @@ def test_rlearner_does_not_share_propensity_model(generate_regression_data):
     a.fit(X=X, treatment=treatment, y=y)
     b.fit(X=X, treatment=treatment, y=y)
 
+    assert a.propensity_learner is None
+    assert a.model_p is not b.model_p
     assert a.propensity_model["a"] is not a.propensity_model["b"]
     assert a.propensity_model["a"] is not b.propensity_model["a"]
 
@@ -3399,3 +3555,69 @@ def test_get_importance_permutation_accepts_any_estimator():
     # method="auto" still needs them
     with pytest.raises(AssertionError, match="feature_importances_"):
         learner.get_importance(method="auto", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "make_learner, binary_outcome",
+    [
+        (
+            lambda: BaseRRegressor(
+                learner=LinearRegression(),
+                control_name="control",
+                random_state=RANDOM_SEED,
+            ),
+            False,
+        ),
+        (
+            lambda: BaseRClassifier(
+                outcome_learner=LogisticRegression(),
+                effect_learner=LinearRegression(),
+                control_name="control",
+                random_state=RANDOM_SEED,
+            ),
+            True,
+        ),
+        (
+            lambda: XGBRRegressor(
+                early_stopping=False,
+                effect_learner_n_estimators=10,
+                control_name="control",
+                random_state=RANDOM_SEED,
+                xgb_kwargs={"max_depth": 2},
+            ),
+            False,
+        ),
+    ],
+    ids=["BaseRRegressor", "BaseRClassifier", "XGBRRegressor"],
+)
+def test_rlearner_multi_arm_outcome_cv_isolates_other_treatments(
+    make_learner, binary_outcome
+):
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 3))
+    treatment = rng.choice(["control", "a", "b"], size=n)
+    p = {"a": np.full(n, 0.5), "b": np.full(n, 0.5)}
+
+    if binary_outcome:
+        y1 = rng.integers(0, 2, size=n)
+        y2 = y1.copy()
+        y2[treatment == "b"] = 1
+    else:
+        y1 = X[:, 0] + (treatment == "a").astype(float) + rng.normal(size=n)
+        y2 = y1.copy()
+        y2[treatment == "b"] += 50.0
+
+    m1 = make_learner()
+    ate1, lb1, ub1 = m1.estimate_ate(X=X, treatment=treatment, y=y1, p=p)
+    te1, yhat1, _ = m1.predict(X, p=p, return_components=True)
+
+    m2 = make_learner()
+    ate2, lb2, ub2 = m2.estimate_ate(X=X, treatment=treatment, y=y2, p=p)
+    te2 = m2.predict(X)
+
+    np.testing.assert_allclose(ate1[0], ate2[0], atol=1e-12)
+    np.testing.assert_allclose(lb1[0], lb2[0], atol=1e-12)
+    np.testing.assert_allclose(ub1[0], ub2[0], atol=1e-12)
+    np.testing.assert_allclose(te1[:, 0], te2[:, 0], atol=1e-12)
+    assert yhat1.shape == (n,)

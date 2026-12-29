@@ -11,6 +11,8 @@ New Features
 ~~~~~~~~~~~~
 * Add ``causalml.inference.mediation.estimate_farma`` for natural direct and joint
   indirect effect estimation from high-dimensional proxy panels (#1141).
+* Select omitted ``rank_x`` and ``rank_m`` in ``estimate_farma`` from the data and report
+  them on ``MediationEffects`` (#1188).
 * Add ``honesty_prune_leaves`` (default ``False``) to ``UpliftTreeClassifier`` and
   ``UpliftRandomForestClassifier`` to undo honest splits that leave a group empty in an
   estimation leaf (#1212).
@@ -50,7 +52,9 @@ Behavior Changes
   doubly robust score from ``BaseDRIVLearner.estimate_ate`` instead of the mean predicted
   effect, and require ``assignment`` and ``pZ`` with ``pretrain=True`` (#1265).
 * **Evaluation & sensitivity:** average over tied scores in ``get_cumlift``,
-  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); scale
+  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); keep
+  tied scores together in ``get_tmlegain`` and ``get_tmleqini`` to prevent
+  row-order-dependent TMLE AUUC and Qini scores (#1355); scale
   unnormalized ``auuc_score``/``qini_score`` bootstrap half-samples to full sample size
   (#1104); fit an outcome model (instead of CATE predictions) for ``rsqs``/``partial_rsqs``
   in ``SensitivitySelectionBias`` (#1168); bin discrete features individually in KL/ED/Chi
@@ -93,8 +97,9 @@ Bug Fixes
   ``plot_lift`` random baseline flat (#1175); fix ``SensitivitySelectionBias`` sign and
   zero-alpha handling (#1085, #1153, #1214); fix ``NearestNeighborMatch`` candidate,
   zero-caliper, duplicate-index, and small-group cases (#1076, #1161, #1163, #1192);
-  avoid mutating input and handle binary/constant features in ``FilterSelect`` (#1080,
-  #1191); skip ``MatchOptimizer`` trials without both arms (#1246).
+  avoid mutating input, handle binary/constant features, and avoid integer overflow in
+  the F and LR filters in ``FilterSelect`` (#1080, #1191, #1299); skip
+  ``MatchOptimizer`` trials without both arms (#1246).
 * **Optimization & datasets:** create per-instance default models, use supplied
   ``treatment_learner``, honor ``clip_bounds < 0.001``, and accept pandas inputs in
   ``PolicyLearner`` (#1089, #1177, #1195, #1222); order ``get_treatment_costs`` columns

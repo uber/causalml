@@ -62,6 +62,22 @@ def test_compute_dr_pseudo_outcomes_shape(synthetic_data):
     assert np.isfinite(phi).all()
 
 
+@pytest.mark.parametrize(
+    "bounds", [(0.9, 0.1), (0.5, 0.5), (0, 0.9), (0.1, 1), (0.1, np.nan), (0.1,)]
+)
+def test_compute_dr_pseudo_outcomes_rejects_invalid_clip_bounds(bounds):
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        compute_dr_pseudo_outcomes(
+            X=np.arange(4)[:, None],
+            treatment=[0, 0, 1, 1],
+            y=[0, 1, 2, 3],
+            p=np.full(4, 0.5),
+            learner=LinearRegression(),
+            n_folds=2,
+            p_clip_bounds=bounds,
+        )
+
+
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
     class CheckHeldOutUsers(LinearRegression):
         def fit(self, X, y):
@@ -169,6 +185,16 @@ def test_dr_score_with_precomputed_pseudo_outcomes(synthetic_data):
     assert scores["perfect_model"] < scores["bad_model"]
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_dr_score_integer_pseudo_outcomes_do_not_overflow(dtype):
+    df = pd.DataFrame({"proxy": [0, 16], "near": [1, 15], "far": [16, 0]}, dtype=dtype)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy")
+
+    assert loss["near"] == 1
+    assert loss["far"] == 256
+
+
 def test_dr_score_shares_pseudo_outcomes_with_rate_score(synthetic_data):
     # The same pseudo-outcomes should be usable both for dr_score() and as
     # rate_score()'s treatment_effect_col, without re-fitting nuisances twice.
@@ -195,6 +221,23 @@ def test_dr_score_missing_X_and_pseudo_outcome_raises(synthetic_data):
     df, _ = synthetic_data
     with pytest.raises(ValueError):
         dr_score(df, treatment_col="w", outcome_col="y")
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"n_bootstrap": 1}, "n_bootstrap"),
+        ({"alpha": 0}, "alpha"),
+        ({"alpha": 1}, "alpha"),
+    ],
+)
+def test_dr_score_rejects_invalid_bootstrap_args_only_for_ci(kwargs, message):
+    df = pd.DataFrame({"proxy": [0, 1, 0, 1], "model": [0, 1, 1, 0]})
+    with pytest.raises(ValueError, match=message):
+        dr_score(df, pseudo_outcome_col="proxy", return_ci=True, **kwargs)
+
+    loss = dr_score(df, pseudo_outcome_col="proxy", **kwargs)
+    assert loss["model"] == 0.5
 
 
 def test_dr_score_return_ci_returns_dataframe(synthetic_data):
@@ -379,6 +422,21 @@ def test_compute_r_residuals_shape(synthetic_data):
     assert np.isfinite(w_residual).all()
 
 
+@pytest.mark.parametrize("score", [dr_score, plug_in_t_score])
+def test_cate_score_keeps_dataframe_columns(score):
+    X = pd.DataFrame({"age": np.arange(20)}, index=np.arange(100, 120))
+    w = np.tile([0, 1], 10)
+    df = pd.DataFrame({"w": w, "y": X["age"].to_numpy() + w, "model": 1.0})
+    learner = make_pipeline(
+        make_column_transformer(("passthrough", ["age"])), LinearRegression()
+    )
+    kwargs = {"p": np.full(len(X), 0.5)} if score is dr_score else {}
+
+    scores = score(df, X=X, learner=learner, random_state=RANDOM_SEED, **kwargs)
+
+    assert scores["model"] == pytest.approx(0.0)
+
+
 def test_compute_r_residuals_keeps_dataframe_columns(synthetic_data):
     df, X = synthetic_data
     X = pd.DataFrame(X).add_prefix("x")
@@ -446,6 +504,18 @@ def test_rlearner_score_with_precomputed_residuals(synthetic_data):
         random_state=RANDOM_SEED,
     )
     assert scores["perfect_model"] < scores["bad_model"]
+
+
+def test_rlearner_score_avoids_overflow_with_integer_residuals():
+    df = pd.DataFrame(
+        {"near": [1, 1], "far": [16, 16], "ry": [0, 0], "rw": [1, -1]},
+        dtype=np.int8,
+    )
+
+    scores = rlearner_score(df, y_residual_col="ry", w_residual_col="rw")
+
+    assert scores["near"] == 1
+    assert scores["far"] == 256
 
 
 def test_rlearner_score_missing_X_and_residuals_raises(synthetic_data):
@@ -595,6 +665,48 @@ def test_compute_r_residuals_skips_propensity_when_w_residual_not_needed(
     assert w_residual is None
 
 
+@pytest.mark.parametrize(
+    "shape, valid",
+    [
+        ((6,), True),
+        ((6, 1), True),
+        ((), False),
+        ((1,), False),
+        ((5,), False),
+        ((1, 1), False),
+        ((1, 6), False),
+        ((5, 1), False),
+        ((6, 2), False),
+        ((6, 6), False),
+        ((6, 1, 1), False),
+    ],
+)
+def test_compute_r_residuals_validates_propensity_shape(shape, valid):
+    treatment = np.tile([0, 1], 3)
+    p = np.linspace(0.2, 0.7, int(np.prod(shape))).reshape(shape)
+    kwargs = {
+        "X": np.arange(6.0)[:, None],
+        "treatment": treatment,
+        "y": np.arange(6.0),
+        "outcome_learner": LinearRegression(),
+        "p": p,
+        "n_folds": 2,
+        "random_state": RANDOM_SEED,
+    }
+
+    if valid:
+        _, w_residual = compute_r_residuals(**kwargs)
+        np.testing.assert_array_equal(w_residual, treatment - p.ravel())
+    else:
+        with pytest.raises(ValueError, match="p must have shape"):
+            compute_r_residuals(**kwargs)
+
+    # p is unused, and so not validated, when only y_residual is requested.
+    y_residual, w_residual = compute_r_residuals(compute_w_residual=False, **kwargs)
+    assert y_residual.shape == (6,)
+    assert w_residual is None
+
+
 def test_compute_dr_pseudo_outcomes_without_learner(synthetic_data):
     df, X = synthetic_data
     result = compute_dr_pseudo_outcomes(
@@ -659,4 +771,30 @@ def test_dr_score_missing_one_learner(synthetic_data):
             treatment_col="w",
             control_outcome_learner=LinearRegression(),
             random_state=RANDOM_SEED,
+        )
+
+
+@pytest.mark.parametrize("return_ci", [False, True])
+def test_cate_scores_reject_missing_predictions(return_ci):
+    df = pd.DataFrame({"complete": [0.9] * 4, "partial": [1.0, 1.0, 1.0, np.nan]})
+    options = dict(return_ci=return_ci, n_bootstrap=10, random_state=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="missing"):
+        dr_score(df.assign(phi=1.0), pseudo_outcome_col="phi", **options)
+
+    with pytest.raises(ValueError, match="missing"):
+        plug_in_t_score(
+            df.assign(w=[0, 1, 0, 1], y=[0, 1, 0, 1]),
+            X=np.zeros((4, 1)),
+            learner=LinearRegression(),
+            n_folds=2,
+            **options,
+        )
+
+    with pytest.raises(ValueError, match="missing"):
+        rlearner_score(
+            df.assign(yr=0.5, wr=0.5),
+            y_residual_col="yr",
+            w_residual_col="wr",
+            **options,
         )

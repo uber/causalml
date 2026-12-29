@@ -210,12 +210,21 @@ class NearestNeighborMatch:
 
             scaler = StandardScaler()
             scaler.fit(data[score_cols])
-            match_from_scaled = pd.DataFrame(
-                scaler.transform(match_from), index=match_from.index
-            )
-            match_to_scaled = pd.DataFrame(
-                scaler.transform(match_to), index=match_to.index
-            )
+            if self.caliper == 0:
+                # Scaling can round different scores to the same float, so give
+                # each distinct score its own code. Missing scores stay NaN.
+                scores = data[score_cols]
+                codes = scores.apply(lambda col: pd.factorize(col, sort=True)[0])
+                codes = codes.where(scores.notna())
+                match_from_scaled = codes.loc[match_from.index]
+                match_to_scaled = codes.loc[match_to.index]
+            else:
+                match_from_scaled = pd.DataFrame(
+                    scaler.transform(match_from), index=match_from.index
+                )
+                match_to_scaled = pd.DataFrame(
+                    scaler.transform(match_to), index=match_to.index
+                )
 
             # SD is the same as caliper because we use a StandardScaler above
             sdcal = self.caliper
@@ -428,6 +437,7 @@ class MatchOptimizer:
         Args:
             - treatment_col (str): name of the treatment column
             - ps_col (str): name of the propensity score column
+            - user_col (str, optional): name of the user ID column
             - max_smd (float): maximum acceptable SMD
             - max_deviation (float): maximum acceptable deviation for
                 important variables
@@ -491,7 +501,7 @@ class MatchOptimizer:
             num_users_per_group = matched.groupby(self.treatment_col).size().min()
         else:
             num_users_per_group = (
-                matched.groupby(self.treatment_col)[self.user_col].count().min()
+                matched.groupby(self.treatment_col)[self.user_col].nunique().min()
             )
         deviations = []
         for col, trans in self.dev_cols_transformations.items():

@@ -26,7 +26,8 @@ class FixedPolicyLearner:
 @pytest.mark.parametrize(
     "dhat, expected_classes, treat_column",
     [
-        ([-1.0, 0.0, 1.0, -1.0, 0.0, 1.0], [-1.0, 0.0, 1.0], 2),
+        ([-1.0, 0.0, 1.0, -1.0, 0.0, 1.0], [-1.0, 1.0], 1),
+        ([0.0, 1.0] * 3, [1.0], 0),
         ([1.0] * 6, [1.0], 0),
         ([-1.0] * 6, [-1.0], None),
         ([-1.0, 1.0] * 3, [-1.0, 1.0], 1),
@@ -62,8 +63,18 @@ def test_predict_proba_returns_probability_of_treat_class(
     np.testing.assert_array_equal(result, expected)
     treat_rows = np.asarray(dhat) == 1
     np.testing.assert_array_equal(result[treat_rows], 1.0)
-    if np.any(~treat_rows):
-        np.testing.assert_array_equal(result[~treat_rows], 0.0)
+    np.testing.assert_array_equal(result[np.asarray(dhat) == -1], 0.0)
+
+
+def test_fit_rejects_all_zero_scores():
+    learner = PolicyLearner(outcome_learner=DummyRegressor())
+    with pytest.raises(ValueError, match="all.*zero"):
+        learner.fit(
+            np.arange(12).reshape(6, 2),
+            treatment=np.array([0, 1] * 3),
+            y=np.zeros(6),
+            p=np.full(6, 0.5),
+        )
 
 
 def test_predict_proba_without_classes_returns_second_column():
@@ -93,6 +104,38 @@ class FixedPropensityModel:
 
     def predict_proba(self, X):
         return np.tile([0.8, 0.2], (len(X), 1))
+
+
+def test_fit_uses_fresh_models_across_folds_and_refits():
+    class FitOnce:
+        def fit(self, X, y, **kwargs):
+            assert not hasattr(self, "fitted_")
+            self.fitted_ = True
+            return super().fit(X, y, **kwargs)
+
+    class Outcome(FitOnce, DummyRegressor):
+        pass
+
+    class Propensity(FitOnce, FixedPropensityModel):
+        pass
+
+    class Policy(FitOnce, DecisionTreeClassifier):
+        pass
+
+    outcome, propensity, policy = Outcome(), Propensity(), Policy()
+    learner = PolicyLearner(
+        outcome_learner=outcome,
+        treatment_learner=propensity,
+        policy_learner=policy,
+        n_fold=2,
+        random_state=RANDOM_SEED,
+    )
+    X = np.arange(24).reshape(12, 2)
+    for _ in range(2):
+        learner.fit(X, treatment=np.array([0, 1] * 6), y=np.arange(12))
+
+    for model in (outcome, propensity, policy):
+        assert not hasattr(model, "fitted_")
 
 
 def test_fit_uses_given_treatment_learner():
@@ -130,6 +173,60 @@ def test_fit_clips_estimated_propensity_to_clip_bounds(lower):
     )
 
     np.testing.assert_allclose(learner._w_pred, lower)
+
+
+@pytest.mark.parametrize("clip_bounds", [(0.8, 0.2), (0, 1)])
+def test_fit_rejects_invalid_clip_bounds_with_supplied_propensity(clip_bounds):
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=clip_bounds,
+        random_state=RANDOM_SEED,
+    )
+
+    with pytest.raises(ValueError, match="clip_bounds must"):
+        learner.fit(
+            np.arange(12).reshape(6, 2),
+            treatment=np.array([0, 1] * 3),
+            y=np.ones(6),
+            p=np.full(6, 0.5),
+        )
+
+
+def test_fit_clips_supplied_propensity_to_clip_bounds():
+    clip_bounds = [0.2, 0.8]
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=clip_bounds,
+        random_state=RANDOM_SEED,
+    )
+
+    learner.fit(
+        np.arange(12).reshape(6, 2),
+        treatment=np.array([0, 1] * 3),
+        y=np.ones(6),
+        p=np.array([0.0, 0.1, 0.4, 0.6, 0.9, 1.0]),
+    )
+
+    np.testing.assert_array_equal(learner._w_pred, [0.2, 0.2, 0.4, 0.6, 0.8, 0.8])
+    assert learner.clip_bounds is clip_bounds
+
+
+def test_fit_clips_float32_propensity_below_one():
+    # The upper bound rounds to 1 in float32, making the DR score undefined.
+    upper = np.float64(1 - 1e-9)
+    learner = PolicyLearner(
+        outcome_learner=DummyRegressor(strategy="constant", constant=0),
+        clip_bounds=(np.float64(1e-9), upper),
+        random_state=RANDOM_SEED,
+    )
+    learner.fit(
+        np.arange(12).reshape(6, 2),
+        treatment=np.array([0, 1] * 3),
+        y=np.ones(6),
+        p=np.array([0.5, 1.0] * 3, dtype=np.float32),
+    )
+    np.testing.assert_array_equal(learner._w_pred[1::2], np.full(3, upper))
+    assert np.isfinite(learner._dr_score).all()
 
 
 def test_default_models_are_not_shared_between_learners():

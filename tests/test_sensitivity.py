@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsRegressor
 
 from causalml.dataset import synthetic_data
 from causalml.inference.meta import (
@@ -198,6 +199,28 @@ def test_SensitivityRandomReplace():
     print(sens_summary)
 
 
+def test_SensitivityRandomReplace_rejects_feature_not_in_inference_features():
+    df = pd.DataFrame(
+        {
+            "feature_1": [1.0, 2.0, 3.0],
+            "propensity": [0.5, 0.5, 0.5],
+            "treatment": [0, 1, 0],
+            "outcome": [1.0, 2.0, 1.5],
+        }
+    )
+
+    with pytest.raises(ValueError, match="replaced_feature.*inference_features"):
+        SensitivityRandomReplace(
+            df=df,
+            inference_features=["feature_1"],
+            p_col="propensity",
+            treatment_col="treatment",
+            outcome_col="outcome",
+            learner=None,
+            replaced_feature="not_a_model_feature",
+        )
+
+
 def test_SensitivitySelectionBias():
     y, X, treatment, tau, b, e = synthetic_data(
         mode=1, n=100000, p=NUM_FEATURES, sigma=1.0
@@ -307,6 +330,37 @@ def test_SensitivitySelectionBias_alpha_range_without_zero():
         methods=["Selection Bias"], alpha_range=np.array([0.5, 1.0])
     )
     assert np.allclose(analysis["ATE"], expected_ate)
+
+
+@pytest.mark.parametrize("writeable", [True, False])
+@pytest.mark.parametrize("entry_point", ["constructor", "sensitivity_analysis"])
+def test_alpha_range_is_sorted_without_changing_the_input(
+    entry_point, writeable, monkeypatch
+):
+    df = pd.DataFrame({"x": [1], "p": [0.5], "w": [0], "y": [1]})
+    args = (df, ["x"], "p", "w", "y", None)
+    alpha_range = np.array([1.0, 0.0, -1.0])
+    alpha_range.flags.writeable = writeable
+
+    if entry_point == "constructor":
+        used = SensitivitySelectionBias(*args, alpha_range=alpha_range).alpha_range
+    else:
+        received = []
+
+        class RecordAlphaRange:
+            def __init__(self, *args, alpha_range, **kwargs):
+                received.append(alpha_range)
+
+            def summary(self, method):
+                return pd.DataFrame([[method, 0, 0, 0, 0]])
+
+        sens = Sensitivity(*args)
+        monkeypatch.setattr(sens, "get_class_object", lambda method: RecordAlphaRange)
+        sens.sensitivity_analysis(methods=["Selection Bias"], alpha_range=alpha_range)
+        (used,) = received
+
+    np.testing.assert_array_equal(used, [-1.0, 0.0, 1.0])
+    np.testing.assert_array_equal(alpha_range, [1.0, 0.0, -1.0])
 
 
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
@@ -517,6 +571,54 @@ def test_SensitivityMSM(learner):
     # bounds should widen monotonically with Gamma
     widths = (bounds_df.ate_upper - bounds_df.ate_lower).values
     assert np.all(np.diff(widths) >= -1e-9)
+
+
+@pytest.mark.parametrize("learner_cls", [BaseSLearner, BaseTLearner, BaseDRLearner])
+def test_msm_uses_held_out_outcomes(learner_cls):
+    # With unique outcomes, a 1-NN model can only reproduce a row's outcome
+    # exactly if that row was in its training set.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(120, 3))
+    treatment = np.tile(["control", "treated"], 60)
+    y = rng.normal(size=len(X))
+    p = np.full(len(X), 0.5)
+    learner = learner_cls(KNeighborsRegressor(n_neighbors=1), control_name="control")
+    df = pd.DataFrame(X).assign(w=treatment, y=y, p=p)
+    sens = SensitivityMSM(df, [0, 1, 2], "p", "w", "y", learner)
+
+    mu1, mu0 = sens.get_potential_outcome_predictions(
+        X=X, p=p, treatment=treatment, y=y
+    )
+
+    if isinstance(learner, BaseDRLearner):
+        control, treated = learner._out_of_fold_outcomes(X)
+        np.testing.assert_array_equal(mu0, control)
+        np.testing.assert_array_equal(mu1, treated["treated"])
+    else:
+        factual = np.where(treatment == "treated", mu1, mu0)
+        assert np.all(factual != y)
+
+
+def test_msm_cross_fits_small_groups_by_position():
+    df = pd.DataFrame(
+        {"x": [0, 1, 2, 3], "w": [0, 1, 0, 1], "y": [1, 2, 3, 4], "p": 0.5},
+        index=[5, 3, 7, 1],
+    )
+    learner = BaseTLearner(KNeighborsRegressor(n_neighbors=1))
+    sens = SensitivityMSM(df, ["x"], "p", "w", "y", learner)
+    mu1, mu0 = sens.get_potential_outcome_predictions(
+        X=df[["x"]], p=df.p, treatment=df.w, y=df.y
+    )
+    np.testing.assert_array_equal(mu1[[1, 3]], [4, 2])
+    np.testing.assert_array_equal(mu0[[0, 2]], [3, 1])
+
+    with pytest.raises(ValueError, match="at least two rows"):
+        sens.get_potential_outcome_predictions(
+            X=df[["x"]].iloc[:3],
+            p=df.p.iloc[:3],
+            treatment=df.w.iloc[:3],
+            y=df.y.iloc[:3],
+        )
 
 
 def test_SensitivityMSM_unsupported_learner():

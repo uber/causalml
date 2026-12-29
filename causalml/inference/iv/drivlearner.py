@@ -7,6 +7,7 @@ import pandas as pd
 from causalml.inference.meta.drlearner import _data_fingerprint
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import (
+    _bootstrap_indices,
     check_treatment_vector,
     check_p_conditions,
     convert_pd_to_np,
@@ -478,7 +479,7 @@ class BaseDRIVLearner(SerializableLearner):
         pZ=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
         seed=None,
@@ -501,7 +502,8 @@ class BaseDRIVLearner(SerializableLearner):
                 will run ElasticNetPropensityModel() to generate the assignment probability score.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
             seed (int): random seed for cross-fitting and for the bootstrap samples
@@ -593,7 +595,7 @@ class BaseDRIVLearner(SerializableLearner):
         pZ=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         seed=None,
         calibrate=True,
         pretrain=False,
@@ -628,7 +630,8 @@ class BaseDRIVLearner(SerializableLearner):
                 will run ElasticNetPropensityModel() to generate the assignment probability score.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             seed (int): random seed for cross-fitting and for the bootstrap samples
             pretrain (bool): whether a model has been fit, default False. When True
                 the fitted models are reused instead of being refit, so these rows
@@ -832,14 +835,15 @@ class BaseDRIVLearner(SerializableLearner):
         rng = np.random.RandomState(seed)
         return rng.randint(np.iinfo(np.int32).max, size=n_bootstraps).tolist()
 
-    def bootstrap(self, X, assignment, treatment, y, p, pZ, size=10000, seed=None):
-        """Runs a single bootstrap. Fits on bootstrapped sample, then predicts on whole population."""
+    def bootstrap(self, X, assignment, treatment, y, p, pZ, size=None, seed=None):
+        """Fit on a bootstrap sample and predict on the whole population.
+
+        If size is None, draw as many samples as there are rows in X.
+        """
         self._fit_bootstrap_sample(X, assignment, treatment, y, p, pZ, size, seed)
         return self.predict(X=X)
 
-    def _bootstrap_late(
-        self, X, assignment, treatment, y, p, pZ, size=10000, seed=None
-    ):
+    def _bootstrap_late(self, X, assignment, treatment, y, p, pZ, size=None, seed=None):
         """Runs a single bootstrap. Fits on bootstrapped sample, then estimates the LATE on that sample."""
         X_b, assignment_b, treatment_b, y_b, p_b, pZ_b = self._fit_bootstrap_sample(
             X, assignment, treatment, y, p, pZ, size, seed
@@ -854,7 +858,7 @@ class BaseDRIVLearner(SerializableLearner):
         drawn and the cross-fitting split."""
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
         rng = np.random if seed is None else np.random.RandomState(seed)
-        idxs = rng.choice(np.arange(0, X.shape[0]), size=size)
+        idxs = _bootstrap_indices(X, size, rng)
         if seed is not None:
             seed = rng.randint(np.iinfo(np.int32).max)
         X_b = X[idxs]

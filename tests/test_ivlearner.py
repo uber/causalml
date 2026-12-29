@@ -986,6 +986,28 @@ def test_drivlearner_bootstrap_accepts_dataframe():
 
 
 @pytest.mark.parametrize("method", ["estimate_ate", "fit_predict"])
+def test_drivlearner_bootstrap_size_defaults_to_input_rows(method):
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    ci = {"bootstrap_ci" if method == "estimate_ate" else "return_ci": True}
+
+    def interval(**size):
+        return getattr(_driv_learner(LinearRegression()), method)(
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=p,
+            pZ=np.full(len(y), 0.5),
+            seed=0,
+            n_bootstraps=3,
+            **size,
+            **ci,
+        )
+
+    np.testing.assert_array_equal(interval(), interval(bootstrap_size=len(y)))
+
+
+@pytest.mark.parametrize("method", ["estimate_ate", "fit_predict"])
 def test_drivlearner_seed_fixes_bootstrap_samples(method):
     """With a seed the interval does not depend on the global NumPy state, nor change it."""
     X, assignment, treatment, y, p = _driv_data(n=600)

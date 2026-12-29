@@ -50,6 +50,24 @@ def test_logloss_clips_degenerate_predictions():
     assert np.isfinite(logloss(y, p))
 
 
+@pytest.mark.parametrize("metric", [mape, smape])
+def test_percentage_errors_pair_column_predictions_by_row(metric):
+    y = np.array([1.0, 1.0, 4.0])
+    perfect = y[:, None]
+    constant = np.ones_like(perfect)
+
+    assert metric(y, perfect) == 0.0
+    assert metric(y, constant) == metric(y, constant[:, 0]) > 0.0
+    assert metric(perfect, y) == 0.0
+
+
+@pytest.mark.parametrize("metric", [mape, smape])
+@pytest.mark.parametrize("shape", [(2,), (1, 3), (3, 2)])
+def test_percentage_errors_reject_incompatible_shapes(metric, shape):
+    with pytest.raises(ValueError, match="shape"):
+        metric(np.ones(3), np.ones(shape))
+
+
 def test_mape_raises_when_every_target_is_zero():
     y = np.zeros(100)
     p = np.zeros(100)
@@ -98,6 +116,14 @@ def test_smape_does_not_nan_on_a_single_zero_pair():
     assert isclose(result, 0.5596491228070176)
 
 
+@pytest.mark.parametrize("target, prediction", [(np.nan, 2.0), (2.0, np.nan)])
+def test_smape_propagates_nan(target, prediction):
+    y = np.array([1.0, target])
+    p = np.array([1.0, prediction])
+
+    assert np.isnan(smape(y, p))
+
+
 def test_smape_unchanged_for_non_degenerate_input():
     y = np.array([1.0, 2.0, 4.0, 8.0])
     p = np.array([1.1, 1.8, 4.4, 7.0])
@@ -131,6 +157,33 @@ def test_gini_constant_target_scores_zero():
     assert isclose(gini(np.ones(4), p), 0.0)
     assert isclose(gini(np.zeros(4), p), 0.0)
     assert isclose(gini(np.full(4, -2.0), p), 0.0)
+
+
+@pytest.mark.parametrize(
+    "y_shape, p_shape", [((3,), (3, 1)), ((3, 1), (3,)), ((3, 1), (3, 1))]
+)
+def test_gini_accepts_single_columns(y_shape, p_shape):
+    y = np.array([1, 2, 3]).reshape(y_shape)
+    p = np.array([1, 3, 2]).reshape(p_shape)
+    assert isclose(gini(y, p), 0.5)
+
+
+def test_gini_rejects_multiple_columns_and_mismatched_lengths():
+    with pytest.raises(ValueError):
+        gini(np.ones((3, 2)), np.ones((3, 2)))
+    with pytest.raises(ValueError):
+        gini(np.ones(3), np.ones((2, 1)))
+
+
+def test_gini_ranks_boolean_predictions():
+    y = np.array([0, 1, 0, 1])
+    p = np.array([0.1, 0.9, 0.2, 0.8]) > 0.5
+    assert isclose(gini(y, p), 1.0)
+    assert isclose(gini(y, ~p), -1.0)
+    # one of the three rows tied at True has a zero target
+    assert isclose(gini(y, np.array([True, True, False, True])), 0.5)
+    assert isclose(gini(y, np.ones(4, dtype=bool)), 0.0)
+    assert isclose(gini(y, np.zeros(4, dtype=bool)), 0.0)
 
 
 @pytest.mark.parametrize(

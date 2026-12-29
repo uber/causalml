@@ -3,6 +3,7 @@ import hashlib
 import logging
 import numpy as np
 import pandas as pd
+from scipy import sparse
 from scipy.stats import norm
 from sklearn.model_selection import KFold
 from tqdm import tqdm
@@ -16,6 +17,7 @@ except ValueError as exc:
 
 from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
+    _bootstrap_indices,
     check_treatment_vector,
     check_p_conditions,
     collect_if_lazy,
@@ -25,7 +27,7 @@ from causalml.inference.meta.utils import (
     to_numpy,
 )
 from causalml.metrics import regression_metrics, classification_metrics
-from causalml.propensity import compute_propensity_score
+from causalml.propensity import _validate_clip_bounds, compute_propensity_score
 
 logger = logging.getLogger("causalml")
 
@@ -33,7 +35,15 @@ logger = logging.getLogger("causalml")
 def _data_fingerprint(X, treatment):
     """Digest of the feature values, treatment and row order of a data set."""
     digest = hashlib.sha256()
-    digest.update(np.ascontiguousarray(to_numpy(X), dtype=float).tobytes())
+    if sparse.issparse(X):
+        X = sparse.csr_matrix(X)
+        for part in (np.asarray(X.shape), X.data, X.indices, X.indptr):
+            digest.update(np.ascontiguousarray(part).tobytes())
+    else:
+        # Hash by row so string, categorical and nullable columns work too.
+        if not isinstance(X, pd.DataFrame):
+            X = pd.DataFrame(to_numpy(X))
+        digest.update(pd.util.hash_pandas_object(X, index=False).to_numpy().tobytes())
     digest.update("\x1f".join(map(str, treatment)).encode())
     return digest.hexdigest()
 
@@ -54,6 +64,7 @@ class BaseDRLearner(BaseLearner):
         treatment_effect_learner=None,
         ate_alpha=0.05,
         control_name=0,
+        p_clip_bounds=(0.02, 0.98),
     ):
         """Initialize a DR-learner.
 
@@ -65,6 +76,10 @@ class BaseDRLearner(BaseLearner):
             treatment_effect_learner (optional): a model to estimate treatment effects in the treatment group
             ate_alpha (float, optional): the confidence level alpha of the ATE estimate
             control_name (str or int, optional): name of control group
+            p_clip_bounds (tuple, optional): lower and upper bounds for clipping propensity scores,
+                estimated or user-supplied, before they are inverted in the doubly robust
+                pseudo-outcome and the ATE standard error, as in
+                ``causalml.metrics.cate_scoring.compute_dr_pseudo_outcomes``. Default (0.02, 0.98)
 
         Note: arguments are stored verbatim (scikit-learn convention) so that
         ``get_params`` / ``clone`` work correctly. Model construction is deferred
@@ -78,6 +93,7 @@ class BaseDRLearner(BaseLearner):
         self.treatment_effect_learner = treatment_effect_learner
         self.ate_alpha = ate_alpha
         self.control_name = control_name
+        self.p_clip_bounds = p_clip_bounds
         # Sentinel so estimate_ate(pretrain=True) raises a clean ValueError
         # instead of AttributeError when called before fit().
         self.propensity = {}
@@ -108,6 +124,7 @@ class BaseDRLearner(BaseLearner):
                 "`treatment_outcome_learner`, and `treatment_effect_learner` "
                 "must be specified."
             )
+        _validate_clip_bounds(self.p_clip_bounds)
         check_treatment_vector(treatment, self.control_name)
         treatment_np = to_numpy(treatment)
         y_np = to_numpy(y)
@@ -235,7 +252,7 @@ class BaseDRLearner(BaseLearner):
                 X_filt = filter_mask(X_tau, mask)
                 y_filt = y_tau[mask]
                 w_filt = (treatment_tau_np[mask] == group).astype(int)
-                p_filt = cur_p[group][mask]
+                p_filt = np.clip(cur_p[group][mask], *self.p_clip_bounds)
                 mu_t = self._predict_outcome(self.models_mu_t[group][ifold], X_filt)
                 mu_c = self._predict_outcome(self.models_mu_c[ifold], X_filt)
                 dr = (
@@ -270,7 +287,7 @@ class BaseDRLearner(BaseLearner):
                 )
         return yhat_c, yhat_ts
 
-    def bootstrap(self, X, treatment, y, p=None, size=10000, rng=None, seed=None):
+    def bootstrap(self, X, treatment, y, p=None, size=None, rng=None, seed=None):
         """Runs a single bootstrap with optional deterministic cross-fit seed.
 
         Args:
@@ -279,7 +296,7 @@ class BaseDRLearner(BaseLearner):
             treatment (np.array): a treatment vector (numpy)
             y (np.array): an outcome vector (numpy)
             p (dict, optional): a dict of {treatment group: propensity scores (numpy)}
-            size (int, optional): number of samples to draw with replacement
+            size (int, optional): draws with replacement. None uses the number of rows in X.
             rng (np.random.Generator, optional): random number generator for
                 deterministic resampling
             seed (int, optional): random seed for cross-fitting within the
@@ -288,10 +305,7 @@ class BaseDRLearner(BaseLearner):
             (numpy.ndarray): Predictions of treatment effects on the full X
                 from a model trained on the resampled subset.
         """
-        if rng is not None:
-            idxs = rng.choice(np.arange(0, n_rows(X)), size=size)
-        else:
-            idxs = np.random.choice(np.arange(0, n_rows(X)), size=size)
+        idxs = _bootstrap_indices(X, size, rng)
         X_b = filter_index(X, idxs)
 
         if p is not None:
@@ -361,7 +375,7 @@ class BaseDRLearner(BaseLearner):
         p=None,
         return_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         return_components=False,
         verbose=True,
         seed=None,
@@ -377,7 +391,8 @@ class BaseDRLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (str): whether to output progress logs
             seed (int): random seed for cross-fitting
@@ -461,7 +476,7 @@ class BaseDRLearner(BaseLearner):
         p=None,
         bootstrap_ci=False,
         n_bootstraps=1000,
-        bootstrap_size=10000,
+        bootstrap_size=None,
         seed=None,
         pretrain=False,
     ):
@@ -476,7 +491,8 @@ class BaseDRLearner(BaseLearner):
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
-            bootstrap_size (int): number of samples per bootstrap
+            bootstrap_size (int, optional): draws per bootstrap. None uses the number
+                of rows in X. Intervals are not rescaled for other sizes.
             seed (int): random seed for cross-fitting
             pretrain (bool): whether a model has been fit, default False.
         Returns:
@@ -550,7 +566,7 @@ class BaseDRLearner(BaseLearner):
             yhat_c = yhat_cs[group][mask]
             yhat_t = yhat_ts[group][mask]
             y_filt = y_np[mask]
-            p_filt = p[group][mask]
+            p_filt = np.clip(p[group][mask], *self.p_clip_bounds)
 
             # Influence function of the doubly robust (AIPW) ATE, weighted by
             # the same propensity scores as the DR pseudo-outcomes in fit().
@@ -631,6 +647,7 @@ class BaseDRRegressor(BaseDRLearner):
         treatment_effect_learner=None,
         ate_alpha=0.05,
         control_name=0,
+        p_clip_bounds=(0.02, 0.98),
     ):
         super().__init__(
             learner=learner,
@@ -639,6 +656,7 @@ class BaseDRRegressor(BaseDRLearner):
             treatment_effect_learner=treatment_effect_learner,
             ate_alpha=ate_alpha,
             control_name=control_name,
+            p_clip_bounds=p_clip_bounds,
         )
 
 
@@ -653,6 +671,7 @@ class BaseDRClassifier(BaseDRLearner):
         treatment_effect_learner=None,
         ate_alpha=0.05,
         control_name=0,
+        p_clip_bounds=(0.02, 0.98),
     ):
         super().__init__(
             learner=learner,
@@ -661,6 +680,7 @@ class BaseDRClassifier(BaseDRLearner):
             treatment_effect_learner=treatment_effect_learner,
             ate_alpha=ate_alpha,
             control_name=control_name,
+            p_clip_bounds=p_clip_bounds,
         )
 
     def _predict_outcome(self, model, X):
@@ -728,11 +748,14 @@ class BaseDRClassifier(BaseDRLearner):
 
 
 class XGBDRRegressor(LearnerKwargsMixin, BaseDRRegressor):
-    def __init__(self, ate_alpha=0.05, control_name=0, **kwargs):
+    def __init__(
+        self, ate_alpha=0.05, control_name=0, p_clip_bounds=(0.02, 0.98), **kwargs
+    ):
         """Initialize a DR-learner with two XGBoost models."""
         super().__init__(
             learner=XGBRegressor(**kwargs),
             ate_alpha=ate_alpha,
             control_name=control_name,
+            p_clip_bounds=p_clip_bounds,
         )
         self.learner_kwargs = kwargs

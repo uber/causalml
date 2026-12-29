@@ -75,6 +75,14 @@ def n_rows(X):
     return len(X)
 
 
+def _bootstrap_indices(X, size, rng=None):
+    """Sample row indices with replacement, drawing one per input row by default."""
+    n = n_rows(X)
+    if rng is None:
+        rng = np.random
+    return rng.choice(n, size=n if size is None else size)
+
+
 def filter_mask(obj, mask):
     """Filter rows by a boolean mask.
 

@@ -129,8 +129,8 @@ def get_cumlift(
     For details, see Section 4.1 of Gutierrez and G{\'e}rardy (2016), `Causal Inference
     and Uplift Modeling: A review of the literature`.
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -142,13 +142,13 @@ def get_cumlift(
     Returns:
         (pandas.DataFrame): average uplifts of model estimates in cumulative population
     """
+    use_oracle = (
+        treatment_effect_col in df.columns and df[treatment_effect_col].notnull().all()
+    )
     assert (
         (outcome_col in df.columns and df[outcome_col].notnull().all())
         and (treatment_col in df.columns and df[treatment_col].notnull().all())
-        or (
-            treatment_effect_col in df.columns
-            and df[treatment_effect_col].notnull().all()
-        )
+        or use_oracle
     ), "{outcome_col} and {treatment_col}, or {treatment_effect_col} should be present without null.".format(
         outcome_col=outcome_col,
         treatment_col=treatment_col,
@@ -169,9 +169,7 @@ def get_cumlift(
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
 
-        if treatment_effect_col in sorted_df.columns:
-            # When treatment_effect_col is given, use it to calculate the average treatment effects
-            # of cumulative population.
+        if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
             lift.append(
                 pd.Series(tau, index=sorted_df.index).cumsum() / sorted_df.index
@@ -218,8 +216,8 @@ def get_cumgain(
     For details, see Section 4.1 of Gutierrez and G{\'e}rardy (2016), `Causal Inference
     and Uplift Modeling: A review of the literature`.
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -262,8 +260,8 @@ def get_qini(
     For details, see Radcliffe (2007), `Using Control Group to Target on Predicted Lift:
     Building and Assessing Uplift Models`
 
-    For the former, `treatment_effect_col` should be provided. For the latter, both
-    `outcome_col` and `treatment_col` should be provided.
+    If `treatment_effect_col` is missing or contains nulls, the curve is
+    computed from `outcome_col` and `treatment_col` instead.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -276,13 +274,13 @@ def get_qini(
     Returns:
         (pandas.DataFrame): cumulative gains of model estimates in population
     """
+    use_oracle = (
+        treatment_effect_col in df.columns and df[treatment_effect_col].notnull().all()
+    )
     assert (
         (outcome_col in df.columns and df[outcome_col].notnull().all())
         and (treatment_col in df.columns and df[treatment_col].notnull().all())
-        or (
-            treatment_effect_col in df.columns
-            and df[treatment_effect_col].notnull().all()
-        )
+        or use_oracle
     ), "{outcome_col} and {treatment_col}, or {treatment_effect_col} should be present without null.".format(
         outcome_col=outcome_col,
         treatment_col=treatment_col,
@@ -305,9 +303,7 @@ def get_qini(
         w = sorted_df[treatment_col].values
         sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
 
-        if treatment_effect_col in sorted_df.columns:
-            # When treatment_effect_col is given, use it to calculate the average treatment effects
-            # of cumulative population.
+        if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
             l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
         else:
@@ -339,6 +335,57 @@ def get_qini(
     return qini
 
 
+def _tmle_score_segments(scores, n_segment):
+    """Keep tied scores together when they cross a quantile boundary.
+
+    The ordinary equal-count bins are unchanged if none of their boundaries
+    cuts a tie. Otherwise, replace each such boundary with both ends of the
+    tied block, so it gets a single TMLE estimate and can be interpolated
+    within that block rather than ranked by the input row order.
+
+    Returns the segment labels in ascending score order and, when a tie
+    crosses a boundary, the actual segment sizes in the same order.
+    """
+    segments = pd.qcut(scores.rank(method="first"), n_segment, labels=False)
+    if not scores.duplicated().any() or scores.isna().any():
+        return segments, None
+
+    # The first-rank bins determine only the requested cut *positions* here,
+    # not which tied observations are assigned to those positions.
+    cuts = segments.value_counts().sort_index().cumsum().to_numpy()[:-1]
+    ranks = scores.rank(method="min").to_numpy()
+    _, tie_counts = np.unique(ranks, return_counts=True)
+    tie_boundaries = np.r_[0, tie_counts.cumsum()]
+    right = np.searchsorted(tie_boundaries, cuts)
+    crossing = tie_boundaries[right] != cuts
+    if not crossing.any():
+        return segments, None
+
+    boundaries = np.unique(
+        np.r_[
+            0, len(scores), tie_boundaries[right], tie_boundaries[right[crossing] - 1]
+        ]
+    )
+    labels = np.searchsorted(boundaries[1:], ranks, side="left")
+    return pd.Series(labels, index=scores.index), np.diff(boundaries)
+
+
+def _tmle_segment_curve(estimates, endpoint, weights, sizes, n_segment):
+    """Accumulate the segment estimates from highest to lowest score.
+
+    For tie-aware segments, the x-axis uses their actual population sizes.
+    Interpolate the contributions across a tied block at the original
+    quantile grid; all units with that score have equal priority.
+    """
+    # As for the original curve, the full-population endpoint is the
+    # overall TMLE estimate, not the sum of separately targeted segments.
+    cumulative = np.r_[0.0, np.cumsum(estimates[:0:-1] * weights[:0:-1]), endpoint]
+    if sizes is None:
+        return cumulative
+    population = np.r_[0.0, np.cumsum(sizes[::-1]) / sizes.sum()]
+    return np.interp(np.linspace(0, 1, n_segment + 1), population, cumulative)
+
+
 def get_tmlegain(
     df,
     inference_col,
@@ -352,6 +399,9 @@ def get_tmlegain(
     normalize=False,
 ):
     """Get TMLE based average uplifts of model estimates of segments.
+
+    Equal model scores are kept together across quantile cuts; contributions
+    within a tied block are interpolated without using input row order.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -397,9 +447,7 @@ def get_tmlegain(
     lift_ub = []
 
     for col in model_names:
-        # Create `n_segment` equal segments from sorted model estimates. Rank is used to break ties.
-        # ref: https://stackoverflow.com/a/46979206/3216742
-        segments = pd.qcut(df[col].rank(method="first"), n_segment, labels=False)
+        segments, sizes = _tmle_score_segments(df[col], n_segment)
 
         ate_model, ate_model_lb, ate_model_ub = tmle.estimate_ate(
             X=df[inference_col],
@@ -408,32 +456,24 @@ def get_tmlegain(
             y=df[outcome_col],
             segment=segments,
         )
-        lift_model = [0.0] * (n_segment + 1)
-        lift_model[n_segment] = ate_all[0]
-        for i in range(1, n_segment):
-            lift_model[i] = (
-                ate_model[0][n_segment - i] * (1 / n_segment) + lift_model[i - 1]
-            )
-        lift.append(lift_model)
+        weights = (
+            np.full(n_segment, 1 / n_segment) if sizes is None else sizes / sizes.sum()
+        )
+        lift.append(
+            _tmle_segment_curve(ate_model[0], ate_all[0], weights, sizes, n_segment)
+        )
 
         if ci:
-            lift_lb_model = [0.0] * (n_segment + 1)
-            lift_lb_model[n_segment] = ate_all_lb[0]
-
-            lift_ub_model = [0.0] * (n_segment + 1)
-            lift_ub_model[n_segment] = ate_all_ub[0]
-            for i in range(1, n_segment):
-                lift_lb_model[i] = (
-                    ate_model_lb[0][n_segment - i] * (1 / n_segment)
-                    + lift_lb_model[i - 1]
+            lift_lb.append(
+                _tmle_segment_curve(
+                    ate_model_lb[0], ate_all_lb[0], weights, sizes, n_segment
                 )
-                lift_ub_model[i] = (
-                    ate_model_ub[0][n_segment - i] * (1 / n_segment)
-                    + lift_ub_model[i - 1]
+            )
+            lift_ub.append(
+                _tmle_segment_curve(
+                    ate_model_ub[0], ate_all_ub[0], weights, sizes, n_segment
                 )
-
-            lift_lb.append(lift_lb_model)
-            lift_ub.append(lift_ub_model)
+            )
 
     lift = pd.DataFrame(lift).T
     lift.columns = model_names
@@ -468,6 +508,9 @@ def get_tmleqini(
     normalize=False,
 ):
     """Get TMLE based Qini of model estimates by segments.
+
+    Equal model scores are kept together across quantile cuts; contributions
+    within a tied block are interpolated without using input row order.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -511,11 +554,10 @@ def get_tmleqini(
     qini = []
     qini_lb = []
     qini_ub = []
+    n_treated = df[treatment_col].sum()
 
     for col in model_names:
-        # Create `n_segment` equal segments from sorted model estimates. Rank is used to break ties.
-        # ref: https://stackoverflow.com/a/46979206/3216742
-        segments = pd.qcut(df[col].rank(method="first"), n_segment, labels=False)
+        segments, sizes = _tmle_score_segments(df[col], n_segment)
 
         ate_model, ate_model_lb, ate_model_ub = tmle.estimate_ate(
             X=df[inference_col],
@@ -525,23 +567,35 @@ def get_tmleqini(
             segment=segments,
         )
 
-        qini_model = [0]
-        for i in range(1, n_segment):
-            n_tr = df[segments == (n_segment - i)][treatment_col].sum()
-            qini_model.append(ate_model[0][n_segment - i] * n_tr)
-
-        qini.append(qini_model)
+        n_bins = n_segment if sizes is None else len(sizes)
+        weights = np.array(
+            [df.loc[segments == i, treatment_col].sum() for i in range(n_bins)]
+        )
+        qini.append(
+            _tmle_segment_curve(
+                ate_model[0], ate_all[0] * n_treated, weights, sizes, n_segment
+            )
+        )
 
         if ci:
-            qini_lb_model = [0]
-            qini_ub_model = [0]
-            for i in range(1, n_segment):
-                n_tr = df[segments == (n_segment - i)][treatment_col].sum()
-                qini_lb_model.append(ate_model_lb[0][n_segment - i] * n_tr)
-                qini_ub_model.append(ate_model_ub[0][n_segment - i] * n_tr)
-
-            qini_lb.append(qini_lb_model)
-            qini_ub.append(qini_ub_model)
+            qini_lb.append(
+                _tmle_segment_curve(
+                    ate_model_lb[0],
+                    ate_all_lb[0] * n_treated,
+                    weights,
+                    sizes,
+                    n_segment,
+                )
+            )
+            qini_ub.append(
+                _tmle_segment_curve(
+                    ate_model_ub[0],
+                    ate_all_ub[0] * n_treated,
+                    weights,
+                    sizes,
+                    n_segment,
+                )
+            )
 
     qini = pd.DataFrame(qini).T
     qini.columns = model_names
@@ -554,12 +608,6 @@ def get_tmleqini(
         qini_ub.columns = [x + " UB" for x in model_names]
         qini = pd.concat([qini, qini_lb, qini_ub], axis=1)
 
-    qini = qini.cumsum()
-    n_treated = df[treatment_col].sum()
-    qini.loc[n_segment, model_names] = ate_all[0] * n_treated
-    if ci:
-        qini.loc[n_segment, qini_lb.columns] = ate_all_lb[0] * n_treated
-        qini.loc[n_segment, qini_ub.columns] = ate_all_ub[0] * n_treated
     qini.index = np.linspace(0, 1, n_segment + 1) * df.shape[0]
 
     if normalize:
@@ -1176,10 +1224,11 @@ def _get_numeric_vars(X, threshold=5):
 
 def _get_mean_var(X):
     """Calculate the mean and variance of a variable."""
-    mean = X.mean()
-    var = X.var()
-
-    return [mean, var]
+    X = np.asarray(X, dtype=float)
+    X = X[~np.isnan(X)]
+    if X.size == 0:
+        return [np.nan, np.nan]
+    return [X.mean(), X.var()]
 
 
 def _get_wmean_wvar(X, weight):
@@ -1193,9 +1242,21 @@ def _get_wmean_wvar(X, weight):
     Observational Studies.
     Statistics in Medicine 34 (28): 3661 79. https://doi.org/10.1002/sim.6607.
     """
-    weighted_mean = np.sum(weight * X) / np.sum(weight)
+    X = np.asarray(X, dtype=float)
+    weight = np.asarray(weight, dtype=float)
+    valid = ~np.isnan(X) & ~np.isnan(weight)
+    X = X[valid]
+    weight = weight[valid]
+    w_sum = np.sum(weight)
+    if X.size == 0 or w_sum == 0:
+        return [np.nan, np.nan]
+
+    weighted_mean = np.sum(weight * X) / w_sum
+    denom = np.power(w_sum, 2) - np.sum(np.power(weight, 2))
     weighted_var = (
-        np.sum(weight) / (np.power(np.sum(weight), 2) - np.sum(np.power(weight, 2)))
-    ) * (np.sum(weight * np.power((X - weighted_mean), 2)))
+        (w_sum / denom) * np.sum(weight * np.power(X - weighted_mean, 2))
+        if denom != 0
+        else np.nan
+    )
 
     return [weighted_mean, weighted_var]

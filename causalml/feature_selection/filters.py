@@ -57,6 +57,20 @@ def _estimable_order(x, order):
     return min(order, max(x.nunique() - 1, 0))
 
 
+def _orthogonal_powers(x, order):
+    """Return orthogonal polynomials of a feature, one column for each degree up to ``order``.
+
+    They give the same models as x, x**2 and x**3, so the statistics of the F and LR
+    tests do not change. But the raw powers can differ in size by many orders of
+    magnitude, e.g. for a feature in the thousands, and be almost collinear. The tests
+    in statsmodels then lose some of them.
+    """
+    z = ((x - x.mean()) / x.std()).to_numpy(dtype=float)
+    q, _ = np.linalg.qr(np.vander(z, order + 1, increasing=True))
+    # The columns of q have length 1. Give them the size of a standardized feature.
+    return q[:, 1:] * np.sqrt(len(q))
+
+
 class FilterSelect:
     """A class for feature importance methods."""
 
@@ -102,8 +116,11 @@ class FilterSelect:
             )
 
         Y = data[y_name]
-        X = data[[treatment_indicator, feature_name]]
+        # Powers of small integer types would wrap around, so compute them as floats.
+        X = data[[treatment_indicator, feature_name]].astype(float)
         X = sm.add_constant(X)
+        powers = _orthogonal_powers(X[feature_name], order)
+        X[feature_name] = powers[:, 0]
         X["{}-{}".format(treatment_indicator, feature_name)] = X[
             [treatment_indicator, feature_name]
         ].product(axis=1)
@@ -112,19 +129,19 @@ class FilterSelect:
             pass
         elif order == 2:
             x_tmp_name = "{}_o{}".format(feature_name, order)
-            X[x_tmp_name] = X[[feature_name]] ** order
+            X[x_tmp_name] = powers[:, order - 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)
         elif order == 3:
             x_tmp_name = "{}_o{}".format(feature_name, 2)
-            X[x_tmp_name] = X[[feature_name]] ** 2
+            X[x_tmp_name] = powers[:, 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)
 
             x_tmp_name = "{}_o{}".format(feature_name, order)
-            X[x_tmp_name] = X[[feature_name]] ** order
+            X[x_tmp_name] = powers[:, order - 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)
@@ -242,8 +259,11 @@ class FilterSelect:
         # Restricted model
         x_name_r = ["const", treatment_indicator, feature_name]
         x_name_f = x_name_r.copy()
-        X = data[[treatment_indicator, feature_name]]
+        # Powers of small integer types would wrap around, so compute them as floats.
+        X = data[[treatment_indicator, feature_name]].astype(float)
         X = sm.add_constant(X)
+        powers = _orthogonal_powers(X[feature_name], order)
+        X[feature_name] = powers[:, 0]
 
         X["{}-{}".format(treatment_indicator, feature_name)] = X[
             [treatment_indicator, feature_name]
@@ -252,7 +272,7 @@ class FilterSelect:
 
         if order == 2:
             x_tmp_name = "{}_o{}".format(feature_name, order)
-            X[x_tmp_name] = X[[feature_name]] ** order
+            X[x_tmp_name] = powers[:, order - 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)
@@ -260,14 +280,14 @@ class FilterSelect:
             x_name_f += [x_tmp_name, "{}-{}".format(treatment_indicator, x_tmp_name)]
         elif order == 3:
             x_tmp_name = "{}_o{}".format(feature_name, 2)
-            X[x_tmp_name] = X[[feature_name]] ** 2
+            X[x_tmp_name] = powers[:, 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)
             x_name_r.append(x_tmp_name)
             x_name_f += [x_tmp_name, "{}-{}".format(treatment_indicator, x_tmp_name)]
             x_tmp_name = "{}_o{}".format(feature_name, order)
-            X[x_tmp_name] = X[[feature_name]] ** order
+            X[x_tmp_name] = powers[:, order - 1]
             X["{}-{}".format(treatment_indicator, x_tmp_name)] = X[
                 [treatment_indicator, x_tmp_name]
             ].product(axis=1)

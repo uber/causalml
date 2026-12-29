@@ -1,3 +1,7 @@
+from functools import partial
+import logging
+from operator import add
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -89,6 +93,25 @@ def test_load_data_returns_ndarray_with_categorical_features(generate_categorica
     assert isinstance(features, np.ndarray) and not isinstance(features, np.matrix)
 
 
+def _add_ten(x):
+    return x + 10
+
+
+@pytest.mark.parametrize(
+    "transformation, name", [(_add_ten, "_add_ten"), (partial(add, 10), "partial")]
+)
+def test_load_data_logs_transformation_name(caplog, transformation, name):
+    # functools.partial objects and other callable instances have no __name__.
+    df = pd.DataFrame({"x": [1, 2]})
+
+    with caplog.at_level(logging.INFO, logger="causalml"):
+        features = load_data(df, ["x"], {"x": transformation})
+
+    np.testing.assert_array_equal(features, [[11], [12]])
+    assert "Applying {} to x".format(name) in caplog.messages
+    assert df["x"].tolist() == [1, 2]
+
+
 def test_LabelEncoder(generate_categorical_data):
     df = generate_categorical_data()
     cat_cols = [col for col in df.columns if not pd.api.types.is_numeric_dtype(df[col])]
@@ -119,12 +142,21 @@ def test_OneHotEncoder(generate_categorical_data):
 
 
 @pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
-def test_encoders_category_dtype_with_missing_values(encoder_class):
-    values = ["a", "a", "b", None, "a", "b", None]
-    df_str = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
-    df_cat = pd.DataFrame({"cat": pd.Series(values, dtype="category")})
+@pytest.mark.parametrize(
+    "dtype, values",
+    [
+        ("category", ["a", "a", "b", None, "a", "b", None]),
+        ("boolean", [True, True, False, None, True, False, None]),
+        ("Int8", [-1, -1, 2, None, -1, 2, None]),
+        ("UInt8", [0, 0, 255, None, 0, 255, None]),
+    ],
+)
+def test_encoders_with_missing_values(encoder_class, dtype, values):
+    df_obj = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
+    df_cat = pd.DataFrame({"cat": pd.Series(values, dtype=dtype)})
+    original = df_cat.copy()
 
-    expected = encoder_class(min_obs=2).fit_transform(df_str)
+    expected = encoder_class(min_obs=2).fit_transform(df_obj)
     result = encoder_class(min_obs=2).fit_transform(df_cat)
 
     if encoder_class is OneHotEncoder:
@@ -138,6 +170,48 @@ def test_encoders_category_dtype_with_missing_values(encoder_class):
     out = encoder.transform(df_cat)
     out = out.toarray() if encoder_class is OneHotEncoder else out.values
     np.testing.assert_array_equal(out, expected)
+    pd.testing.assert_frame_equal(df_cat, original)
+
+
+def _string_column(values, dtype):
+    if dtype == "arrow":
+        dtype = pd.ArrowDtype(pytest.importorskip("pyarrow").string())
+    return pd.Series(values, dtype=dtype)
+
+
+# pandas 2.0 to 2.2 raise when a "string" column is filled with an integer, and
+# pandas 3.1 warns that it will raise again, so the warning counts as a failure.
+@pytest.mark.filterwarnings("error:.*fill value")
+@pytest.mark.parametrize("dtype", ["string", "arrow"])
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+def test_encoders_string_dtype_with_missing_values(encoder_class, dtype):
+    values = ["a", "a", "b", None, "a", "b", None, "c"]
+    df_obj = pd.DataFrame({"cat": pd.Series(values, dtype=object)})
+    df_str = pd.DataFrame({"cat": _string_column(values, dtype)})
+    df_input = df_str.copy()
+
+    def encode(df):
+        fitted = encoder_class(min_obs=2).fit_transform(df)
+        transformed = encoder_class(min_obs=2).fit(df).transform(df)
+        if encoder_class is OneHotEncoder:
+            return fitted.toarray(), transformed.toarray()
+        return fitted.values, transformed.values
+
+    np.testing.assert_array_equal(encode(df_str), encode(df_obj))
+    pd.testing.assert_frame_equal(df_str, df_input)
+
+
+@pytest.mark.filterwarnings("error:.*fill value")
+@pytest.mark.parametrize("dtype", ["string", "arrow"])
+def test_load_data_string_dtype_with_missing_values(dtype):
+    values = ["a", "a", "b", None, "a", "b", None]
+    num = np.arange(7.0)
+    df_obj = pd.DataFrame({"num": num, "cat": pd.Series(values, dtype=object)})
+    df_str = pd.DataFrame({"num": num, "cat": _string_column(values, dtype)})
+
+    result = load_data(df_str, ["num", "cat"])
+
+    np.testing.assert_array_equal(result, load_data(df_obj, ["num", "cat"]))
 
 
 def test_OneHotEncoder_transform_keeps_fitted_columns():
@@ -155,3 +229,24 @@ def test_OneHotEncoder_transform_keeps_fitted_columns():
     # each row encodes the same whatever data it is transformed with
     X_both = ohe.transform(pd.concat([test, train], ignore_index=True)).toarray()
     np.testing.assert_array_equal(X_test, X_both[: len(test)])
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+@pytest.mark.parametrize("old, new", [(10, 2), (2, 10)])
+def test_OneHotEncoder_set_params_min_obs(method, old, new):
+    df = pd.DataFrame({"cat": ["a"] * 12 + ["b"] * 11 + ["c"] * 4 + ["d"] * 3})
+    expected = OneHotEncoder(min_obs=new).fit_transform(df).toarray()
+
+    ohe = OneHotEncoder(min_obs=old)
+    fitted = ohe.fit_transform(df).toarray()
+    assert fitted.shape != expected.shape
+
+    # a fitted encoder keeps its encoding until it is fitted again
+    ohe.set_params(min_obs=new)
+    np.testing.assert_array_equal(ohe.transform(df).toarray(), fitted)
+
+    if method == "fit":
+        result = ohe.fit(df).transform(df)
+    else:
+        result = ohe.fit_transform(df)
+    np.testing.assert_array_equal(result.toarray(), expected)

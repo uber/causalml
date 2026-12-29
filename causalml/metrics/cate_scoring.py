@@ -7,7 +7,9 @@ from lightgbm import LGBMRegressor
 from scipy import stats
 from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
+from causalml.metrics.rate import _validate_bootstrap_args
 from causalml.propensity import compute_propensity_score, compute_r_residuals
+from causalml.propensity import _validate_clip_bounds
 
 logger = logging.getLogger("causalml")
 
@@ -107,7 +109,8 @@ def compute_dr_pseudo_outcomes(
             in the treatment group
         n_folds (int, optional): number of cross-fitting folds. Default 5.
         p_clip_bounds (tuple, optional): lower and upper bounds for clipping
-            propensity scores before they're used as AIPW weights. The default
+            propensity scores before they're used as AIPW weights. Must satisfy
+            ``0 < lower < upper < 1``. The default
             ``ElasticNetPropensityModel`` clips to ``(1e-3, 1 - 1e-3)`` internally
             for numerical stability of the model itself, but that's too permissive
             once the score is *inverted* here: a handful of near-boundary,
@@ -126,16 +129,17 @@ def compute_dr_pseudo_outcomes(
     Returns:
         (numpy.ndarray): the cross-fitted DR pseudo-outcomes, one per row of ``X``
     """
+    p_clip_bounds = _validate_clip_bounds(p_clip_bounds)
     _control_outcome_learner, _treatment_outcome_learner = _resolve_outcome_learners(
         learner, control_outcome_learner, treatment_outcome_learner
     )
 
-    X = np.asarray(X)
+    X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
     p = np.asarray(p, dtype=float) if p is not None else None
 
-    n = X.shape[0]
+    n = len(X)
     phi = np.empty(n, dtype=float)
 
     if groups is None:
@@ -151,6 +155,7 @@ def compute_dr_pseudo_outcomes(
         )
 
     for train_idx, test_idx in cv.split(X, treatment, groups):
+        X_test = X_rows[test_idx]
         w_train = treatment[train_idx]
         w_test = treatment[test_idx]
         if groups is not None and not (np.any(w_train == 0) and np.any(w_train == 1)):
@@ -159,18 +164,18 @@ def compute_dr_pseudo_outcomes(
             )
 
         mu_c = deepcopy(_control_outcome_learner)
-        mu_c.fit(X[train_idx][w_train == 0], y[train_idx][w_train == 0])
+        mu_c.fit(X_rows[train_idx[w_train == 0]], y[train_idx][w_train == 0])
         mu_t = deepcopy(_treatment_outcome_learner)
-        mu_t.fit(X[train_idx][w_train == 1], y[train_idx][w_train == 1])
+        mu_t.fit(X_rows[train_idx[w_train == 1]], y[train_idx][w_train == 1])
 
-        mu_c_pred = mu_c.predict(X[test_idx])
-        mu_t_pred = mu_t.predict(X[test_idx])
+        mu_c_pred = mu_c.predict(X_test)
+        mu_t_pred = mu_t.predict(X_test)
 
         if p is None:
             p_test, _ = compute_propensity_score(
-                X=X[train_idx],
+                X=X_rows[train_idx],
                 treatment=w_train,
-                X_pred=X[test_idx],
+                X_pred=X_test,
                 treatment_pred=w_test,
             )
         else:
@@ -178,7 +183,7 @@ def compute_dr_pseudo_outcomes(
         # Trim regardless of source (estimated or user-supplied): see the
         # p_clip_bounds docstring above for why this is tighter than the
         # propensity model's own internal clipping.
-        p_test = np.clip(p_test, p_clip_bounds[0], p_clip_bounds[1])
+        p_test = np.clip(p_test, *p_clip_bounds)
 
         y_test = y[test_idx]
         mu_w_pred = np.where(w_test == 1, mu_t_pred, mu_c_pred)
@@ -213,6 +218,12 @@ def _bootstrap_loss_ci(sq_err, score_name, return_ci, n_bootstrap, alpha, random
         If return_ci=False: (pandas.Series): loss for each model column
         If return_ci=True: (pandas.DataFrame): loss, se, and CI bounds per model column
     """
+    # pandas would otherwise score each model on a different subset of rows.
+    if sq_err.isna().any().any():
+        raise ValueError(
+            f"{score_name} has missing squared errors. Check predictions and "
+            "scoring inputs for missing values."
+        )
     model_cols = list(sq_err.columns)
     loss = sq_err.mean(axis=0)
     loss.name = score_name
@@ -220,6 +231,7 @@ def _bootstrap_loss_ci(sq_err, score_name, return_ci, n_bootstrap, alpha, random
     if not return_ci:
         return loss
 
+    _validate_bootstrap_args(n_bootstrap, alpha)
     n = len(sq_err)
     m = n // 2
     rng = np.random.default_rng(random_state)
@@ -349,7 +361,8 @@ def dr_score(
             estimation. Default 5
         p_clip_bounds (tuple, optional): bounds for clipping propensity scores
             used as AIPW weights when pseudo-outcomes are computed internally.
-            See ``compute_dr_pseudo_outcomes()`` for why this is tighter than a
+            Must satisfy ``0 < lower < upper < 1``. See
+            ``compute_dr_pseudo_outcomes()`` for why this is tighter than a
             propensity model's own internal clipping. Ignored if
             ``pseudo_outcome_col`` is provided. Default (0.02, 0.98)
         return_ci (bool, optional): whether to return bootstrap confidence
@@ -383,7 +396,7 @@ def dr_score(
     ]
 
     if have_pseudo_outcome:
-        pseudo_outcome = df[pseudo_outcome_col].to_numpy()
+        pseudo_outcome = df[pseudo_outcome_col].to_numpy(dtype=float, na_value=np.nan)
     else:
         if not (outcome_col in df.columns and treatment_col in df.columns):
             raise ValueError(
@@ -484,11 +497,11 @@ def plug_in_t_score(
         learner, control_outcome_learner, treatment_outcome_learner
     )
 
-    X_arr = np.asarray(X)
+    X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = df[treatment_col].to_numpy()
     y = df[outcome_col].to_numpy(dtype=float)
 
-    n = X_arr.shape[0]
+    n = len(X)
     tau_proxy = np.empty(n, dtype=float)
 
     cv = StratifiedKFold(
@@ -497,17 +510,16 @@ def plug_in_t_score(
         random_state=random_state,
     )
 
-    for train_idx, test_idx in cv.split(X_arr, treatment):
+    for train_idx, test_idx in cv.split(X, treatment):
+        X_test = X_rows[test_idx]
         w_train = treatment[train_idx]
 
         mu_c = deepcopy(_control_outcome_learner)
-        mu_c.fit(X_arr[train_idx][w_train == 0], y[train_idx][w_train == 0])
+        mu_c.fit(X_rows[train_idx[w_train == 0]], y[train_idx][w_train == 0])
         mu_t = deepcopy(_treatment_outcome_learner)
-        mu_t.fit(X_arr[train_idx][w_train == 1], y[train_idx][w_train == 1])
+        mu_t.fit(X_rows[train_idx[w_train == 1]], y[train_idx][w_train == 1])
 
-        tau_proxy[test_idx] = mu_t.predict(X_arr[test_idx]) - mu_c.predict(
-            X_arr[test_idx]
-        )
+        tau_proxy[test_idx] = mu_t.predict(X_test) - mu_c.predict(X_test)
 
     model_cols = [c for c in df.columns if c not in (outcome_col, treatment_col)]
 
@@ -606,8 +618,8 @@ def rlearner_score(
     ]
 
     if have_residuals:
-        y_residual = df[y_residual_col].to_numpy()
-        w_residual = df[w_residual_col].to_numpy()
+        y_residual = df[y_residual_col].to_numpy(dtype=float)
+        w_residual = df[w_residual_col].to_numpy(dtype=float)
     else:
         if not (outcome_col in df.columns and treatment_col in df.columns):
             raise ValueError(
