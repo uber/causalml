@@ -2111,6 +2111,41 @@ def _x_learner_and_data(kind, seed, n=1000, strength=1.5):
     return learner, X, treatment, y, e
 
 
+def _bootstrap_ate(learner, X, treatment, y, p=None):
+    return learner.estimate_ate(
+        X=X,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pretrain=True,
+        bootstrap_ci=True,
+        n_bootstraps=5,
+    )
+
+
+@pytest.mark.parametrize("n_eval", [600, 1000, 1500])
+def test_BaseRLearner_pretrain_bootstrap_uses_propensities_for_evaluation_rows(n_eval):
+    X, treatment, y, _ = _confounded_data(RANDOM_SEED, n=1000)
+    X_eval, treatment_eval, y_eval, _ = _confounded_data(RANDOM_SEED + 1, n=n_eval)
+    learner = BaseRRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    p = learner.propensity_model[1].predict(X_eval)
+    actual = _bootstrap_ate(learner, X_eval, treatment_eval, y_eval)
+    expected = _bootstrap_ate(learner, X_eval, treatment_eval, y_eval, p=p)
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_BaseRLearner_pretrain_bootstrap_keeps_out_of_fold_propensities():
+    X, treatment, y, _ = _confounded_data(RANDOM_SEED, n=1000)
+    learner = BaseRRegressor(learner=LinearRegression(), random_state=RANDOM_SEED)
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    actual = _bootstrap_ate(learner, X, treatment, y)
+    expected = _bootstrap_ate(learner, X, treatment, y, p=learner.propensity)
+    np.testing.assert_allclose(actual, expected)
+
+
 @pytest.mark.parametrize("kind", ["regressor", "classifier"])
 def test_BaseXLearner_pretrain_uses_propensities_for_evaluation_rows(kind):
     learner, X, treatment, y, _ = _x_learner_and_data(kind, RANDOM_SEED)
