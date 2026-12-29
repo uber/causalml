@@ -28,7 +28,7 @@ class CounterfactualUnitSelector:
     defier_payoff : float
         The payoff from targeting a defier
 
-    organic_conversion : float, optional (default=None)
+    organic_conversion : float or array-like, optional (default=None)
         The organic conversion rate in the population without an intervention.
         If None, the organic conversion rate is obtained from tne control group.
 
@@ -233,7 +233,14 @@ class CounterfactualUnitSelector:
         pr_y0w1_x = segment_prob[:, segment_name == "ND"]
 
         if self.organic_conversion is not None:
-            pr_y_x = self.organic_conversion
+            pr_y_x = np.asarray(self.organic_conversion, dtype=float)
+            if pr_y_x.ndim > 0:
+                if pr_y_x.shape not in ((X.shape[0],), (X.shape[0], 1)):
+                    raise ValueError(
+                        f"organic_conversion must be a scalar or have shape "
+                        f"({X.shape[0]},) or ({X.shape[0]}, 1), got {pr_y_x.shape}"
+                    )
+                pr_y_x = pr_y_x.reshape(-1, 1)
 
         else:
             pr_y_x = pr_y1_w0
