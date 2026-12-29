@@ -354,6 +354,32 @@ def test_match_optimizer_raises_clear_error_when_no_candidate_qualifies():
         optimizer.search_best_match(df)
 
 
+def test_match_optimizer_counts_distinct_users_with_replacement():
+    df = pd.DataFrame(
+        {
+            "is_treatment": [1] * 24 + [0, 0],
+            "pihat": [0.2, 0.4] * 13,
+            "user_id": range(26),
+        }
+    )
+    optimizer = MatchOptimizer(
+        user_col="user_id",
+        min_users_per_group=20,
+        max_iter_per_param=1,
+        verbose=False,
+    )
+
+    with pytest.raises(ValueError, match="No matching result exceeded"):
+        optimizer.search_best_match(df)
+
+    optimizer.min_users_per_group = 1
+    matched = optimizer.search_best_match(df)
+
+    controls = matched.loc[matched["is_treatment"] == 0, "user_id"]
+    assert len(controls) == 24
+    assert controls.nunique() == 2
+
+
 def test_match_optimizer_skips_empty_pihat_trial():
     df = pd.DataFrame(
         {
