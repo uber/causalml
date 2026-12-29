@@ -120,3 +120,11 @@ def test_policy_risk_rejects_a_missing_match_for_a_recommended_arm():
     # Only controls are recommended treatment, so the treated mean is unknown.
     with pytest.raises(ValueError, match="both arms"):
         policy_risk([0, 1, 1, 1], [0, 0, 1, 1], [1, -1, -1, -1])
+
+
+@pytest.mark.parametrize("short", ["y", "treatment", "tau_hat"])
+def test_policy_risk_rejects_mismatched_lengths(short):
+    inputs = dict(y=[1, 0], treatment=[1, 0], tau_hat=[1, 1])
+    inputs[short] = inputs[short][:1]
+    with pytest.raises(ValueError, match="same length"):
+        policy_risk(**inputs)
