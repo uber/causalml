@@ -23,8 +23,8 @@ from ..utils import _check_fraction, timeit
 
 logger = logging.getLogger("causalml")
 
-#: Cap on the cost-complexity candidates scored per fold. The path can hold one
-#: alpha per internal node, and scoring is cheap but not free.
+#: Cap on the cost-complexity candidates scored on every fold. Each fold's path can
+#: hold one alpha per internal node, and scoring is cheap but not free.
 MAX_CCP_CANDIDATES = 40
 
 #: ``ccp_alpha`` sentinel selecting the penalty by cross-validation.
@@ -741,9 +741,10 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         """Choose the cost-complexity penalty by cross-validation (Athey-Imbens 2016).
 
         Each fold grows its own tree on the fold's training rows -- with the parent's
-        splitting objective, via ``_train_to_est_ratio_override`` -- and every subtree
-        on that tree's cost-complexity path is scored by :meth:`_honest_objective` on
-        the held-out rows. The penalty with the best average score wins. Pruning
+        splitting objective, via ``_train_to_est_ratio_override``. The candidates are
+        the penalties on the cost-complexity paths of all the fold trees, and each one
+        prunes every fold tree, scored by :meth:`_honest_objective` on that fold's
+        held-out rows. The penalty with the best average score wins. Pruning
         reuses the already-grown fold tree rather than refitting per candidate, so the
         cost is ``cv_folds`` fits, not ``cv_folds x n_alphas``.
 
@@ -758,7 +759,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         except ValueError:
             return 0.0
 
-        totals, counts = {}, {}
+        fold_trees, paths = [], []
         for train_idx, test_idx in folds:
             fold_tree = self._make_fold_tree()
             try:
@@ -775,31 +776,37 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             except (ValueError, IndexError):
                 continue
 
-            alphas = np.unique(ccp_pruning_path(fold_tree.tree_)["ccp_alphas"])
-            alphas = alphas[alphas >= 0.0]
-            if alphas.size > MAX_CCP_CANDIDATES:
-                keep = np.linspace(0, alphas.size - 1, MAX_CCP_CANDIDATES).astype(int)
-                alphas = alphas[keep]
+            fold_trees.append((fold_tree, test_idx))
+            paths.append(ccp_pruning_path(fold_tree.tree_)["ccp_alphas"])
 
-            for alpha in alphas:
+        if not fold_trees:
+            return 0.0
+
+        # The folds' trees almost never share a penalty, so the candidates are pooled
+        # and each one is scored on every fold. Averaging only the folds whose own
+        # path holds a penalty would leave one score per candidate.
+        alphas = np.unique(np.concatenate(paths))
+        alphas = alphas[alphas >= 0.0]
+        if alphas.size > MAX_CCP_CANDIDATES:
+            keep = np.linspace(0, alphas.size - 1, MAX_CCP_CANDIDATES).astype(int)
+            alphas = alphas[keep]
+
+        scores = np.zeros((len(fold_trees), alphas.size), dtype=np.float64)
+        for i, (fold_tree, test_idx) in enumerate(fold_trees):
+            X_test, y_test = X[test_idx], y[test_idx]
+            for j, alpha in enumerate(alphas):
                 pruned = Tree(
                     fold_tree.n_features_in_,
                     np.array([1] * fold_tree.n_outputs_, dtype=np.intp),
                     fold_tree.n_outputs_,
                 )
                 _build_pruned_tree_ccp(pruned, fold_tree.tree_, float(alpha))
-                score = self._honest_objective(pruned, X[test_idx], y[test_idx])
-                key = float(alpha)
-                totals[key] = totals.get(key, 0.0) + score
-                counts[key] = counts.get(key, 0) + 1
+                scores[i, j] = self._honest_objective(pruned, X_test, y_test)
 
-        if not totals:
-            return 0.0
-        # Average over the folds that offered each candidate, then break ties toward
-        # the larger penalty: among equally-scoring trees the paper prefers the
-        # smaller one.
-        best = max(sorted(totals), key=lambda a: totals[a] / counts[a])
-        return float(best)
+        # Break ties toward the larger penalty: among equally-scoring trees the paper
+        # prefers the smaller one.
+        mean_scores = scores.mean(axis=0)
+        return float(alphas[mean_scores == mean_scores.max()][-1])
 
     def _make_fold_tree(self) -> "CausalTreeRegressor":
         """An adaptive clone used to grow one cross-validation fold.
