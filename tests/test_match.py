@@ -684,6 +684,35 @@ def test_zero_caliper_rejects_near_match_with_replacement():
     assert matcher.matched_indexes_.empty
 
 
+@pytest.mark.parametrize("treatment_to_control", [True, False])
+@pytest.mark.parametrize(
+    "scores",
+    [
+        np.array([0, 1e-9, 0, 1], dtype=np.float32),
+        np.array([2**60 + 1, 2**60, 2**60 + 1, 0], dtype=np.uint64),
+    ],
+)
+def test_zero_caliper_compares_unscaled_scores(scores, treatment_to_control):
+    # Scaling rounds the first two scores to the same float.
+    w = np.array([1, 0, 0, 0]) if treatment_to_control else np.array([0, 1, 1, 1])
+    df = pd.DataFrame({"w": w, "score": scores})
+    matcher = NearestNeighborMatch(
+        replace=True, caliper=0, ratio=2, treatment_to_control=treatment_to_control
+    )
+
+    assert matcher.match(df, "w", ["score"]).index.tolist() == [0, 2]
+    assert matcher.matched_indexes_.values.tolist() == [[0, 2]]
+
+
+def test_zero_caliper_rejects_missing_scores_with_replacement():
+    # Two missing scores are not an exact match.
+    df = pd.DataFrame({"w": [1, 0, 0], "score": [np.nan, np.nan, 0.5]})
+    matcher = NearestNeighborMatch(replace=True, caliper=0)
+
+    with pytest.raises(ValueError, match="NaN"):
+        matcher.match(df, "w", ["score"])
+
+
 @pytest.mark.parametrize("replace", [False, True])
 def test_match_by_group_skips_groups_with_one_arm(replace):
     df = pd.DataFrame(
