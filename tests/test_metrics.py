@@ -159,6 +159,22 @@ def test_gini_constant_target_scores_zero():
     assert isclose(gini(np.full(4, -2.0), p), 0.0)
 
 
+@pytest.mark.parametrize(
+    "y_shape, p_shape", [((3,), (3, 1)), ((3, 1), (3,)), ((3, 1), (3, 1))]
+)
+def test_gini_accepts_single_columns(y_shape, p_shape):
+    y = np.array([1, 2, 3]).reshape(y_shape)
+    p = np.array([1, 3, 2]).reshape(p_shape)
+    assert isclose(gini(y, p), 0.5)
+
+
+def test_gini_rejects_multiple_columns_and_mismatched_lengths():
+    with pytest.raises(ValueError):
+        gini(np.ones((3, 2)), np.ones((3, 2)))
+    with pytest.raises(ValueError):
+        gini(np.ones(3), np.ones((2, 1)))
+
+
 def test_gini_ranks_boolean_predictions():
     y = np.array([0, 1, 0, 1])
     p = np.array([0.1, 0.9, 0.2, 0.8]) > 0.5
