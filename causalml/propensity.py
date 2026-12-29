@@ -348,8 +348,9 @@ def compute_r_residuals(
             compute_propensity_score(). Ignored if `p` is given.
             Defaults to ElasticNetPropensityModel
         p (numpy.ndarray or pandas.Series, optional): pre-computed propensity
-            scores, of shape (n,) or (n, 1) with one score per row of X. If
-            given, propensity is not re-estimated in-fold
+            scores of shape (n,), with one score per row of X. If given,
+            propensity is not re-estimated in-fold. Ignored when
+            compute_w_residual=False.
         method (str, optional): "predict" or "predict_proba" (for classifier
             outcome learners, e.g. BaseRClassifier). Only the positive-class
             column is used for "predict_proba". Default "predict"
@@ -373,8 +374,8 @@ def compute_r_residuals(
               compute_w_residual=False
 
     Raises:
-        ValueError: if `p` is given with a shape other than (n,) or (n, 1),
-            unless compute_w_residual=False, in which case `p` is unused
+        ValueError: if compute_w_residual=True and `p` is given with a
+            shape other than (n,).
     """
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
@@ -388,10 +389,11 @@ def compute_r_residuals(
     if compute_w_residual and p is not None:
         p = np.asarray(p, dtype=float)
         n = len(treatment)
-        if p.shape not in ((n,), (n, 1)):
-            raise ValueError(
-                f"p must have shape ({n},) or ({n}, 1), but had shape {p.shape}"
-            )
+        if p.shape != (n,):
+            message = f"p must have shape ({n},), but had shape {p.shape}."
+            if p.shape == (n, 1):
+                message += " Pass p.ravel() instead."
+            raise ValueError(message)
         # Match treatment, so that treatment - p does not broadcast to (n, n).
         p = p.reshape(treatment.shape)
 

@@ -669,7 +669,7 @@ def test_compute_r_residuals_skips_propensity_when_w_residual_not_needed(
     "shape, valid",
     [
         ((6,), True),
-        ((6, 1), True),
+        ((6, 1), False),
         ((), False),
         ((1,), False),
         ((5,), False),
