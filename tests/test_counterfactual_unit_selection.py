@@ -242,3 +242,56 @@ def test_counterfactual_unit_selection_bounds_with_zero_sigma():
 
     assert payoff.shape[0] == data.shape[0]
     assert np.isfinite(payoff).all()
+
+
+def test_counterfactual_unit_selection_array_organic_conversion():
+    data = _make_unbalanced_unit_selection_data()
+    subset = data.iloc[:4]
+    rates = np.array([0.05, 0.25, 0.65, 0.95])
+    common_kwargs = {
+        "learner": LogisticRegression(tol=1e-12),
+        "nevertaker_payoff": 0,
+        "alwaystaker_payoff": -2.5,
+        "complier_payoff": 17.5,
+    }
+
+    for defier_payoff in (-25, -15):
+        expected = []
+        for i, rate in enumerate(rates):
+            cus = CounterfactualUnitSelector(
+                defier_payoff=defier_payoff,
+                organic_conversion=rate,
+                **common_kwargs,
+            )
+            cus.fit(data=data, treatment="treatment", outcome="outcome")
+            expected.append(
+                cus.predict(
+                    data=subset.iloc[[i]], treatment="treatment", outcome="outcome"
+                )[0]
+            )
+        expected = np.array(expected)
+
+        for organic_conversion in (
+            rates,
+            pd.Series(rates, index=[10, 20, 30, 40]),
+            rates.reshape(-1, 1),
+        ):
+            cus = CounterfactualUnitSelector(
+                defier_payoff=defier_payoff,
+                organic_conversion=organic_conversion,
+                **common_kwargs,
+            )
+            cus.fit(data=data, treatment="treatment", outcome="outcome")
+            pred = cus.predict(data=subset, treatment="treatment", outcome="outcome")
+            assert pred.shape == (len(subset),)
+            np.testing.assert_allclose(pred, expected, atol=1e-12)
+
+    for bad_rates in (np.array([0.1, 0.2]), rates.reshape(1, -1)):
+        cus = CounterfactualUnitSelector(
+            defier_payoff=-25,
+            organic_conversion=bad_rates,
+            **common_kwargs,
+        )
+        cus.fit(data=data, treatment="treatment", outcome="outcome")
+        with pytest.raises(ValueError, match="organic_conversion"):
+            cus.predict(data=subset, treatment="treatment", outcome="outcome")
