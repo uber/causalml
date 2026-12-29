@@ -271,7 +271,9 @@ def load_data(data, features, transformations={}):
     df[bool_cols] = df[bool_cols].astype(int)
 
     for col, transformation in transformations.items():
-        logger.info("Applying {} to {}".format(transformation.__name__, col))
+        # Callables such as functools.partial objects have no __name__.
+        name = getattr(transformation, "__name__", type(transformation).__name__)
+        logger.info("Applying {} to {}".format(name, col))
         df[col] = df[col].apply(transformation)
 
     cat_cols = [col for col in features if not pd.api.types.is_numeric_dtype(df[col])]
