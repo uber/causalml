@@ -23,7 +23,7 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
         observational data are empty; if an experimental treatment arm
         required for the requested probability type is empty; or if the
         observational conditioning cell required for ``PN`` or ``PS`` is
-        empty.
+        empty, or if a required treatment or outcome is missing.
 
     Notes
     -----
@@ -47,12 +47,20 @@ def get_pns_bounds(data_exp, data_obs, T, Y, type="PNS"):
     if data_obs.empty:
         raise ValueError(f"data_obs must be non-empty for type {type!r}")
 
+    if data_obs[[T, Y]].isna().any().any() or data_exp[T].isna().any():
+        raise ValueError("Treatment and observational outcome must not be missing")
+
     required_treatment_values = {"PNS": (1, 0), "PN": (0,), "PS": (1,)}[type]
     for treatment_value in required_treatment_values:
         if not (data_exp[T] == treatment_value).any():
             raise ValueError(
                 f"experimental treatment arm {T}={treatment_value} is empty "
                 f"for type {type!r}"
+            )
+
+        if data_exp.loc[data_exp[T] == treatment_value, Y].isna().any():
+            raise ValueError(
+                f"Experimental arm {T}={treatment_value} has missing outcomes"
             )
 
     # Probabilities calculated from observational data

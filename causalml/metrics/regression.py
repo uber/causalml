@@ -20,7 +20,8 @@ def ape(y, p):
         e (float): APE
     """
 
-    assert np.abs(y) > EPS
+    # Taking abs in a signed integer dtype overflows at its minimum.
+    assert np.abs(y, dtype=float) > EPS
     return np.abs(1 - p / y)
 
 

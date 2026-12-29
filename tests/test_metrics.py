@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from numpy import isclose
 from causalml.metrics.classification import logloss
-from causalml.metrics.regression import gini, mape, smape
+from causalml.metrics.regression import ape, gini, mape, smape
 from causalml.metrics.visualize import qini_score
 
 
@@ -198,3 +198,9 @@ def test_gini_ranks_integer_predictions(p):
     y = np.array([0, 1])
     assert isclose(gini(y, p), 1.0)
     assert isclose(gini(y, p[::-1]), -1.0)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64])
+def test_ape_signed_minimum(dtype):
+    target = dtype(np.iinfo(dtype).min)
+    assert ape(target, int(target) // 2) == pytest.approx(0.5)

@@ -101,13 +101,15 @@ def policy_risk(y, treatment, tau_hat, control_name=0):
         float, one minus the value of the policy
 
     Raises:
-        ValueError: if an arm the policy recommends has no matching observations
+        ValueError: if input lengths differ or a recommended arm has no matching observations
     """
     y, treatment, tau_hat = (
         np.asarray(y).ravel(),
         np.asarray(treatment).ravel(),
         np.asarray(tau_hat).ravel(),
     )
+    if not (len(y) == len(treatment) == len(tau_hat)):
+        raise ValueError("y, treatment and tau_hat must have the same length")
     treat = tau_hat > 0
     is_control = treatment == control_name
 

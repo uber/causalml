@@ -48,7 +48,11 @@ from causalml.inference.meta import BaseDRRegressor
 from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
-from causalml.inference.meta.utils import concat_treatment_col, prepend_column
+from causalml.inference.meta.utils import (
+    concat_treatment_col,
+    predict_positive_proba,
+    prepend_column,
+)
 from causalml.propensity import ElasticNetPropensityModel
 from causalml.metrics import ape, auuc_score
 
@@ -1244,14 +1248,14 @@ def test_BaseRClassifier(generate_classification_data):
 
 
 def test_BaseRClassifier_with_sample_weights(generate_classification_data):
-    np.random.seed(RANDOM_SEED)
+    rng = np.random.default_rng(RANDOM_SEED)
 
     df, x_names = generate_classification_data()
 
     df["treatment_group_key"] = np.where(
         df["treatment_group_key"] == CONTROL_NAME, 0, 1
     )
-    df["sample_weights"] = np.random.randint(low=1, high=3, size=df.shape[0])
+    df["sample_weights"] = rng.integers(low=1, high=3, size=df.shape[0])
 
     propensity_model = LogisticRegression()
     propensity_model.fit(X=df[x_names].values, y=df["treatment_group_key"].values)
@@ -1260,7 +1264,9 @@ def test_BaseRClassifier_with_sample_weights(generate_classification_data):
     df_train, df_test = train_test_split(df, test_size=0.2, random_state=RANDOM_SEED)
 
     uplift_model = BaseRClassifier(
-        outcome_learner=XGBClassifier(), effect_learner=XGBRegressor()
+        outcome_learner=XGBClassifier(),
+        effect_learner=XGBRegressor(),
+        random_state=RANDOM_SEED,
     )
 
     uplift_model.fit(
@@ -2402,6 +2408,94 @@ def test_BaseDRClassifier_fits_effect_on_outcome_probabilities():
     ).fit_predict(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
 
     np.testing.assert_allclose(te, expected)
+
+
+@pytest.mark.parametrize(
+    "meta_learner", [BaseTClassifier, BaseXClassifier, BaseDRClassifier]
+)
+@pytest.mark.parametrize(
+    "outcome_learner",
+    [
+        DecisionTreeClassifier(max_depth=2, random_state=0),
+        LGBMClassifier(n_estimators=10, verbosity=-1, n_jobs=2, random_state=0),
+    ],
+    ids=["tree", "lightgbm"],
+)
+@pytest.mark.parametrize("arm", [0, 1], ids=["control", "treated"])
+@pytest.mark.parametrize("outcome", [0, 1])
+def test_classifier_single_outcome_arm(meta_learner, outcome_learner, arm, outcome):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(600, 2))
+    treatment = rng.permutation(np.repeat([0, 1], 300))
+    y = rng.binomial(1, 0.3, size=len(X))
+    constant = treatment == arm
+    y[constant] = outcome
+    p = np.full(len(X), 0.5)
+
+    if meta_learner is BaseTClassifier:
+        learner = meta_learner(learner=outcome_learner)
+    elif meta_learner is BaseXClassifier:
+        learner = meta_learner(
+            outcome_learner=outcome_learner, effect_learner=LinearRegression()
+        )
+    else:
+        learner = meta_learner(
+            learner=outcome_learner, treatment_effect_learner=LinearRegression()
+        )
+
+    fit_kwargs = {"seed": 0} if meta_learner is BaseDRClassifier else {}
+    learner.fit(X, treatment=treatment, y=y, p=p, **fit_kwargs)
+    if meta_learner is BaseDRClassifier:
+        effects, control_proba, treated_proba = learner.predict(
+            X, p=p, return_components=True
+        )
+        np.testing.assert_array_equal((control_proba, treated_proba)[arm][1], outcome)
+    else:
+        effects = learner.predict(X, p=p)
+    effects = effects[:, 0]
+
+    if meta_learner is BaseTClassifier:
+        mixed_model = clone(outcome_learner).fit(X[~constant], y[~constant])
+        mixed_proba = mixed_model.predict_proba(X)[:, 1]
+        expected = (2 * arm - 1) * (outcome - mixed_proba)
+        np.testing.assert_allclose(effects, expected)
+    else:
+        expected = y[treatment == 1].mean() - y[treatment == 0].mean()
+        assert effects.mean() == pytest.approx(expected, abs=0.05)
+
+
+def test_BaseXClassifier_logs_probabilities_of_single_outcome_arm(monkeypatch):
+    logged = {}
+    monkeypatch.setattr(
+        "causalml.inference.meta.xlearner.classification_metrics",
+        lambda y, p, w: logged.update(p=p, w=w),
+    )
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, 2))
+    treatment = np.tile([0, 1], 100)
+    y = np.where(treatment == 1, 1, rng.binomial(1, 0.3, size=200))
+    p = np.full(200, 0.5)
+
+    learner = BaseXClassifier(
+        outcome_learner=DecisionTreeClassifier(max_depth=2, random_state=0),
+        effect_learner=LinearRegression(),
+    )
+    learner.fit(X, treatment=treatment, y=y, p=p)
+    learner.predict(X, treatment=treatment, y=y, p=p)
+
+    expected = learner.model_mu_c.predict_proba(X)[:, 1]
+    np.testing.assert_allclose(logged["p"], np.where(logged["w"], 1.0, expected))
+
+
+def test_predict_positive_proba_without_classes():
+    class CustomClassifier:
+        def predict_proba(self, X):
+            return X
+
+    proba = np.array([[0.75, 0.25], [0.25, 0.75]])
+    np.testing.assert_array_equal(
+        predict_positive_proba(CustomClassifier(), proba), proba[:, 1]
+    )
 
 
 def test_BaseTLearner_predict_return_ci(generate_regression_data):

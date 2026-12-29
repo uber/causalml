@@ -24,6 +24,7 @@ from causalml.inference.meta.utils import (
     filter_mask,
     filter_index,
     n_rows,
+    predict_positive_proba,
     to_numpy,
 )
 from causalml.metrics import regression_metrics, classification_metrics
@@ -753,7 +754,7 @@ class BaseDRClassifier(BaseDRLearner):
         )
 
     def _predict_outcome(self, model, X):
-        return model.predict_proba(X)[:, 1]
+        return predict_positive_proba(model, X)
 
     def predict(
         self, X, treatment=None, y=None, p=None, return_components=False, verbose=True
@@ -784,7 +785,7 @@ class BaseDRClassifier(BaseDRLearner):
         yhat_ts = {}
 
         yhat_c = np.r_[
-            [model.predict_proba(X)[:, 1] for model in self.models_mu_c]
+            [predict_positive_proba(model, X) for model in self.models_mu_c]
         ].mean(axis=0)
         yhat_cs = {group: yhat_c for group in self.t_groups}
 
@@ -793,7 +794,7 @@ class BaseDRClassifier(BaseDRLearner):
             _te = np.r_[[model.predict(X) for model in models_tau]].mean(axis=0)
             te[:, i] = np.ravel(_te)
             yhat_ts[group] = np.r_[
-                [model.predict_proba(X)[:, 1] for model in self.models_mu_t[group]]
+                [predict_positive_proba(model, X) for model in self.models_mu_t[group]]
             ].mean(axis=0)
 
             if (y is not None) and (treatment is not None) and verbose:
