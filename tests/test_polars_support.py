@@ -364,6 +364,54 @@ class TestDRLearnerPolars:
         te = self._fit_predict(*synthetic_data_polars)
         assert isinstance(te, np.ndarray)
 
+    def test_polars_propensity_matches_numpy(
+        self, synthetic_data_numpy, synthetic_data_polars
+    ):
+        """Propensity scores given as a pl.Series are used like a NumPy array."""
+        X_np, t_np, y_np = synthetic_data_numpy
+        X_pl, t_pl, y_pl = synthetic_data_polars
+        p_np = np.random.default_rng(RANDOM_SEED).uniform(0.3, 0.7, size=N)
+        p_pl = pl.Series("p", p_np)
+
+        self.learner.fit(X=X_np, treatment=t_np, y=y_np, p=p_np, seed=RANDOM_SEED)
+        te_np = self.learner.predict(X_np)
+        learner = BaseDRRegressor(learner=LinearRegression())
+        learner.fit(X=X_pl, treatment=t_pl, y=y_pl, p=p_pl, seed=RANDOM_SEED)
+        _assert_te_close(te_np, learner.predict(X_pl))
+
+        ate_np = self.learner.estimate_ate(
+            X=X_np, treatment=t_np, y=y_np, p=p_np, seed=RANDOM_SEED
+        )
+        ate_pl = learner.estimate_ate(
+            X=X_pl, treatment=t_pl, y=y_pl, p=p_pl, seed=RANDOM_SEED
+        )
+        np.testing.assert_allclose(ate_np, ate_pl, atol=1e-5)
+
+    def test_polars_propensity_multiple_treatments_raises(self, synthetic_data_polars):
+        """A single pl.Series of propensity scores cannot cover several groups."""
+        X, _, y = synthetic_data_polars
+        treatment = pl.Series("treatment", np.arange(N) % 3)
+        p = pl.Series("p", np.full(N, 0.5))
+        with pytest.raises(AssertionError, match="only 1 unique non-control group"):
+            self.learner.fit(X=X, treatment=treatment, y=y, p=p)
+
+    def test_bootstrap_ci_polars_propensity(self, synthetic_data_polars):
+        """fit_predict(return_ci=True) resamples a pl.Series of propensity scores."""
+        X, treatment, y = synthetic_data_polars
+        p = pl.Series("p", np.full(N, 0.5))
+        te, te_lower, te_upper = self.learner.fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            p=p,
+            return_ci=True,
+            n_bootstraps=3,
+            bootstrap_size=N,
+            seed=RANDOM_SEED,
+        )
+        assert te.shape == te_lower.shape == te_upper.shape == (N, 1)
+        assert np.all(te_lower <= te_upper)
+
 
 # Edge cases
 

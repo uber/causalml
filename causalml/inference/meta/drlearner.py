@@ -2,7 +2,6 @@ from copy import deepcopy
 import hashlib
 import logging
 import numpy as np
-import pandas as pd
 from scipy.stats import norm
 from sklearn.model_selection import KFold
 from tqdm import tqdm
@@ -115,6 +114,8 @@ class BaseDRLearner(BaseLearner):
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
+        if p is not None:
+            p = self._format_p(p, self.t_groups)
 
         # Resolve base models from stored constructor args (scikit-learn convention).
         _control_outcome_learner = (
@@ -208,12 +209,7 @@ class BaseDRLearner(BaseLearner):
                     )
                     self.propensity[group][tau_idx] = cur_p[group]
             else:
-                cur_p = dict()
-                if isinstance(p, (np.ndarray, pd.Series)):
-                    cur_p = {self.t_groups[0]: to_numpy(p)[tau_idx]}
-                else:
-                    cur_p = {g: to_numpy(prop)[tau_idx] for g, prop in p.items()}
-                check_p_conditions(cur_p, self.t_groups)
+                cur_p = {g: prop[tau_idx] for g, prop in p.items()}
 
             logger.info("Generate outcome regressions")
             self.models_mu_c[ifold].fit(
@@ -390,11 +386,7 @@ class BaseDRLearner(BaseLearner):
         if p is None:
             p = self.propensity
 
-        check_p_conditions(p, self.t_groups)
-        if isinstance(p, (np.ndarray, pd.Series)):
-            p = {self.t_groups[0]: to_numpy(p)}
-        elif isinstance(p, dict):
-            p = {k: to_numpy(v) for k, v in p.items()}
+        p = self._format_p(p, self.t_groups)
 
         te = self.predict(
             X, treatment=treatment, y=y, return_components=return_components
