@@ -9,6 +9,7 @@ from causalml.inference.tree import CausalTreeRegressor
 from causalml.inference.tree.utils import (
     cat_continuous,
     cat_group,
+    cat_transform,
     cv_fold_index,
     timeit,
 )
@@ -124,3 +125,29 @@ def test_cat_group_returns_values_when_within_n_group():
     dfx = pd.DataFrame({"x": ["a", "b", "a", "c"]})
 
     assert list(cat_group(dfx, "x", n_group=3)) == ["a", "b", "a", "c"]
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        [0, 1, 2, 3],
+        # the rows left after filtering or a train/test split
+        [10, 11, 12, 13],
+        [3, 2, 1, 0],
+        # repeated labels, e.g. after concatenating two frames
+        [7, 7, 8, 8],
+    ],
+)
+def test_cat_transform_keeps_dummies_on_their_own_rows(index):
+    df = pd.DataFrame(
+        {"channel": ["web", "app", "web", "app"], "y": [1, 0, 1, 1]}, index=index
+    )
+
+    encoded, features = cat_transform(df, "channel", ["channel"])
+
+    assert features == ["channel_app", "channel_web"]
+    assert encoded.index.tolist() == index
+    assert encoded["channel"].tolist() == ["web", "app", "web", "app"]
+    assert encoded["y"].tolist() == [1, 0, 1, 1]
+    assert encoded["channel_app"].astype(int).tolist() == [0, 1, 0, 1]
+    assert encoded["channel_web"].astype(int).tolist() == [1, 0, 1, 0]

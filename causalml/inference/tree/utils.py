@@ -97,7 +97,9 @@ def cat_transform(dfx, kpix, kpi1):
     kpi1 : list
         The updated feature names containing the new dummy feature names.
     """
-    df_dummy = pd.get_dummies(dfx[kpix].values)
+    # Encode the column itself, not its values: the dummies then keep the index
+    # of dfx, so the concat below lines them up with their own rows.
+    df_dummy = pd.get_dummies(dfx[kpix])
     new_col_names = ["%s_%s" % (kpix, x) for x in df_dummy.columns]
     df_dummy.columns = new_col_names
     dfx = pd.concat([dfx, df_dummy], axis=1)
