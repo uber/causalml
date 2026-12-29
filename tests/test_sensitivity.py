@@ -622,6 +622,39 @@ def test_msm_cross_fits_small_groups_by_position():
         )
 
 
+@pytest.mark.parametrize(
+    "dtype, largest",
+    [("float16", 1 - 2**-11), ("float32", 1 - 2**-24), ("Float32", 1 - 2**-24)],
+)
+def test_msm_bounds_match_float64_for_narrow_floats(dtype, largest):
+    # largest is the largest score below 1 in this dtype. For gamma=4, its upper
+    # bound is so close to 1 that the dtype rounds it to 1.
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2, 3],
+            "w": [0, 1, 1, 0],
+            "y": [1, 3, 4, 2],
+            "p": [0.2, 0.6, 0.4, largest],
+        },
+        index=[5, 3, 7, 1],
+    ).astype({"p": dtype})
+    df_float64 = df.astype({"p": float})
+
+    lower, upper = msm_propensity_bounds(df["p"], 4.0)
+    expected_lower, expected_upper = msm_propensity_bounds(df_float64["p"], 4.0)
+    assert upper.max() < 1
+    pd.testing.assert_series_equal(lower, expected_lower, check_exact=True)
+    pd.testing.assert_series_equal(upper, expected_upper, check_exact=True)
+
+    ate_bounds, expected_ate_bounds = (
+        SensitivityMSM(
+            data, ["x"], "p", "w", "y", BaseTLearner(LinearRegression())
+        ).get_msm_bounds(gamma=[1.0, 4.0])
+        for data in (df, df_float64)
+    )
+    pd.testing.assert_frame_equal(ate_bounds, expected_ate_bounds)
+
+
 def test_SensitivityMSM_unsupported_learner():
     np.random.seed(RANDOM_SEED)
 
