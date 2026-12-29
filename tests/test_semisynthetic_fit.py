@@ -3,9 +3,60 @@ import pandas as pd
 import pytest
 from scipy.special import expit
 
-from causalml.dataset.semiSynthetic import SemiSynthDataGenerator, miu_m
+from causalml.dataset import semiSynthetic
+from causalml.dataset.semiSynthetic import SemiSynthDataGenerator, miu_cv, miu_m
 
 from .const import RANDOM_SEED
+
+
+def _cv_trial(binary=False):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, 2))
+    w = rng.integers(0, 2, len(X))
+    y = X[:, 0] + w + rng.normal(size=len(X))
+    return (y > 0.5).astype(int) if binary else y, w, X
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_miu_cv_shares_splits_across_candidates(binary, monkeypatch):
+    splits = []
+    miu = semiSynthetic.miu
+    y, w, X = _cv_trial(binary)
+
+    def record_split(**kwargs):
+        if kwargs["val_X"] is not None:
+            train = frozenset(kwargs["X"].index)
+            val = frozenset(kwargs["val_X"].index)
+            test = frozenset(range(len(X))) - train - val
+            splits.append((train, val, test))
+        return miu(**kwargs)
+
+    monkeypatch.setattr(semiSynthetic, "miu", record_split)
+    np.random.seed(0)
+    result = miu_cv(
+        y, w, X, real_tau=0.2, B=3, M=1, max_depths=[1, 2], lambdas=[1.0], n_jobs=1
+    )
+    scores = result["params_loss"][["loss", "r_sq"]]
+    pd.testing.assert_series_equal(scores.iloc[0], scores.iloc[1], check_names=False)
+    assert splits[:3] == splits[3:]
+    assert all(len(set(partitions)) == 3 for partitions in zip(*splits[:3]))
+
+
+def test_miu_cv_reproduces_results_across_worker_counts():
+    results = []
+    for n_jobs in (1, 2):
+        np.random.seed(0)
+        result = miu_cv(
+            *_cv_trial(),
+            real_tau=1,
+            B=3,
+            M=2,
+            max_depths=[1, 2],
+            lambdas=[1.0],
+            n_jobs=n_jobs,
+        )
+        results.append(result["params_loss"])
+    pd.testing.assert_frame_equal(*results, check_exact=True)
 
 
 def test_semi_synth_fit_estimates_the_initial_taus():
