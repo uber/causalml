@@ -32,6 +32,34 @@ from causalml.propensity import _validate_clip_bounds, compute_propensity_score
 logger = logging.getLogger("causalml")
 
 
+def _feature_hashes(X):
+    """Hash each feature row independently, ignoring the DataFrame index."""
+    if sparse.issparse(X):
+        # Combine (column, value) pairs within each CSR row without densifying X.
+        X = sparse.csr_matrix(X)
+        entries = pd.DataFrame({"column": X.indices, "value": X.data})
+        hashes = pd.util.hash_pandas_object(entries, index=False).to_numpy()
+        nonempty = np.diff(X.indptr) > 0
+        rows = np.zeros(X.shape[0], dtype=np.uint64)
+        rows[nonempty] = np.add.reduceat(hashes, X.indptr[:-1][nonempty])
+        return rows
+    if not isinstance(X, pd.DataFrame):
+        X = pd.DataFrame(to_numpy(X))
+    return pd.util.hash_pandas_object(X, index=False).to_numpy()
+
+
+def _row_order(X, treatment, y, p):
+    """Identify a permutation of the fitting observations, including duplicates."""
+    rows = pd.DataFrame({"X": _feature_hashes(X), "treatment": treatment, "y": y})
+    keys = pd.util.hash_pandas_object(rows, index=False).to_numpy()
+    # Propensities only break ties between otherwise identical observations.
+    scores = (
+        [to_numpy(p[g]) for g in sorted(p)] if isinstance(p, dict) else [to_numpy(p)]
+    )
+    order = np.lexsort((*scores, keys))
+    return hashlib.sha256(keys[order].tobytes()).digest(), order
+
+
 def _data_fingerprint(X, treatment):
     """Digest of the feature values, treatment and row order of a data set."""
     digest = hashlib.sha256()
@@ -41,9 +69,7 @@ def _data_fingerprint(X, treatment):
             digest.update(np.ascontiguousarray(part).tobytes())
     else:
         # Hash by row so string, categorical and nullable columns work too.
-        if not isinstance(X, pd.DataFrame):
-            X = pd.DataFrame(to_numpy(X))
-        digest.update(pd.util.hash_pandas_object(X, index=False).to_numpy().tobytes())
+        digest.update(_feature_hashes(X).tobytes())
     digest.update("\x1f".join(map(str, treatment)).encode())
     return digest.hexdigest()
 
@@ -264,17 +290,42 @@ class BaseDRLearner(BaseLearner):
                     - mu_c
                 )
                 self.models_tau[group][ifold].fit(X_filt, dr)
+
+        # Keep only the fold number per sorted observation, not the training
+        # data or predictions. This preserves the original seeded KFold split.
+        digest, order = _row_order(
+            X, treatment_np, y_np, self.propensity if p is None else p
+        )
+        folds = np.empty(len(y_np), dtype=np.uint8)
+        for fold, indices in enumerate(split_indices):
+            folds[indices] = fold
+        self._fit_folds = (digest, folds[order])
         return self
 
     def _predict_outcome(self, model, X):
         return model.predict(X)
 
-    def _out_of_fold_outcomes(self, X):
+    def _match_folds(self, X, treatment, y, p):
+        """Return the training fold of each evaluation row, or None for new data."""
+        fit_digest, fit_folds = self._fit_folds
+        if len(y) != len(fit_folds):
+            return None
+        digest, order = _row_order(X, treatment, y, p)
+        if digest != fit_digest:
+            return None
+        folds = np.empty_like(fit_folds)
+        folds[order] = fit_folds
+        return folds
+
+    def _out_of_fold_outcomes(self, X, folds=None):
         """Outcome predictions for the rows fit() saw, each from the fold models
         that fit() used for its pseudo-outcome, which were fit without its fold."""
         n = n_rows(X)
-        cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
-        split_indices = [index for _, index in cv.split(np.zeros(n))]
+        if folds is None:
+            cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
+            split_indices = [index for _, index in cv.split(np.zeros(n))]
+        else:
+            split_indices = [np.flatnonzero(folds == i) for i in range(3)]
         yhat_c = np.zeros(n)
         yhat_ts = {group: np.zeros(n) for group in self.t_groups}
         for ifold in range(3):
@@ -429,6 +480,7 @@ class BaseDRLearner(BaseLearner):
             propensity_global = self.propensity
             propensity_data_global = self._propensity_data
             fit_data_global, cv_seed_global = self._fit_data, self._cv_seed
+            fit_folds_global = self._fit_folds
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
@@ -465,6 +517,7 @@ class BaseDRLearner(BaseLearner):
             self.propensity = propensity_global
             self._propensity_data = propensity_data_global
             self._fit_data, self._cv_seed = fit_data_global, cv_seed_global
+            self._fit_folds = fit_folds_global
 
             return (te, te_lower, te_upper)
 
@@ -501,8 +554,9 @@ class BaseDRLearner(BaseLearner):
             doubly robust influence function over the treated and control rows,
             divided by the square root of their number. On the data ``fit()`` saw,
             the outcome predictions in it are out-of-fold, as in the pseudo-outcomes.
-            It needs propensity scores for the rows of X: ``p``, or the ones
-            ``fit()`` estimated on the same X.
+            Passing the training rows in a different order with ``pretrain=True``
+            preserves their original folds. Supply ``p`` in the new row order.
+            Cached propensity scores are only used in the original order.
         """
         X = collect_if_lazy(X)
 
@@ -521,16 +575,12 @@ class BaseDRLearner(BaseLearner):
 
         treatment_np = to_numpy(treatment)
         y_np = to_numpy(y)
-        data = _data_fingerprint(X, treatment_np)
-
-        # predict() averages all fold models, so each of its outcome predictions
-        # is partly in-sample. On the data fit() saw, use out-of-fold ones.
-        if getattr(self, "_fit_data", None) == data:
-            yhat_c, yhat_ts = self._out_of_fold_outcomes(X)
-            yhat_cs = {group: yhat_c for group in self.t_groups}
-
+        # Cached propensities are positional, even when we can recover the
+        # original outcome folds for a permutation of the training rows.
         if p is None:
-            if getattr(self, "_propensity_data", None) != data:
+            if getattr(self, "_propensity_data", None) != _data_fingerprint(
+                X, treatment_np
+            ):
                 raise ValueError(
                     "No propensity scores for the rows of X. Pass p to "
                     "estimate_ate() when X is not the data the model was fit on, "
@@ -551,6 +601,23 @@ class BaseDRLearner(BaseLearner):
                     "estimate_ate() when X is not the data the model was fit on, "
                     "or when the model was fit with p."
                 )
+
+        # Only training observations need held-out predictions. On unseen data
+        # keep the fold averages from predict().
+        folds = None
+        if not pretrain:
+            training_rows = True
+        elif getattr(self, "_fit_folds", None) is not None:
+            folds = self._match_folds(X, treatment_np, y_np, p)
+            training_rows = folds is not None
+        else:
+            # Models saved before fold tracking only recognize the fitting order.
+            training_rows = getattr(self, "_fit_data", None) == _data_fingerprint(
+                X, treatment_np
+            )
+        if training_rows:
+            yhat_c, yhat_ts = self._out_of_fold_outcomes(X, folds)
+            yhat_cs = {group: yhat_c for group in self.t_groups}
 
         ate = np.zeros(self.t_groups.shape[0])
         ate_lb = np.zeros(self.t_groups.shape[0])
@@ -596,6 +663,7 @@ class BaseDRLearner(BaseLearner):
             propensity_global = self.propensity
             propensity_data_global = self._propensity_data
             fit_data_global, cv_seed_global = self._fit_data, self._cv_seed
+            fit_folds_global = getattr(self, "_fit_folds", None)
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
@@ -633,6 +701,7 @@ class BaseDRLearner(BaseLearner):
             self.propensity = propensity_global
             self._propensity_data = propensity_data_global
             self._fit_data, self._cv_seed = fit_data_global, cv_seed_global
+            self._fit_folds = fit_folds_global
             return ate, ate_lower, ate_upper
 
 

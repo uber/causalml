@@ -1928,6 +1928,13 @@ def test_BaseDRLearner_accepts_X_the_outcome_learner_accepts(kind):
     assert learner._fit_data == _data_fingerprint(X, treatment)
     assert learner._fit_data != _data_fingerprint(X_other, treatment)
 
+    order = rng.permutation(n)
+    X_new = X[order] if kind == "sparse" else X.iloc[order].reset_index(drop=True)
+    reordered = learner.estimate_ate(
+        X=X_new, treatment=treatment[order], y=y[order], p=p[order], pretrain=True
+    )
+    np.testing.assert_allclose(reordered, (ate, lb, ub))
+
 
 def test_BaseDRLearner_clips_user_supplied_propensity():
     X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
@@ -1954,6 +1961,74 @@ def test_BaseDRLearner_rejects_invalid_p_clip_bounds(p_clip_bounds):
         learner.fit(X=X, treatment=treatment, y=y, p=e)
 
 
+def test_dr_ate_preserves_out_of_fold_interval_after_row_swap():
+    """Swapping two rows used to switch all 600 predictions to fold averages (#1364)."""
+    rng = np.random.default_rng(31)
+    X = rng.normal(size=(600, 3))
+    w = rng.integers(0, 2, len(X))
+    y = rng.normal(size=len(X))
+    p = np.full(len(X), 0.5)
+    learner = BaseDRRegressor(
+        learner=DecisionTreeRegressor(random_state=0),
+        treatment_effect_learner=DummyRegressor(),
+    )
+    learner.fit(X=X, treatment=w, y=y, p=p, seed=RANDOM_SEED)
+    expected = learner.estimate_ate(X=X, treatment=w, y=y, p=p, pretrain=True)
+    mu0, mu1 = learner._out_of_fold_outcomes(X)
+    se = _dr_influence_function_se(y, w, p, mu0, mu1[1])
+    np.testing.assert_allclose(expected[2] - expected[0], norm.ppf(0.975) * se)
+
+    order = np.arange(len(X))
+    order[:2] = [1, 0]
+    actual = learner.estimate_ate(
+        X=X[order], treatment=w[order], y=y[order], p=p[order], pretrain=True
+    )
+    np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize("bootstrap", ["ate", "cate"])
+def test_dr_ate_reordered_duplicate_rows_after_bootstrap(bootstrap):
+    # Repeated features and labels, with different outcomes and propensity scores.
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.integers(0, 3, size=(600, 2))
+    w = rng.integers(0, 3, len(X))
+    y = rng.integers(0, 2, len(X))
+    p = {g: rng.uniform(0.2, 0.8, len(X)) for g in (1, 2)}
+    learner = BaseDRClassifier(
+        learner=DecisionTreeClassifier(random_state=RANDOM_SEED),
+        treatment_effect_learner=DummyRegressor(),
+    )
+    data = dict(X=X, treatment=w, y=y, p=p, seed=RANDOM_SEED)
+    expected = learner.estimate_ate(**data)
+    if bootstrap == "ate":
+        learner.estimate_ate(**data, bootstrap_ci=True, n_bootstraps=2)
+    else:
+        learner.fit_predict(**data, return_ci=True, n_bootstraps=2)
+
+    order = rng.permutation(len(X))
+    actual = learner.estimate_ate(
+        X=X[order],
+        treatment=w[order],
+        y=y[order],
+        p={g: scores[order] for g, scores in p.items()},
+        pretrain=True,
+    )
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_dr_ate_unseen_rows_use_fold_averages():
+    X, w, y, p = _confounded_data(RANDOM_SEED, n=300)
+    learner = BaseDRRegressor(DecisionTreeRegressor(random_state=0))
+    learner.fit(X=X, treatment=w, y=y, p=p, seed=RANDOM_SEED)
+    X_new = X + 1
+    ate, _, ub = learner.estimate_ate(X=X_new, treatment=w, y=y, p=p, pretrain=True)
+    _, mu0, mu1 = learner.predict(X_new, return_components=True)
+    se = _dr_influence_function_se(
+        y, w, np.clip(p, *learner.p_clip_bounds), mu0[1], mu1[1]
+    )
+    np.testing.assert_allclose(ub - ate, norm.ppf(0.975) * se)
+
+
 def test_BaseDRLearner_estimate_ate_pretrain_needs_propensity_for_new_rows():
     X, treatment, y, e = _confounded_data(RANDOM_SEED, n=1000)
     learner = BaseDRRegressor(learner=LinearRegression())
@@ -1978,9 +2053,18 @@ def test_BaseDRLearner_estimate_ate_pretrain_rejects_same_size_other_rows():
     learner.fit(X=X, treatment=treatment, y=y, seed=RANDOM_SEED)
 
     # the data fit() estimated propensities on is accepted
-    learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
+    expected = learner.estimate_ate(X=X, treatment=treatment, y=y, pretrain=True)
 
     order = np.random.default_rng(RANDOM_SEED).permutation(len(y))
+    reordered = learner.estimate_ate(
+        X=X[order],
+        treatment=treatment[order],
+        y=y[order],
+        p=learner.propensity[1][order],
+        pretrain=True,
+    )
+    np.testing.assert_allclose(reordered, expected)
+
     X_other, treatment_other, y_other, _ = _confounded_data(RANDOM_SEED + 1, n=1000)
     for X_new, treatment_new, y_new in [
         (X[order], treatment[order], y[order]),
