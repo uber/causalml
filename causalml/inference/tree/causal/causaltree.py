@@ -333,6 +333,10 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         else:
             super().fit(X=X, y=y, sample_weight=sample_weight, check_input=check_input)
 
+        if (self.groups_cnt or self.node_pvalues) and issparse(X):
+            # The tree is grown on CSC, but looking up the nodes of a row needs CSR.
+            X = X.tocsr()
+
         # Drop the counts of an earlier fit when they are not collected again.
         self._groups_cnt = {}
         if self.groups_cnt:
@@ -685,7 +689,11 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         Returns:
             (float): the objective; larger is better, and 0.0 if nothing scored.
         """
-        leaves = tree.apply(np.ascontiguousarray(X, dtype=DTYPE))
+        if issparse(X):
+            X = X.tocsr().astype(DTYPE, copy=False)
+        else:
+            X = np.ascontiguousarray(X, dtype=DTYPE)
+        leaves = tree.apply(X)
         n_nodes = tree.node_count
         scale = 1.0 + self._train_to_est_ratio
 

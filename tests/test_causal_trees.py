@@ -5,6 +5,7 @@ import forestci as fci
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.sparse import csr_matrix
 from scipy.stats import norm, ttest_ind
 from sklearn.base import clone
 from numpy.testing import assert_array_almost_equal
@@ -1740,6 +1741,53 @@ def test_group_counts_match_decision_path(mode, missing):
     expected = {i: dict(enumerate(row)) for i, row in enumerate(counts)}
     assert tree._groups_cnt == expected
     assert tree._count_groups_distribution(pd.DataFrame(X), treatment) == expected
+
+
+@pytest.fixture
+def sparse_fit_data():
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.binomial(1, 0.4, size=(800, 3)).astype(float)
+    treatment = np.tile([0, 1], 400)
+    y = treatment * (1.0 + 4.0 * X[:, 0]) + rng.normal(size=len(X))
+    return X, treatment, y
+
+
+@pytest.mark.parametrize(
+    "params", [{"groups_cnt": True}, {"node_pvalues": True}, {"ccp_alpha": "cv"}]
+)
+def test_causal_tree_sparse_fit_matches_dense(sparse_fit_data, params):
+    X, treatment, y = sparse_fit_data
+    X_sparse = csr_matrix(X)
+    model = CausalTreeRegressor(
+        max_depth=3, min_samples_leaf=20, random_state=RANDOM_SEED, **params
+    )
+    dense = clone(model).fit(X=X, treatment=treatment, y=y)
+    assert dense.tree_.node_count > 1
+    sparse = model.fit(X=X_sparse, treatment=treatment, y=y)
+
+    np.testing.assert_allclose(sparse.predict(X_sparse), dense.predict(X))
+    assert sparse.ccp_alpha_ == pytest.approx(dense.ccp_alpha_)
+    assert sparse._groups_cnt == dense._groups_cnt
+    assert sparse._node_pvalues == dense._node_pvalues
+
+
+def test_causal_forest_sparse_fit_matches_dense(sparse_fit_data):
+    X, treatment, y = sparse_fit_data
+    X_sparse = csr_matrix(X)
+    model = CausalRandomForestRegressor(
+        n_estimators=3,
+        max_depth=3,
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    )
+    dense = clone(model).fit(X=X, treatment=treatment, y=y)
+    assert all(tree.tree_.node_count > 1 for tree in dense.estimators_)
+    sparse = model.fit(X=X_sparse, treatment=treatment, y=y)
+
+    np.testing.assert_allclose(sparse.predict(X_sparse), dense.predict(X))
+    assert [tree._groups_cnt for tree in sparse.estimators_] == [
+        tree._groups_cnt for tree in dense.estimators_
+    ]
 
 
 @pytest.mark.parametrize(
