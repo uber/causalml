@@ -114,7 +114,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
         if self.calibrate:
             p = self.calibrator.transform(p)
 
-        return np.clip(p, *self.clip_bounds)
+        return np.clip(np.asarray(p, dtype=float), *self.clip_bounds)
 
     def fit_predict(self, X, y):
         """
@@ -256,7 +256,7 @@ def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):
     except AttributeError:
         logger.info("predict_proba not available, using predict instead")
         return p_model.predict(X)
-    return np.clip(p, *clip_bounds)
+    return np.clip(np.asarray(p, dtype=float), *clip_bounds)
 
 
 def compute_propensity_score(
@@ -304,7 +304,7 @@ def compute_propensity_score(
     # does not, and a score of exactly 0 or 1 divides by zero in the DR-learner
     # and TMLE, and trips check_p_conditions. Clip whatever the model returned
     # so clip_bounds holds for every model.
-    return np.clip(p, *clip_bounds), p_model
+    return np.clip(np.asarray(p, dtype=float), *clip_bounds), p_model
 
 
 def compute_r_residuals(
