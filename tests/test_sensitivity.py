@@ -364,6 +364,38 @@ def test_alpha_range_is_sorted_without_changing_the_input(
     np.testing.assert_array_equal(alpha_range, [1.0, 0.0, -1.0])
 
 
+@pytest.mark.parametrize("dtype", [bool, "boolean"])
+@pytest.mark.parametrize("alpha_range", [None, np.array([0.0, 0.5])])
+def test_boolean_outcome_matches_integer_outcome(dtype, alpha_range):
+    df = pd.DataFrame(
+        {
+            "x": [0.1, 0.7, 0.3, 0.9, 0.2, 0.8, 0.4, 0.6],
+            TREATMENT_COL: [0, 1] * 4,
+            SCORE_COL: 0.5,
+            OUTCOME_COL: [0, 1, 0, 1, 1, 0, 0, 1],
+        }
+    )
+
+    def analyze(df):
+        args = (df, ["x"], SCORE_COL, TREATMENT_COL, OUTCOME_COL)
+        args += (BaseTLearner(LinearRegression()),)
+        bias = SensitivitySelectionBias(*args, alpha_range=alpha_range)
+        summary = Sensitivity(*args).sensitivity_analysis(
+            methods=["Selection Bias"], alpha_range=alpha_range
+        )
+        return bias.alpha_range, bias.summary(), summary
+
+    df_bool = df.astype({OUTCOME_COL: dtype})
+    original = df_bool.copy()
+    expected_range, *expected = analyze(df)
+    actual_range, *actual = analyze(df_bool)
+
+    np.testing.assert_allclose(actual_range, expected_range)
+    for actual_df, expected_df in zip(actual, expected):
+        pd.testing.assert_frame_equal(actual_df, expected_df)
+    pd.testing.assert_frame_equal(df_bool, original)
+
+
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
 @pytest.mark.parametrize("ci", [False, True])
 @pytest.mark.parametrize(
