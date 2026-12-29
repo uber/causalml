@@ -250,3 +250,18 @@ def test_OneHotEncoder_set_params_min_obs(method, old, new):
     else:
         result = ohe.fit_transform(df)
     np.testing.assert_array_equal(result.toarray(), expected)
+
+
+@pytest.mark.parametrize("include_category", [False, True])
+def test_load_data_nullable_numeric_features(include_category):
+    df = pd.DataFrame(
+        {
+            "count": pd.Series([1, None, 3], dtype="Int64"),
+            "flag": pd.Series([True, False, None], dtype="boolean"),
+        }
+    )
+    if include_category:
+        df["group"] = ["a", "b", "a"]
+    X = load_data(df, list(df.columns))
+    assert np.issubdtype(X.dtype, np.number)
+    np.testing.assert_allclose(X[:, :2], [[1, 1], [np.nan, 0], [3, np.nan]])
