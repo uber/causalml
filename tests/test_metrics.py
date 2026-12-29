@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -36,7 +38,17 @@ def test_qini_score():
 def test_logloss_single_binary_class(label):
     p = np.array([0.2, 0.6])
     expected = -np.log(p if label else 1 - p).mean()
-    assert logloss(np.full(2, label), p) == pytest.approx(expected)
+    y = np.full(2, label)
+    assert logloss(y, p) == pytest.approx(expected)
+    assert logloss(y, np.column_stack((1 - p, p))) == pytest.approx(expected)
+
+
+def test_logloss_does_not_force_binary_labels_for_multiclass_predictions():
+    y = np.array([0, 1])
+    p = np.array([[0.7, 0.2, 0.1], [0.1, 0.7, 0.2]])
+    with patch("causalml.metrics.classification.log_loss") as loss:
+        logloss(y, p)
+    assert "labels" not in loss.call_args.kwargs
 
 
 def test_logloss_does_not_modify_prediction():
