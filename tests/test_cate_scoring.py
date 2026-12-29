@@ -637,6 +637,48 @@ def test_compute_r_residuals_skips_propensity_when_w_residual_not_needed(
     assert w_residual is None
 
 
+@pytest.mark.parametrize(
+    "shape, valid",
+    [
+        ((6,), True),
+        ((6, 1), True),
+        ((), False),
+        ((1,), False),
+        ((5,), False),
+        ((1, 1), False),
+        ((1, 6), False),
+        ((5, 1), False),
+        ((6, 2), False),
+        ((6, 6), False),
+        ((6, 1, 1), False),
+    ],
+)
+def test_compute_r_residuals_validates_propensity_shape(shape, valid):
+    treatment = np.tile([0, 1], 3)
+    p = np.linspace(0.2, 0.7, int(np.prod(shape))).reshape(shape)
+    kwargs = {
+        "X": np.arange(6.0)[:, None],
+        "treatment": treatment,
+        "y": np.arange(6.0),
+        "outcome_learner": LinearRegression(),
+        "p": p,
+        "n_folds": 2,
+        "random_state": RANDOM_SEED,
+    }
+
+    if valid:
+        _, w_residual = compute_r_residuals(**kwargs)
+        np.testing.assert_array_equal(w_residual, treatment - p.ravel())
+    else:
+        with pytest.raises(ValueError, match="p must have shape"):
+            compute_r_residuals(**kwargs)
+
+    # p is unused, and so not validated, when only y_residual is requested.
+    y_residual, w_residual = compute_r_residuals(compute_w_residual=False, **kwargs)
+    assert y_residual.shape == (6,)
+    assert w_residual is None
+
+
 def test_compute_dr_pseudo_outcomes_without_learner(synthetic_data):
     df, X = synthetic_data
     result = compute_dr_pseudo_outcomes(
