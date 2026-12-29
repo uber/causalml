@@ -238,7 +238,7 @@ class Sensitivity:
         else:
             alpha_range = alpha_range
 
-        alpha_range.sort()
+        alpha_range = np.sort(alpha_range)
 
         summary = []
         for method in methods:
@@ -521,7 +521,7 @@ class SensitivitySelectionBias(Sensitivity):
         else:
             self.alpha_range = alpha_range
 
-        self.alpha_range.sort()
+        self.alpha_range = np.sort(self.alpha_range)
 
     @staticmethod
     def _outcome_residual(X, treatment, y):
