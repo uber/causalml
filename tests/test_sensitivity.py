@@ -733,3 +733,17 @@ def test_SensitivitySelectionBias_accepts_missing_feature_values():
 
     assert sens_df["rsqs"].notna().all()
     assert partial_rsqs_df["partial_rsqs"].notna().all()
+
+
+@pytest.mark.parametrize("gamma", [np.nan, np.inf, 0.5])
+def test_msm_invalid_gamma(gamma):
+    from causalml.metrics.sensitivity import msm_propensity_bounds
+
+    with pytest.raises(ValueError, match="gamma"):
+        msm_propensity_bounds(np.array([0.5]), gamma)
+    df = pd.DataFrame(
+        {"x": [0, 1, 2, 3], "w": [0, 1, 0, 1], "y": [1, 2, 3, 4], "p": 0.5}
+    )
+    sens = SensitivityMSM(df, ["x"], "p", "w", "y", BaseTLearner(LinearRegression()))
+    with pytest.raises(ValueError, match="gamma"):
+        sens.get_msm_bounds(gamma=[1.0, gamma])
