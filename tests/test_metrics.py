@@ -50,6 +50,24 @@ def test_logloss_clips_degenerate_predictions():
     assert np.isfinite(logloss(y, p))
 
 
+@pytest.mark.parametrize("metric", [mape, smape])
+def test_percentage_errors_pair_column_predictions_by_row(metric):
+    y = np.array([1.0, 1.0, 4.0])
+    perfect = y[:, None]
+    constant = np.ones_like(perfect)
+
+    assert metric(y, perfect) == 0.0
+    assert metric(y, constant) == metric(y, constant[:, 0]) > 0.0
+    assert metric(perfect, y) == 0.0
+
+
+@pytest.mark.parametrize("metric", [mape, smape])
+@pytest.mark.parametrize("shape", [(2,), (1, 3), (3, 2)])
+def test_percentage_errors_reject_incompatible_shapes(metric, shape):
+    with pytest.raises(ValueError, match="shape"):
+        metric(np.ones(3), np.ones(shape))
+
+
 def test_mape_raises_when_every_target_is_zero():
     y = np.zeros(100)
     p = np.zeros(100)
