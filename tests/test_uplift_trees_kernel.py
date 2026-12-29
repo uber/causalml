@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from joblib import effective_n_jobs, parallel_backend
 from numpy.testing import assert_array_almost_equal, assert_array_equal
+from scipy.stats import norm
 from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
@@ -1568,6 +1569,60 @@ def test_uplift_tree_fill_updates_internal_nodes():
     root = model.fitted_uplift_tree
     assert root.trueBranch is not None
     assert root.summary["upliftScore"][0] == pytest.approx(uplift, abs=1e-4)
+
+
+@pytest.mark.parametrize("estimation_sample_size", [0.2, 0.8])
+def test_honest_uplift_tree_p_values_use_the_estimation_rows(estimation_sample_size):
+    """The rates of an honest tree and their p-values come from the same rows."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    X = rng.normal(size=(n, 2))
+    treatment = rng.choice([CONTROL_NAME, "treatment1"], size=n)
+    y = (rng.rand(n) < 0.3 + 0.1 * (treatment != CONTROL_NAME)).astype(int)
+
+    tree = UpliftTreeClassifier(
+        control_name=CONTROL_NAME,
+        honesty=True,
+        estimation_sample_size=estimation_sample_size,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    def assert_p_values(X, treatment, y):
+        path = tree.tree_.decision_path(X.astype(np.float32)).toarray() > 0
+
+        def check(node, node_id):
+            in_node = path[:, node_id]
+            control = y[in_node & (treatment == CONTROL_NAME)]
+            treated = y[in_node & (treatment != CONTROL_NAME)]
+            variance = control.var() / len(control) + treated.var() / len(treated)
+            z = (treated.mean() - control.mean()) / np.sqrt(variance)
+            p_value = 2 * norm.sf(abs(z))
+            assert node.summary["upliftScore"][1] == pytest.approx(p_value, rel=1e-3)
+            if node.trueBranch is not None:
+                check(node.falseBranch, tree.tree_.children_left[node_id])
+                check(node.trueBranch, tree.tree_.children_right[node_id])
+
+        check(tree.fitted_uplift_tree, 0)
+
+    assert tree.tree_.node_count > 1
+    stratify = np.stack([treatment != CONTROL_NAME, y], axis=1).astype(int)
+    split = train_test_split(
+        X,
+        treatment,
+        y,
+        stratify=stratify,
+        test_size=estimation_sample_size,
+        random_state=RANDOM_SEED,
+    )
+    assert_p_values(*split[1::2])
+
+    # The p-values follow the nodes when the tree is pruned, and new rows after fill().
+    n_nodes = tree.tree_.node_count
+    tree.prune(X=X[:500], treatment=treatment[:500], y=y[:500], minGain=1)
+    assert tree.tree_.node_count < n_nodes
+    assert_p_values(*split[1::2])
+    tree.fill(X=X[:900], treatment=treatment[:900], y=y[:900])
+    assert_p_values(X[:900], treatment[:900], y[:900])
 
 
 def test_uplift_tree_prune_fraction_refit():
