@@ -127,8 +127,9 @@ class SemiSynthDataGenerator:
                 y1 = logistic(y1)
             data_tau["w"] = self.w
             data_tau["tau_i"] = y1 - y0
-            data_tau["y_w"] = np.where(self.w == 1, y1, y0)
-            resid = self.y - data_tau["y_w"]
+            # Keep the fitted outcome separate from the user's feature columns.
+            y_w = pd.Series(np.where(self.w == 1, y1, y0), index=data_tau.index)
+            resid = self.y - y_w
             for k in range(K):
                 rng = np.random.default_rng(seed=k)
                 ctrl_idx_qk = rng.choice(ctrl_idx, size=ctrl_n, replace=True)
@@ -136,11 +137,11 @@ class SemiSynthDataGenerator:
                 idx = np.concatenate([ctrl_idx_qk, trt_idx_qk])
                 data_qk = data_tau.iloc[idx].copy()
                 if not binary_y:
-                    data_qk["y"] = data_qk["y_w"] + rng.choice(
+                    data_qk["y"] = y_w.iloc[idx] + rng.choice(
                         resid, size=len(data_qk), replace=True
                     )  # aka observed y
                 else:
-                    data_qk["y"] = data_qk["y_w"].apply(lambda x: rng.binomial(1, x))
+                    data_qk["y"] = y_w.iloc[idx].apply(lambda x: rng.binomial(1, x))
                 data_qk = data_qk[["y", "w", "tau_i"] + list(self.X)]
                 datasets.append(data_qk)
             ans.append(datasets)
