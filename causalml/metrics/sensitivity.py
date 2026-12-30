@@ -110,6 +110,10 @@ def msm_propensity_bounds(p, gamma):
         (tuple of np.array): (p_lower, p_upper) bounds on the true propensity
     """
     _validate_gamma(gamma)
+    # 16- and 32-bit floats can round p_upper to 1 even though p is below 1.
+    if getattr(p, "dtype", None) in (np.float16, np.float32, pd.Float32Dtype()):
+        p = p.astype(float)
+
     p_lower = p / (p + gamma * (1 - p))
     p_upper = gamma * p / (gamma * p + (1 - p))
     return p_lower, p_upper
