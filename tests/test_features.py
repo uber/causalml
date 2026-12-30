@@ -265,6 +265,8 @@ def test_missing_category_distinct_from_negative_code(encoder_class):
         result, transformed = result.values, transformed.values
     assert np.unique(result, axis=0).shape[0] == 3
     np.testing.assert_array_equal(transformed, result)
+
+
 @pytest.mark.parametrize("include_category", [False, True])
 def test_load_data_nullable_numeric_features(include_category):
     df = pd.DataFrame(
