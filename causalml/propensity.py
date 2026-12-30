@@ -349,8 +349,9 @@ def compute_r_residuals(
 
     Args:
         X (numpy.ndarray or pandas.DataFrame): a feature matrix
-        treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1)
-        y (numpy.ndarray or pandas.Series): an outcome vector
+        treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1),
+            of shape (n,) or (n, 1)
+        y (numpy.ndarray or pandas.Series): an outcome vector, of shape (n,) or (n, 1)
         outcome_learner (model): a model to estimate E[Y|X]. Must implement
             fit/predict (or predict_proba if method="predict_proba")
         propensity_learner (PropensityModel, optional): passed through to
@@ -391,6 +392,13 @@ def compute_r_residuals(
     """
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
+    # Preserve the target shape for regressors that require a 2-D y.
+    regression_target = y
+    # Use one value per row for binary classification and residual arithmetic.
+    if treatment.ndim == 2 and treatment.shape[1] == 1:
+        treatment = treatment.ravel()
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y.ravel()
 
     if splits is None:
         splits = list(
@@ -407,17 +415,18 @@ def compute_r_residuals(
             if p.shape == (n, 1):
                 message += " Pass p.ravel() instead."
             raise ValueError(message)
-        # Match treatment, so that treatment - p does not broadcast to (n, n).
-        p = p.reshape(treatment.shape)
 
     if method == "predict_proba":
         yhat = cross_val_predict(
             outcome_learner, X, y, cv=splits, method="predict_proba", n_jobs=n_jobs
         )[:, 1]
     else:
-        yhat = cross_val_predict(outcome_learner, X, y, cv=splits, n_jobs=n_jobs)
+        yhat = cross_val_predict(
+            outcome_learner, X, regression_target, cv=splits, n_jobs=n_jobs
+        )
 
-    y_residual = y - yhat
+    # Some learners return a column even for a vector y.
+    y_residual = y - yhat.reshape(y.shape)
 
     if not compute_w_residual:
         return y_residual, None
