@@ -427,15 +427,15 @@ class MatchOptimizer:
         treatment_col="is_treatment",
         ps_col="pihat",
         user_col=None,
-        matching_covariates=["pihat"],
+        matching_covariates=None,
         max_smd=0.1,
         max_deviation=0.1,
         caliper_range=(0.01, 0.5),
         max_pihat_range=(0.95, 0.999),
         max_iter_per_param=5,
         min_users_per_group=1000,
-        smd_cols=["pihat"],
-        dev_cols_transformations={"pihat": np.mean},
+        smd_cols=None,
+        dev_cols_transformations=None,
         dev_factor=1.0,
         verbose=True,
     ):
@@ -455,6 +455,8 @@ class MatchOptimizer:
             - treatment_col (str): name of the treatment column
             - ps_col (str): name of the propensity score column
             - user_col (str, optional): name of the user ID column
+            - matching_covariates (list, optional): columns to balance. Defaults
+                to [ps_col]
             - max_smd (float): maximum acceptable SMD
             - max_deviation (float): maximum acceptable deviation for
                 important variables
@@ -466,18 +468,27 @@ class MatchOptimizer:
                 parameters
             - min_users_per_group (int): minimum number of users per group in
                 matched set
-            - smd_cols (list): score is more sensitive to these features
-                exceeding max_smd
+            - smd_cols (list, optional): score is more sensitive to these
+                features exceeding max_smd. They must be in matching_covariates.
+                Defaults to [ps_col] if ps_col is in matching_covariates,
+                otherwise to no feature
             - dev_factor (float): importance weight factor for dev_cols
                 (e.g. dev_factor=1 means a 10% deviation leads to penalty of 1
                 in score)
-            - dev_cols_transformations (dict): dict of transformations to be
-                made on dev_cols
+            - dev_cols_transformations (dict, optional): dict of transformations
+                to be made on dev_cols. Defaults to {ps_col: np.mean}
             - verbose (bool): boolean flag for printing statements
 
         Returns:
             The best matched dataset (pd.DataFrame)
         """
+        if matching_covariates is None:
+            matching_covariates = [ps_col]
+        if smd_cols is None:
+            smd_cols = [ps_col] if ps_col in matching_covariates else []
+        if dev_cols_transformations is None:
+            dev_cols_transformations = {ps_col: np.mean}
+
         self.treatment_col = treatment_col
         self.ps_col = ps_col
         self.user_col = user_col
