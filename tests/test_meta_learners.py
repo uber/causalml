@@ -10,7 +10,15 @@ from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    KFold,
+    LeaveOneOut,
+    RepeatedKFold,
+    ShuffleSplit,
+    StratifiedKFold,
+    TimeSeriesSplit,
+    train_test_split,
+)
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from scipy.stats import norm
 from xgboost import XGBRegressor
@@ -1009,6 +1017,61 @@ def test_TMLELearner(generate_regression_data):
     ate_p, lb, ub = learner.estimate_ate(X=X, p=e, treatment=treatment, y=y)
     assert (ate_p >= lb) and (ate_p <= ub)
     assert ape(tau.mean(), ate_p) < ERROR_THRESHOLD
+
+
+@pytest.fixture
+def tmle_constant_effect():
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(100, 2))
+    treatment = rng.integers(0, 2, size=100)
+    y = 100 + 20 * X[:, 0] + 2 * treatment
+    return dict(X=X, treatment=treatment, y=y, p=np.full(100, 0.5))
+
+
+@pytest.mark.parametrize(
+    "cv", [None, KFold(5, shuffle=True, random_state=0), LeaveOneOut()]
+)
+def test_TMLELearner_valid_coverage(cv, tmle_constant_effect):
+    learner = TMLELearner(learner=LinearRegression(), cv=cv)
+    ate, _, _ = learner.estimate_ate(**tmle_constant_effect)
+    np.testing.assert_allclose(ate, [2.0], atol=0.01)
+
+
+@pytest.mark.parametrize(
+    "cv",
+    [
+        ShuffleSplit(n_splits=5, test_size=0.2, random_state=0),
+        TimeSeriesSplit(n_splits=4),
+        RepeatedKFold(n_splits=5, n_repeats=2, random_state=0),
+    ],
+)
+def test_TMLELearner_invalid_coverage(cv, tmle_constant_effect):
+    learner = TMLELearner(learner=LinearRegression(), cv=cv)
+    with pytest.raises(ValueError, match="exactly one validation fold"):
+        learner.estimate_ate(**tmle_constant_effect)
+
+
+def test_TMLELearner_coverage_per_group():
+    class DuplicateInSecondGroup:
+        def split(self, X, y):
+            for train, val in KFold(2).split(X):
+                if len(X) == 10 and val[0] == 0:
+                    val = np.append(val, val[0])
+                yield train, val
+
+    treatment = np.repeat([0, 1, 2], [4, 4, 6])
+    X = np.arange(len(treatment)).reshape(-1, 1)
+    p = {group: np.full(len(treatment), 0.5) for group in (1, 2)}
+    learner = TMLELearner(
+        learner=DummyRegressor(strategy="constant", constant=0),
+        cv=DuplicateInSecondGroup(),
+    )
+    with patch("causalml.inference.meta.tmle.simple_tmle", return_value=(0, 1)) as tmle:
+        with pytest.raises(ValueError, match="exactly one validation fold"):
+            learner.estimate_ate(X=X, treatment=treatment, y=X[:, 0], p=p)
+        # The first comparison has valid zero predictions. Only it reaches TMLE.
+        tmle.assert_called_once()
+        np.testing.assert_array_equal(tmle.call_args.args[2], np.zeros(len(treatment)))
 
 
 @pytest.mark.parametrize(
