@@ -75,9 +75,14 @@ class CounterfactualValueEstimator:
         """
         Predict the best treatment group based on the highest counterfactual
         value for a treatment.
+
+        Raises:
+            ValueError: If any expected value is not finite.
         """
-        self._get_counterfactuals()
-        self._get_counterfactual_values()
+        values = self.predict_counterfactuals()
+        if not np.isfinite(values).all():
+            raise ValueError("Counterfactual expected values must be finite.")
+        self.best_treatment = np.argmax(values, axis=1)
         return self.best_treatment
 
     def predict_counterfactuals(self):
@@ -117,5 +122,3 @@ class CounterfactualValueEstimator:
         # A coupon can cost more than the conversion is worth.
         margin = np.subtract(self.value[:, None], self.conversion_cost, dtype=float)
         self.expected_values = margin * self.counterfactuals - self.impression_cost
-
-        self.best_treatment = np.argmax(self.expected_values, axis=1)
