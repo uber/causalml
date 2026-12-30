@@ -48,6 +48,13 @@ def test_get_synthetic_preds(synthetic_data_func):
     )
 
 
+@pytest.mark.parametrize("predict", [get_synthetic_preds, get_synthetic_preds_holdout])
+@pytest.mark.parametrize("name", ["Actuals", "generated_data"])
+def test_synthetic_preds_reject_reserved_estimator_names(predict, name):
+    with pytest.raises(ValueError, match=name):
+        predict(simulate_randomized_trial, estimators={name: LRSRegressor()})
+
+
 def test_get_synthetic_summary():
     summary = get_synthetic_summary(
         synthetic_data_func=simulate_nuisance_and_easy_treatment,

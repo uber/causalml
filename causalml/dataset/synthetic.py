@@ -36,17 +36,25 @@ KEY_ACTUAL = "Actuals"
 RANDOM_SEED = 42
 
 
+def _validate_estimator_names(estimators):
+    for name in (KEY_ACTUAL, KEY_GENERATED_DATA):
+        if estimators and name in estimators:
+            raise ValueError(f"Estimator name {name!r} is reserved for synthetic data.")
+
+
 def get_synthetic_preds(synthetic_data_func, n=1000, estimators={}):
     """Generate predictions for synthetic data using specified function (single simulation)
 
     Args:
         synthetic_data_func (function): synthetic data generation function
         n (int, optional): number of samples
-        estimators (dict of object): dict of names and objects of treatment effect estimators
+        estimators (dict of object): treatment effect estimators by name.
+            ``Actuals`` and ``generated_data`` are reserved.
 
     Returns:
         (dict): dict of the actual and estimates of treatment effects
     """
+    _validate_estimator_names(estimators)
     y, X, w, tau, b, e = synthetic_data_func(n=n)
 
     preds_dict = {}
@@ -326,7 +334,8 @@ def get_synthetic_preds_holdout(
         synthetic_data_func (function): synthetic data generation function
         n (int, optional): number of samples
         valid_size(float,optional): validaiton/hold out data size
-        estimators (dict of object): dict of names and objects of treatment effect estimators
+        estimators (dict of object): treatment effect estimators by name.
+            ``Actuals`` and ``generated_data`` are reserved.
 
     Returns:
         (tuple): synthetic training and validation data dictionaries:
@@ -334,6 +343,7 @@ def get_synthetic_preds_holdout(
           - preds_dict_train (dict): synthetic training data dictionary
           - preds_dict_valid (dict): synthetic validation data dictionary
     """
+    _validate_estimator_names(estimators)
     y, X, w, tau, b, e = synthetic_data_func(n=n)
 
     (
