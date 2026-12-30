@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
 
+from .utils import _get_condition_filter
+
 
 class CounterfactualValueEstimator:
     """
@@ -98,11 +100,7 @@ class CounterfactualValueEstimator:
         cates_with_control = np.c_[np.zeros(self.cate.shape[0]), self.cate]
         cates_flat = cates_with_control.flatten()
 
-        cates_filt = [
-            actual_group == poss_group
-            for actual_group in self.treatment
-            for poss_group in conditions
-        ]
+        cates_filt = _get_condition_filter(self.treatment, conditions)
 
         control_outcome = self.y_proba - cates_flat[cates_filt]
         self.counterfactuals = cates_with_control + control_outcome[:, None]
