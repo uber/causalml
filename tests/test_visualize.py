@@ -39,6 +39,21 @@ def test_incomplete_treatment_effects_use_observed_data(curve, tau):
     pd.testing.assert_frame_equal(curve(df.assign(tau=tau)), curve(df))
 
 
+@pytest.mark.parametrize("column", ["y", "tau"])
+def test_qini_preserves_column_named_cumsum_tr(column):
+    df = pd.DataFrame({"w": [0, 1, 0, 1], column: [1, 0, 1, 0], "model": [4, 3, 2, 1]})
+    renamed = df.rename(columns={column: "cumsum_tr"})
+    key = "outcome_col" if column == "y" else "treatment_effect_col"
+    kwargs = {key: "cumsum_tr", "normalize": False}
+
+    pd.testing.assert_frame_equal(
+        get_qini(renamed, **kwargs), get_qini(df, normalize=False)
+    )
+    pd.testing.assert_series_equal(
+        qini_score(renamed, **kwargs), qini_score(df, normalize=False)
+    )
+
+
 def _zero_endpoint_data():
     n = 20
     tau = np.r_[np.ones(10), -np.ones(10)]

@@ -311,24 +311,24 @@ def get_qini(
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
         w = sorted_df[treatment_col].values
-        sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
+        cumsum_tr = pd.Series(
+            _average_over_ties(w, scores).cumsum(), index=sorted_df.index
+        )
 
         if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
-            l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
+            l = tau.cumsum() / sorted_df.index * cumsum_tr
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
             y = sorted_df[outcome_col].values
-            sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
+            sorted_df["cumsum_ct"] = sorted_df.index.values - cumsum_tr
             sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
             sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             l = (
                 sorted_df["cumsum_y_tr"]
-                - sorted_df["cumsum_y_ct"]
-                * sorted_df["cumsum_tr"]
-                / sorted_df["cumsum_ct"]
+                - sorted_df["cumsum_y_ct"] * cumsum_tr / sorted_df["cumsum_ct"]
             )
 
         qini.append(l)
