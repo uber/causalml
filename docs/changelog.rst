@@ -4,119 +4,216 @@ Changelog
 ==
 You can find the latest changes in the `GitHub releases <https://github.com/uber/causalml/releases>`_
 
-Unreleased
-----------
+0.19.0 (Dec 2026)
+-----------------
+* **Causal mediation with high-dimensional surrogates (FARMA):**
+  ``causalml.inference.mediation.estimate_farma`` estimates natural direct and joint
+  indirect effects from high-dimensional proxy panels with automatic rank selection
+  (#1141, #1284).
+* **Experimental batched Thompson sampling:** ``causalml.optimize.bandit`` adds
+  ``BatchedEffectThompsonSampler`` (odds-ratio Thompson sampling) and
+  ``BetaBernoulliThompsonSampler`` for batched binary-outcome experiments (#1261).
+* **Out-of-bag scoring, honest leaf pruning, sparse uplift trees, and corrected tree
+  objectives:** ``CausalRandomForestRegressor`` supports ``oob_score=True`` (#1326),
+  uplift trees add ``honesty_prune_leaves`` (#1212) and sparse feature support (#1490),
+  causal and uplift trees split on features constant apart from missing values (#1488),
+  ``t_test`` causal trees use split scores for ``ccp_alpha`` pruning and
+  ``feature_importances_`` (#1475), and uplift split normalization uses full binary
+  entropy (#1476).
+* **Cross-fitting, multi-treatment TMLE, IV, and uncertainty fixes:** average
+  multi-treatment ``TMLELearner.estimate_ate`` effects over all rows using joint
+  propensities (#1509), share outcome/propensity folds in ``BaseRLearner`` (#1441),
+  return LATE and doubly-robust score variance in ``BaseDRIVLearner.estimate_ate``
+  (#1265), default ``bootstrap_size=None`` to the input row count (#1249), use
+  out-of-fold predictions in ``SensitivityMSM`` (#1285), and sum variances for TMLE
+  gain/Qini confidence bands (#1407).
+* **Compatibility and input validation:** supports scikit-learn 1.10 (#1108), NumPy
+  2.4+ / TensorFlow ``<2.6`` (#1185, #1331), JAX ``!=0.12.2`` (#1180), and pandas 3
+  (#1111, #1146, #1196, #1503), with consistent 1-D propensity and input validation
+  across learners, scorers, and encoders. The v1.0 positional ``treatment``/``y``
+  deprecation (#854) continues unchanged; see the
+  :ref:`migration guide <fit-argument-order>`.
 
 New Features
 ~~~~~~~~~~~~
 * Add ``causalml.inference.mediation.estimate_farma`` for natural direct and joint
-  indirect effect estimation from high-dimensional proxy panels (#1141).
-* Select omitted ``rank_x`` and ``rank_m`` in ``estimate_farma`` from the data and report
-  them on ``MediationEffects`` (#1188).
+  indirect effect estimation from high-dimensional proxy panels (#1141), with automatic
+  data-driven ``rank_x``/``rank_m`` selection reported on ``MediationEffects`` (#1284).
+* Add the experimental ``causalml.optimize.bandit`` module with
+  ``BatchedEffectThompsonSampler`` (odds-ratio Thompson sampling) and
+  ``BetaBernoulliThompsonSampler`` for batched adaptive experiments with binary
+  outcomes; not re-exported from ``causalml.optimize`` (#1261).
+* Support ``oob_score=True`` in ``CausalRandomForestRegressor`` (#1326).
 * Add ``honesty_prune_leaves`` (default ``False``) to ``UpliftTreeClassifier`` and
   ``UpliftRandomForestClassifier`` to undo honest splits that leave a group empty in an
-  estimation leaf (#1212).
+  estimation leaf (#1212), support sparse feature matrices across uplift trees and
+  forests (#1490), and expose ``fill()`` on uplift forest member trees (#1501).
 * Add optional ``groups`` to ``compute_dr_pseudo_outcomes`` and ``dr_score`` for grouped
   cross-fitting (#1097).
 * Add ``preliminary_effect_learner`` and ``opt_reweighted`` (default ``True``) to
   ``BaseDRIVLearner`` and subclasses (#1250).
-* Add the experimental ``causalml.optimize.bandit`` module with
-  ``BatchedEffectThompsonSampler`` (odds-ratio Thompson sampling) and
-  ``BetaBernoulliThompsonSampler`` for batched adaptive experiments with binary
-  outcomes. It is not exported from ``causalml.optimize`` (#1058).
 
 Compatibility & Packaging
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 * Support scikit-learn 1.10 in ``LogisticRegressionPropensityModel`` after removal of
   ``penalty`` in ``LogisticRegressionCV`` (#1108).
 * Exclude ``jax==0.12.2`` from the ``jax`` extra (incompatible with ``flax==0.12.12``)
-  (#1180) and fix ``SemiSynthDataGenerator.fit`` on NumPy 2.4+ (#1185).
+  (#1180), cap ``numpy<2.6`` on the ``tf`` extra (#1331), fix
+  ``SemiSynthDataGenerator.fit`` on NumPy 2.4+ (#1185), restore pandas 3 compatibility
+  in ``load_data``, ``scatter_plot_summary``, and the counterfactual unit selection
+  notebook (#1111, #1146, #1196), and update documentation examples and notebooks for
+  NumPy 2.4 and pandas 3 (#1503).
 * Drop unused runtime dependencies ``black`` and ``graphviz`` from ``pyproject.toml``
   (#1057).
 
 Behavior Changes
 ~~~~~~~~~~~~~~~~
-* **Trees:** default ``groups_penalty`` to ``0`` and scale nonzero values independently
-  of sample size and outcome units in ``CausalTreeRegressor`` and
-  ``CausalRandomForestRegressor`` (#1228); divide weighted group sums by weight totals
-  instead of row counts, changing
-  ``sample_weight`` and causal forest bootstrap predictions (#1131); measure
-  ``standard_mse`` around each group's own mean (#1194); compute uplift tree
-  ``feature_importances_`` from split gains (#1171); stop bootstrapping honest/``IDDP``
-  trees in ``UpliftRandomForestClassifier`` (#1186); fix missing-value split placement
-  (#1210), detection across all features (#1231), and ``decision_path`` routing (#1208).
-* **Meta-learners & IV:** cross-fit ``BaseRLearner`` propensity models per arm/learner
-  when ``p=None`` (#1073); fix ``BaseRLearner.estimate_ate`` SE scaling and
+* **Trees & forests:** use full binary entropy in ``KL``/``ED``/``Chi``/``IDDP`` uplift
+  split normalization, restoring feature-sign symmetry and changing default uplift trees
+  (#1476); record squared ``t_test`` split scores as cumulative subtree impurity for
+  ``ccp_alpha`` pruning and ``feature_importances_``, changing ``t_test`` ``ccp_alpha``
+  and ``tree_.impurity`` scale (#1475); split on features that are constant apart from
+  missing values (#1488); reject causal tree splits that leave a child without control
+  or treatment rows (#1442); weight held-out fold scoring in ``ccp_alpha="cv"`` by
+  ``sample_weight`` (#1439), average the CV penalty over all folds (#1368), and split
+  negative-``causal_mse`` nodes under ``max_leaf_nodes`` (#1256); default
+  ``groups_penalty`` to ``0`` and scale nonzero values independently of sample size and
+  outcome units (#1228); divide weighted group sums by weight totals instead of row
+  counts (#1131); measure ``standard_mse`` around each group's own mean (#1194); compute
+  uplift tree ``feature_importances_`` from split gains (#1171) and honest uplift tree
+  p-values from estimation-row counts (#1408); stop bootstrapping honest/``IDDP`` trees
+  in ``UpliftRandomForestClassifier`` (#1186); fix missing-value split placement
+  (#1210), detection across all features (#1231), and ``decision_path`` routing (#1208);
+  default ``plot_causal_tree(treatment_groups=None)`` to count all groups with control
+  first (#1489).
+* **Meta-learners, propensity & IV:** default ``bootstrap_size`` to the input row count
+  instead of ``10000`` across meta-learners (#1249); cross-fit ``BaseRLearner`` outcome
+  and propensity models per ``{group, control}`` arm on shared stratified folds when
+  ``p=None`` (#1073, #1350, #1441); fix ``BaseRLearner.estimate_ate`` SE scaling and
   multi-treatment control pooling (#1072, #1157); weight ``BaseDRLearner.estimate_ate``
-  SE by propensity score (#1110); use the instrument (not treatment) and fix ATE SE
-  scaling in ``BaseDRIVLearner`` (#1159); preserve negative compliance sign when clipping
-  in ``BaseDRIVLearner`` (#1226); weight the ``BaseDRIVLearner`` effect model by
-  ``(pZ * (1 - pZ) * compliance)**2`` (with ``pZ * (1 - pZ)`` normalized by its mean)
-  and match ``p``/``pZ`` Series by position (#1250); return the LATE and variance of the
-  doubly robust score from ``BaseDRIVLearner.estimate_ate`` instead of the mean predicted
-  effect, and require ``assignment`` and ``pZ`` with ``pretrain=True`` (#1265).
-* **Evaluation & sensitivity:** average over tied scores in ``get_cumlift``,
-  ``get_qini``, and ``get_toc`` so curves do not depend on row order (#1079); keep
-  tied scores together in ``get_tmlegain`` and ``get_tmleqini`` to prevent
-  row-order-dependent TMLE AUUC and Qini scores (#1355); scale
-  unnormalized ``auuc_score``/``qini_score`` bootstrap half-samples to full sample size
-  (#1104); fit an outcome model (instead of CATE predictions) for ``rsqs``/``partial_rsqs``
-  in ``SensitivitySelectionBias`` (#1168); bin discrete features individually in KL/ED/Chi
-  filters (#1176); lower default LightGBM ``num_leaves`` in CATE scoring from 64 to 31
-  (#1042).
-* **TMLE & policy:** compare each treatment only with control and include all segment
-  rows in ``TMLELearner.estimate_ate`` (#1075, #1149); return the treat-class probability
-  from ``PolicyLearner.predict_proba`` when ``classes_`` includes ``0`` (#1081).
-* **Datasets:** fit ``SemiSynthDataGenerator`` leaf values on each arm's own rows
-  given the previous prediction, changing generated data and custom ``lambdas``
-  scaling, and remove unused ``continuous_objective`` (#1241).
+  SE by propensity score (#1110) and clip DR-learner propensities before inverting
+  (#1324); reject non-1-D propensity scores (including ``(n, 1)``) across meta-learners,
+  ``compute_r_residuals``, and ``compute_dr_pseudo_outcomes`` (#1349, #1360, #1370,
+  #1428), and document pairwise multi-treatment propensity scores (#1379); return
+  ``self`` from ``PropensityModel.fit`` and ``GradientBoostedPropensityModel.fit``
+  (#1448); use the instrument and fix SE scaling (#1159), preserve negative compliance
+  sign when clipping (#1226), weight the effect model by normalized
+  ``(pZ * (1 - pZ) * compliance)**2`` (#1250), and return the LATE and doubly-robust
+  score variance from ``BaseDRIVLearner.estimate_ate`` (requiring ``assignment`` and
+  ``pZ`` with ``pretrain=True``) (#1265).
+* **Evaluation, sensitivity & filters:** use out-of-fold predictions in
+  ``SensitivityMSM`` (#1285), validate ``gamma`` (#1399), and document that its
+  elementwise bounds are conservative rather than sharp (#1484); sum segment variances
+  rather than bounds for TMLE gain and Qini confidence bands (#1407); average over tied
+  scores in ``get_cumlift``, ``get_qini``, and ``get_toc`` (#1079), keep tied and
+  missing scores grouped in ``get_tmlegain``/``get_tmleqini`` (#1356, #1471), return
+  exact zero TOC for constant model scores (#1429) and constant true effects (#1525),
+  report ``NaN`` p-values for constant-score models (#1500), and reject normalization
+  scales that are zero up to floating-point rounding (#1480); scale unnormalized
+  ``auuc_score``/``qini_score`` half-sample bootstraps to full sample size (#1104);
+  reject nonbinary treatments in ``compute_dr_pseudo_outcomes``, ``dr_score``, and
+  ``plug_in_t_score`` (#1465), missing values or assignments in ``policy_risk`` (#1416,
+  #1499), ``get_uplift_best`` (#1397), ``CounterfactualValueEstimator.predict_best``
+  (#1462), ``get_pns_bounds`` (#1393, #1456), and CATE model comparisons (#1317), and
+  return ``NaN`` for missing targets/inputs in ``gini`` (#1431) and ``mape`` (#1521);
+  fit an outcome model for ``SensitivitySelectionBias`` ``rsqs`` (#1168); make F and LR
+  filter scores unit-invariant (#1321) and bin discrete features individually in
+  KL/ED/Chi filters (#1176); lower default LightGBM ``num_leaves`` in CATE scoring from
+  64 to 31 (#1042).
+* **TMLE, policy & encoders:** compare each treatment only with control, include all
+  segment rows, and average multi-treatment ``TMLELearner.estimate_ate`` effects over
+  all rows using joint propensities (#1075, #1149, #1509); pass ``random_state`` to the
+  default outcome and policy models in ``PolicyLearner`` (#1505) and return the
+  treat-class probability from ``PolicyLearner.predict_proba`` when ``classes_``
+  includes ``0`` (#1081); validate fitted ``feature_names_in_`` (#1468) and replace the
+  ``-98765`` missing-value sentinel with a pickle-safe enum marker (#1427) in
+  ``LabelEncoder`` and ``OneHotEncoder``.
+* **Datasets:** stop suppressing global warnings on ``causalml.dataset.synthetic``
+  import (#1445); preserve the caller's global NumPy RNG state in
+  ``SemiSynthDataGenerator.fit`` (#1483), fit its leaf values on each arm's own rows,
+  and remove unused ``continuous_objective`` (#1241); score all ``miu_cv`` candidates on
+  shared per-repetition splits (#1422); fit the propensity model on training rows only
+  in ``get_synthetic_preds_holdout`` (#1260).
 
 Bug Fixes
 ~~~~~~~~~
 * **Meta-learners & IV:** fix ``DRIVLearner.fit_predict`` argument order, ``pZ``
-  forwarding in ``estimate_ate``, and per-treatment bootstrap intervals in
-  ``BaseDRIVLearner`` (#1087, #1238); use outcome probabilities in ``BaseDRClassifier``
-  (#1100); reset/align propensities in ``BaseXRegressor``/``BaseXClassifier`` (#1129,
-  #1183); fix ``BaseRLearner`` pretrain missing treatments, stale propensities, and
-  weighted bootstraps (#1147, #1184, #1218); preserve pandas columns/dtypes in S-learners
-  (#1125); keep ``fit()`` state after bootstrap CIs (#1164), reproducible S/X-learner CIs
-  (#1041), ``get_params`` on ``XGBTRegressor``/``MLPTRegressor``/``XGBDRRegressor``
-  (#1101), current ``ate_alpha`` in ``LRSRegressor.estimate_ate`` (#1223), and
-  positional indexing when bootstrapping Series with custom index labels (#1236);
-  keep stored ``bootstrap_models_`` after
-  ``BaseTLearner.estimate_ate(pretrain=True, bootstrap_ci=True)`` (#1239).
-* **Trees & forests:** honor ``set_params(evaluationFunction=...)`` and fix
-  ``prune``/``prune_fraction`` with missing values or refit in uplift trees (#1172,
-  #1205); accept string labels, honor ``set_params``, and restore state after
-  ``predict(with_outcomes=True)`` in ``CausalRandomForestRegressor`` (#1155, #1162,
-  #1219); compute ``CausalTreeRegressor`` node p-values by row position (#1220); compute
-  uplift deltas before adding generated output columns (#1225).
-* **Metrics, propensity & matching:** cast ``pehe`` inputs to float to avoid integer
-  overflow (#1237); preserve small p-values in ``FilterSelect.filter_LR``, bootstrapped
-  RATE/Qini scores, and uplift trees (#1201); honor ``early_stopping_rounds`` in
-  ``GradientBoostedPropensityModel`` (#1230); apply ``clip_bounds`` to user propensity
-  models (#1043); apply ``normalize`` and ATE bounds in TMLE gain/Qini (#1114, #1122,
-  #1165); handle ties and constant targets in ``gini`` (#1061, #1142); fix
-  ``get_std_diffs`` for non-numeric and binary covariates (#1044, #1078, #1216); draw
-  ``plot_lift`` random baseline flat (#1175); fix ``SensitivitySelectionBias`` sign and
-  zero-alpha handling (#1085, #1153, #1214); fix ``NearestNeighborMatch`` candidate,
-  zero-caliper, duplicate-index, and small-group cases (#1076, #1161, #1163, #1192);
-  avoid mutating input, handle binary/constant features, and avoid integer overflow in
-  the F and LR filters in ``FilterSelect`` (#1080, #1191, #1299); skip
-  ``MatchOptimizer`` trials without both arms (#1246).
-* **Optimization & datasets:** create per-instance default models, use supplied
-  ``treatment_learner``, honor ``clip_bounds < 0.001``, and accept pandas inputs in
-  ``PolicyLearner`` (#1089, #1177, #1195, #1222); order ``get_treatment_costs`` columns
-  by condition (#1065); fix ``CounterfactualUnitSelector`` zero-``sigma`` and per-arm
-  gain-equality cases (#1066, #1084); accept pandas Series for ``y_proba`` and
-  ``value`` in ``CounterfactualValueEstimator`` (#1244); reject boolean and
-  non-integer ``replication`` indices in ``fetch_ihdp`` (#1252); generate requested
-  decrease in ``make_uplift_classification`` (#1217).
+  forwarding in ``estimate_ate``, per-treatment bootstrap intervals, and Polars/mixed
+  propensity handling in ``BaseDRIVLearner`` (#1087, #1238, #1482); fix classifier
+  meta-learners when an arm has a single observed outcome (#1403) and use outcome
+  probabilities in ``BaseDRClassifier`` (#1100); prevent ``BaseRLearner`` from sharing
+  models across fits (#1282), preserve DataFrame columns/dtypes (#1102), return
+  ``predict_proba`` scores from ``predict`` (#1288), and fix pretrain, stale
+  propensities, evaluation-row bootstrap propensities, and weighted bootstraps (#1147,
+  #1184, #1218, #1487); reset/align propensities, restore control models after
+  bootstrapping, and skip empty groups when predicting with outcomes in X-learners
+  (#1129, #1183, #1297, #1507); reject simultaneous ``return_ci`` and
+  ``return_components`` in ``BaseTLearner.fit_predict`` (#1486); fingerprint
+  categorical/nullable/canonical sparse ``X`` and keep DR-learner ATE CIs invariant to
+  row order (#1359, #1366, #1481); accept single-column outcomes/treatments in
+  ``TMLELearner.estimate_ate`` (#1504); accept pandas DataFrames in PyTorch
+  ``CEVAE.predict`` (#1502); preserve pandas columns/dtypes in S-learners (#1125); keep
+  ``fit()`` state and ``bootstrap_models_`` after bootstrap CIs (#1164, #1239), keep
+  S/X-learner CIs reproducible (#1041), forward ``verbose`` in ``fit_predict`` (#1446),
+  handle zero total importance in ``Explainer`` (#1467), fix ``get_params`` (#1101) and
+  ``ate_alpha`` (#1223), and match Series by position in bootstraps (#1236, #1254).
+* **Trees & forests:** fix ``splitter="random"`` on Windows (#1443); support sparse
+  ``X`` and ``ccp_alpha="cv"`` with ``node_pvalues`` (#1354, #1372), plot causal trees
+  without ``groups_cnt`` (#1290), accept array/Index feature names in uplift tree plots
+  (#1489), fix split-default docstrings in causal trees and forests (#1457), and index
+  bootstrap/p-value rows by position (#1220, #1369); keep honest estimates when pruning
+  uplift trees (#1378), honor ``set_params(evaluationFunction=...)``, and fix
+  ``prune``/``prune_fraction`` with NaNs or refits (#1172, #1205); accept string labels,
+  honor ``set_params``, and make ``predict(with_outcomes=True)`` thread-safe without
+  mutating estimator state in ``CausalRandomForestRegressor`` (#1155, #1162, #1219,
+  #1495); align uplift forest ``sample_weight`` by position (#1221) and compute uplift
+  deltas before adding output columns (#1225).
+* **Metrics, propensity & matching:** cast narrow floats to float64 before propensity
+  clipping and MSM bounds (#1385, #1420); keep ``compute_r_residuals`` aligned for
+  single-column inputs (#1415), honor ``early_stopping_rounds`` (#1230), and validate
+  and apply ``clip_bounds`` (#1043, #1105, #1312); avoid integer overflow in ``pehe``,
+  ``dr_score``, ``rlearner_score``, ``ape``, ``mape``, ``smape``, and F/LR filters
+  (#1237, #1271, #1275, #1294, #1300, #1389, #1444); score single-class binary subgroups
+  and single-column inputs in ``logloss`` (#1395, #1523), skip empty groups in
+  ``regression_metrics`` (#1507), accept single-column inputs in
+  ``rmse``/``mape``/``smape``/``gini`` (#1335, #1337, #1418), fix ``gini``
+  integer/boolean/tie/constant cases (#1061, #1142, #1270, #1305) and ``smape`` missing
+  predictions (#1329); handle zero normalization scales and incomplete ``tau`` in uplift
+  curves (#1281, #1377), preserve a column named ``cumsum_tr`` in ``get_qini`` (#1463),
+  and fix TMLE gain/Qini normalization and bounds (#1114, #1122, #1165); validate
+  outcome shapes and bootstrap CATE settings and preserve DataFrame columns in CATE
+  scorers (#1273, #1295, #1515), score treat-all/treat-none and check lengths in
+  ``policy_risk`` (#1318, #1387), preserve small p-values (#1201), preserve the
+  ``treatment_indicator`` column in F/LR filters (#1510), and validate
+  ``FilterSelect.filter_D`` comparison groups (#1375); handle boolean outcomes,
+  ``alpha_range`` copying, and selection-bias signs/limits in sensitivity analysis
+  (#1082, #1085, #1153, #1214, #1309, #1348, #1430); handle nullable, missing,
+  categorical, non-numeric covariates, and reordered weight Series in ``get_std_diffs``
+  (#1044, #1078, #1216, #1332, #1383, #1417, #1494) and fix ``plot_lift`` baseline
+  (#1175); fix ``NearestNeighborMatch`` boolean scores, signed int64 overflow,
+  zero-caliper, missing-score, ``unmatched`` column, duplicate-index, and small-group
+  cases (#1076, #1161, #1163, #1192, #1258, #1323, #1362, #1405, #1449, #1473, #1517)
+  and fix ``MatchOptimizer`` distinct-user counts, inclusive ``min_users_per_group``
+  boundary, and ``ps_col``-based defaults (#1246, #1352, #1479, #1506).
+* **Optimization, encoders & datasets:** fix ``PolicyLearner`` per-fold cloning,
+  binary/single-column inputs, ``clip_bounds``, and pandas support (#1089, #1177, #1195,
+  #1222, #1259, #1283, #1347, #1381); validate condition matches, label counts, and 1-D
+  column shapes in value optimization (#1065, #1244, #1316, #1447, #1455, #1519) and fix
+  ``CounterfactualUnitSelector`` edge cases (#1066, #1084, #1328, #1333); handle
+  nullable/string/categorical columns, ``set_params(min_obs=...)``, and non-default
+  indices in ``LabelEncoder``, ``OneHotEncoder``, ``cat_transform``, and ``load_data``
+  (#1062, #1093, #1123, #1304, #1306, #1344, #1345, #1391); fix
+  ``SemiSynthDataGenerator`` row count and ``y_w`` column preservation (#1269, #1454),
+  ``fetch_ihdp`` replication validation (#1252), synthetic plotting/naming/holdout
+  helpers (#1346, #1419, #1450, #1464), and uplift classification data generators
+  (#1217, #1264, #1296, #1320, #1401).
 
 Performance
 ~~~~~~~~~~~
 * Vectorize group counting in ``CausalTreeRegressor`` (#1132).
-* Speed up ``NearestNeighborMatch.match(replace=False)`` with NumPy arrays (#1143).
+* Speed up ``NearestNeighborMatch.match(replace=False)`` with NumPy arrays (#1143) and
+  reduce memory allocation in replacement matching by gathering positional indexes
+  (#1404).
 
 0.18.0 (Oct 2026)
 -----------------
