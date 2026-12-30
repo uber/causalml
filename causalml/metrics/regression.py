@@ -91,6 +91,9 @@ def smape(y, p):
 
 def rmse(y, p):
     """Root Mean Squared Error (RMSE).
+
+    Inputs must have matching shapes, treating (n,) and (n, 1) as equivalent.
+
     Args:
         y (numpy.array): target
         p (numpy.array): prediction
@@ -99,9 +102,7 @@ def rmse(y, p):
         e (numpy.float64): RMSE
     """
 
-    # check and get number of samples
-    assert y.shape == p.shape
-
+    # mse validates the shapes and pairs (n,) with (n, 1) without broadcasting.
     return np.sqrt(mse(y, p))
 
 

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from numpy import isclose
 from causalml.metrics.classification import logloss
-from causalml.metrics.regression import ape, gini, mape, smape
+from causalml.metrics.regression import ape, gini, mape, regression_metrics, rmse, smape
 from causalml.metrics.visualize import qini_score
 
 
@@ -148,6 +148,36 @@ def test_smape_unchanged_for_non_degenerate_input():
     p = np.array([1.1, 1.8, 4.4, 7.0])
 
     assert isclose(smape(y, p), 0.1072681704260651)
+
+
+@pytest.mark.parametrize(
+    "y_shape, p_shape", [((4,), (4, 1)), ((4, 1), (4,)), ((2, 2), (2, 2))]
+)
+def test_rmse_accepts_compatible_shapes(y_shape, p_shape):
+    y = np.array([1.0, 2.0, 4.0, 5.0]).reshape(y_shape)
+    p = np.array([1.0, 2.0, 4.0, 1.0]).reshape(p_shape)
+    assert isclose(rmse(y, p), 2.0)
+
+
+@pytest.mark.parametrize("shape", [(2,), (1, 3), (3, 2)])
+def test_rmse_rejects_incompatible_shapes(shape):
+    with pytest.raises(ValueError):
+        rmse(np.ones(3), np.ones(shape))
+
+
+@pytest.mark.parametrize("w", [None, np.array([0, 1, 0, 1])])
+def test_regression_metrics_accept_single_columns(w, caplog):
+    y = np.array([1.0, 2.0, 4.0, 5.0])
+    p = np.array([1.0, 2.0, 4.0, 1.0])
+
+    logs = []
+    with caplog.at_level("INFO", logger="causalml"):
+        for args in [(y, p), (y, p[:, None]), (y[:, None], p)]:
+            caplog.clear()
+            regression_metrics(*args, w)
+            logs.append(caplog.messages)
+    assert logs[0]
+    assert logs[1] == logs[2] == logs[0]
 
 
 def test_gini_tied_predictions_do_not_depend_on_row_order():
