@@ -199,6 +199,20 @@ def test_gini_perfect_and_untied_predictions_unchanged():
     assert isclose(gini(y, p), 0.6518378939231072)
 
 
+@pytest.mark.parametrize(
+    "y, p",
+    [
+        ([1, 2, 3], [np.nan, 2, 3]),
+        ([1, 2, 3], [None, 2, 3]),
+        ([1, 2, 3], [np.nan, np.nan, np.nan]),
+        ([1, 1, 1], [1, np.nan, 3]),
+        ([1, np.nan, 3], [1, 2, 3]),
+    ],
+)
+def test_gini_returns_nan_for_missing_values(y, p):
+    assert np.isnan(gini(np.array(y), np.array(p)))
+
+
 def test_gini_constant_target_scores_zero():
     # a constant target has nothing to rank; it must not read as a
     # perfect score (or NaN when the constant is zero)

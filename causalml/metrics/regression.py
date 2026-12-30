@@ -1,5 +1,6 @@
 import logging
 import numpy as np
+import pandas as pd
 from sklearn.metrics import mean_squared_error as mse
 from sklearn.metrics import mean_absolute_error as mae  # noqa
 from sklearn.metrics import r2_score  # noqa
@@ -114,12 +115,16 @@ def gini(y, p):
         p (numpy.array): prediction of shape (n,) or (n, 1)
 
     Returns:
-        e (numpy.float64): normalized Gini coefficient
+        e (numpy.float64): normalized Gini coefficient, or NaN if either input
+            contains missing values
     """
 
     y = column_or_1d(y, dtype=float)
     p = column_or_1d(p)
     check_consistent_length(y, p)
+    # Sorting would rank missing predictions last, potentially giving a perfect score.
+    if pd.isna(y).any() or pd.isna(p).any():
+        return np.nan
     if y.size and np.all(y == y.flat[0]):
         # A constant target has no variation to rank: every ordering
         # gives the same Lorenz curve, so the normalized coefficient
