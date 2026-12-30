@@ -1,3 +1,4 @@
+from threading import Lock
 from typing import Union
 
 from contextlib import contextmanager
@@ -8,7 +9,9 @@ from warnings import catch_warnings, simplefilter, warn
 
 from sklearn.exceptions import DataConversionWarning
 from sklearn.metrics import r2_score
+from sklearn.utils import parallel
 from sklearn.utils.validation import (
+    check_is_fitted,
     check_random_state,
     _check_sample_weight,
     validate_data,
@@ -17,7 +20,11 @@ from sklearn import __version__ as sklearn_version
 from sklearn.ensemble._forest import MAX_INT
 from sklearn.ensemble._forest import ForestRegressor
 from sklearn.ensemble._forest import compute_sample_weight, issparse
-from sklearn.ensemble._forest import _generate_sample_indices, _get_n_samples_bootstrap
+from sklearn.ensemble._forest import (
+    _generate_sample_indices,
+    _get_n_samples_bootstrap,
+    _partition_estimators,
+)
 
 from .causaltree import CausalTreeRegressor
 from ._tree import get_check_y_params
@@ -678,18 +685,26 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
         if not with_outcomes:
             return super().predict(X)
 
-        # The wider output is only for this call: restore the fitted state so that
-        # later predict() and calculate_error() calls return treatment effects again.
-        n_outputs = self.n_outputs_
-        try:
-            self.n_outputs_ = self.max_outputs_
-            for estimator in self.estimators_:
-                estimator._with_outcomes = True
-            return super().predict(X)
-        finally:
-            self.n_outputs_ = n_outputs
-            for estimator in self.estimators_:
-                estimator._with_outcomes = False
+        # As ForestRegressor.predict, but without changing the forest or its trees:
+        # another thread may call predict() on them at the same time.
+        check_is_fitted(self)
+        X = self._validate_X_predict(X)
+
+        n_jobs, _, _ = _partition_estimators(self.n_estimators, self.n_jobs)
+        y_hat = np.zeros((X.shape[0], self.max_outputs_), dtype=DOUBLE)
+        lock = Lock()
+
+        def accumulate(tree):
+            prediction = tree.predict(X, with_outcomes=True, check_input=False)
+            with lock:
+                y_hat[:] += prediction
+
+        # scikit-learn's versions pass its configuration on to the threads.
+        parallel.Parallel(n_jobs=n_jobs, verbose=self.verbose, require="sharedmem")(
+            parallel.delayed(accumulate)(tree) for tree in self.estimators_
+        )
+        y_hat /= len(self.estimators_)
+        return y_hat
 
     def calculate_error(
         self,

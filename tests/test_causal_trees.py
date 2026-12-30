@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
 from scipy.stats import norm, ttest_ind
+from sklearn import config_context
 from sklearn.base import clone
 from numpy.testing import assert_array_almost_equal
 from sklearn.exceptions import NotFittedError
@@ -338,6 +339,47 @@ class TestCausalRandomForestCase(CausalTreeBase):
         if n_treatments == 1:
             crforest_test_var = crforest.calculate_error(X_train=X_train, X_test=X_test)
             assert crforest_test_var.shape[0] == X_test.shape[0]
+
+
+def test_causal_forest_effects_during_predict_with_outcomes(monkeypatch):
+    X, treatment, y = _heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=3, n_jobs=1, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    effects = forest.predict(X)
+    expected = np.mean(
+        [tree.predict(X, with_outcomes=True) for tree in forest.estimators_], axis=0
+    )
+
+    tree = forest.estimators_[0]
+    predict = tree.predict
+    nested = []
+
+    def predict_with_nested_call(X, **kwargs):
+        if not nested:
+            nested.append(None)
+            nested[0] = forest.predict(X)
+        return predict(X, **kwargs)
+
+    monkeypatch.setattr(tree, "predict", predict_with_nested_call)
+    actual = forest.predict(X, with_outcomes=True)
+
+    np.testing.assert_array_equal(nested[0], effects)
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_causal_forest_predict_with_outcomes_uses_the_sklearn_config():
+    X, treatment, y = _heterogeneous_effect_data()
+    forest = CausalRandomForestRegressor(
+        n_estimators=4, n_jobs=2, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    X[0, 0] = np.inf
+
+    with config_context(assume_finite=True):
+        outcomes = forest.predict(X, with_outcomes=True)
+        effects = forest.predict(X)
+
+    np.testing.assert_allclose(outcomes[:, 2], effects)
 
 
 def _heterogeneous_effect_data(n=2000, base_effect=2.0):
