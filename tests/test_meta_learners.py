@@ -3166,6 +3166,31 @@ def test_fit_returns_self_classifier(Cls, kwargs):
     assert _sklearn_fit(m) is m, f"{Cls.__name__}.fit() must return self"
 
 
+@pytest.mark.parametrize(
+    "Cls,kwargs",
+    [
+        (BaseSRegressor, {"learner": _DT_REG}),
+        (BaseSClassifier, {"learner": _DT_CLF}),
+        (BaseTRegressor, {"learner": _DT_REG}),
+        (BaseTClassifier, {"learner": _DT_CLF}),
+        (BaseXRegressor, {"learner": _DT_REG}),
+        (BaseXClassifier, {"outcome_learner": _DT_CLF, "effect_learner": _DT_REG}),
+        (BaseDRRegressor, {"learner": _DT_REG}),
+        (BaseDRClassifier, {"learner": _DT_CLF, "treatment_effect_learner": _DT_REG}),
+    ],
+)
+def test_fit_predict_verbose(Cls, kwargs, caplog):
+    """fit_predict() logs the error metrics by default but not with verbose=False."""
+    y = _Y_BIN if "Classifier" in Cls.__name__ else _Y_CONT
+    data = dict(X=_X, treatment=_TREATMENT, y=y, p=np.full(_N, 0.5))
+    learner = Cls(**kwargs)
+    with caplog.at_level("INFO", logger="causalml"):
+        learner.fit_predict(**data, verbose=False)
+        assert "Error metrics" not in caplog.text
+        learner.fit_predict(**data)
+        assert "Error metrics" in caplog.text
+
+
 def test_xgb_rregressor_clone_no_kwargs():
     """XGBRRegressor() (no extra kwargs) clones cleanly; xgb_kwargs stored verbatim."""
     r = XGBRRegressor()

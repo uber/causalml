@@ -553,7 +553,11 @@ class BaseDRIVLearner(SerializableLearner):
             pZ = self.propensity_assign
 
         te = self.predict(
-            X, treatment=treatment, y=y, return_components=return_components
+            X,
+            treatment=treatment,
+            y=y,
+            return_components=return_components,
+            verbose=verbose,
         )
 
         if not return_ci:

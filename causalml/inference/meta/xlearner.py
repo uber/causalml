@@ -299,7 +299,12 @@ class BaseXLearner(BaseLearner):
             p = self._format_p(p, self.t_groups)
 
         te = self.predict(
-            X, treatment=treatment, y=y, p=p, return_components=return_components
+            X,
+            treatment=treatment,
+            y=y,
+            p=p,
+            return_components=return_components,
+            verbose=verbose,
         )
 
         if not return_ci:

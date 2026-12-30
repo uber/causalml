@@ -468,7 +468,11 @@ class BaseDRLearner(BaseLearner):
             p = {k: to_numpy(v) for k, v in p.items()}
 
         te = self.predict(
-            X, treatment=treatment, y=y, return_components=return_components
+            X,
+            treatment=treatment,
+            y=y,
+            return_components=return_components,
+            verbose=verbose,
         )
 
         if not return_ci:
