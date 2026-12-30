@@ -1,4 +1,6 @@
+import importlib
 import random
+import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,6 +27,14 @@ from causalml.inference.meta import LRSRegressor, XGBTRegressor
 from causalml.propensity import ElasticNetPropensityModel
 
 from .const import RANDOM_SEED
+
+
+def test_import_leaves_warning_filters_alone():
+    module = importlib.import_module("causalml.dataset.synthetic")
+    with warnings.catch_warnings():
+        filters = list(warnings.filters)
+        importlib.reload(module)
+        assert warnings.filters == filters
 
 
 @pytest.mark.parametrize(

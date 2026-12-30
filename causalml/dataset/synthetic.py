@@ -16,7 +16,6 @@ except ValueError as exc:
     handle_xgboost_error(exc)
 from scipy.stats import entropy
 from colorsys import hsv_to_rgb
-import warnings
 
 from causalml.inference.meta import (
     BaseXRegressor,
@@ -29,7 +28,6 @@ from causalml.propensity import ElasticNetPropensityModel
 from causalml.metrics import plot_gain, get_cumgain
 
 plt.style.use("fivethirtyeight")
-warnings.filterwarnings("ignore")
 
 KEY_GENERATED_DATA = "generated_data"
 KEY_ACTUAL = "Actuals"
