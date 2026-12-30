@@ -675,7 +675,13 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             return 0.0
         return (1.0 - self.estimation_sample_size) / self.estimation_sample_size
 
-    def _honest_objective(self, tree, X: np.ndarray, y: np.ndarray) -> float:
+    def _honest_objective(
+        self,
+        tree,
+        X: np.ndarray,
+        y: np.ndarray,
+        sample_weight: Union[np.ndarray, None] = None,
+    ) -> float:
         """``-EMSE_tau(S, Pi)``: the splitting objective evaluated on held-out rows.
 
         Athey and Imbens (2016) select the cost-complexity penalty by scoring each
@@ -685,15 +691,19 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             sum_leaves  (n_leaf / N) * [ tau_hat^2
                                          - (1 + ratio) * (Var_t / n_t + Var_c / n_c) ]
 
-        A leaf that the held-out fold cannot support -- fewer than two rows in any
-        group, so its variance is undefined -- contributes nothing. That is what
-        penalises a tree grown deeper than the data can estimate: the extra leaves
-        stop earning their ``tau_hat^2``.
+        A leaf that the held-out fold cannot support -- fewer than two rows with a
+        positive weight in any group, so its variance is undefined -- contributes
+        nothing. That is what penalises a tree grown deeper than the data can
+        estimate: the extra leaves stop earning their ``tau_hat^2``.
+
+        With ``sample_weight``, the means and variances are weighted and every ``n``
+        and ``N`` is a sum of weights, as in the splitter.
 
         Args:
             tree: a fitted ``Tree`` (pruned or not) to route ``X`` through
             X: (np.ndarray), held-out feature matrix
             y: (np.ndarray), held-out outcomes as (samples x groups)
+            sample_weight: (np.ndarray or None), one weight per held-out row
 
         Returns:
             (float): the objective; larger is better, and 0.0 if nothing scored.
@@ -706,28 +716,36 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         n_nodes = tree.node_count
         scale = 1.0 + self._train_to_est_ratio
 
+        # Every group needs at least two rows for a usable variance.
+        usable = tree.children_left == -1
         count, mean, var = [], [], []
         for group in range(y.shape[1]):
             column = y[:, group]
             observed = ~np.isnan(column)
+            if sample_weight is not None:
+                observed &= sample_weight != 0
             values = column[observed]
             at = leaves[observed]
-            n = np.bincount(at, minlength=n_nodes).astype(np.float64)
-            total = np.bincount(at, weights=values, minlength=n_nodes)
-            total_sq = np.bincount(at, weights=values**2, minlength=n_nodes)
+            weights = (
+                np.ones(len(values))
+                if sample_weight is None
+                else sample_weight[observed]
+            )
+            n = np.bincount(at, weights=weights, minlength=n_nodes)
+            rows = np.bincount(at[weights > 0], minlength=n_nodes)
+            usable &= (rows >= 2) & (n > 0)
+            total = np.bincount(at, weights=weights * values, minlength=n_nodes)
+            total_sq = np.bincount(at, weights=weights * values**2, minlength=n_nodes)
             safe = np.where(n > 0, n, 1.0)
             group_mean = total / safe
             count.append(n)
             mean.append(group_mean)
             var.append(np.maximum(total_sq / safe - group_mean**2, 0.0))
 
-        is_leaf = tree.children_left == -1
-        # Every group needs at least two rows for a usable variance.
-        usable = is_leaf & np.all(np.vstack(count) >= 2, axis=0)
-        if not usable.any():
+        n_leaf = np.sum(np.vstack(count), axis=0)
+        if not usable.any() or n_leaf.sum() <= 0:
             return 0.0
 
-        n_leaf = np.sum(np.vstack(count), axis=0)
         per_group = np.zeros(n_nodes, dtype=np.float64)
         for group in range(1, y.shape[1]):
             tau = mean[group] - mean[0]
@@ -803,6 +821,11 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
         scores = np.zeros((len(fold_trees), alphas.size), dtype=np.float64)
         for i, (fold_tree, test_idx) in enumerate(fold_trees):
             X_test, y_test = X[test_idx], y[test_idx]
+            weight_test = (
+                None
+                if sample_weight is None
+                else np.asarray(sample_weight[test_idx], dtype=np.float64)
+            )
             for j, alpha in enumerate(alphas):
                 pruned = Tree(
                     fold_tree.n_features_in_,
@@ -810,7 +833,9 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
                     fold_tree.n_outputs_,
                 )
                 _build_pruned_tree_ccp(pruned, fold_tree.tree_, float(alpha))
-                scores[i, j] = self._honest_objective(pruned, X_test, y_test)
+                scores[i, j] = self._honest_objective(
+                    pruned, X_test, y_test, weight_test
+                )
 
         # Break ties toward the larger penalty: among equally-scoring trees the paper
         # prefers the smaller one.
