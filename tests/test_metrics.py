@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -30,6 +32,23 @@ def test_qini_score():
     # for each learner, its qini score should stay same no matter calling with another model or calling separately
     assert isclose(full_result["learner_1"], learner_1_result["learner_1"])
     assert isclose(full_result["learner_2"], learner_2_result["learner_2"])
+
+
+@pytest.mark.parametrize("label", [0, 1])
+def test_logloss_single_binary_class(label):
+    p = np.array([0.2, 0.6])
+    expected = -np.log(p if label else 1 - p).mean()
+    y = np.full(2, label)
+    assert logloss(y, p) == pytest.approx(expected)
+    assert logloss(y, np.column_stack((1 - p, p))) == pytest.approx(expected)
+
+
+def test_logloss_does_not_force_binary_labels_for_multiclass_predictions():
+    y = np.array([0, 1])
+    p = np.array([[0.7, 0.2, 0.1], [0.1, 0.7, 0.2]])
+    with patch("causalml.metrics.classification.log_loss") as loss:
+        logloss(y, p)
+    assert "labels" not in loss.call_args.kwargs
 
 
 def test_logloss_does_not_modify_prediction():
