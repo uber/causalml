@@ -1126,6 +1126,29 @@ def test_kernel_uplift_reports_missing_value_support():
 
 
 @pytest.mark.parametrize("criterion", KERNEL_UPLIFT_CRITERIA)
+def test_uplift_tree_splits_missing_values_from_a_constant(criterion):
+    """A flag stored as 1 or missing must give the same tree as 1 or 2."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    missing = rng.binomial(1, 0.3, size=2000).astype(bool)
+    X_missing = np.where(missing, np.nan, 1.0).reshape(-1, 1)
+    X_coded = np.where(missing, 2.0, 1.0).reshape(-1, 1)
+    treated = rng.binomial(1, 0.5, size=2000).astype(bool)
+    treatment = np.where(treated, "treatment", "control")
+    y = rng.binomial(1, 0.2 + 0.5 * (treated & missing))
+    model = UpliftTreeClassifier(
+        control_name="control", evaluationFunction=criterion, random_state=RANDOM_SEED
+    )
+
+    actual = clone(model).fit(X_missing, treatment=treatment, y=y)
+    expected = clone(model).fit(X_coded, treatment=treatment, y=y)
+
+    proba = actual.predict(X_missing)
+    uplift = proba[:, 1] - proba[:, 0]
+    assert uplift[missing].mean() - uplift[~missing].mean() > 0.3
+    assert_array_almost_equal(proba, expected.predict(X_coded))
+
+
+@pytest.mark.parametrize("criterion", KERNEL_UPLIFT_CRITERIA)
 def test_kernel_uplift_fit_predict_with_nan(criterion):
     """Fitting and predicting with NaNs in X yields valid probabilities."""
     X, treatment, y = _make_binary_feature_data(
@@ -1163,7 +1186,7 @@ def test_uplift_tree_prune_with_nan(rule):
     n_nodes = tree.tree_.node_count
     # The validation rows follow the same path as in predict, NaN or not.
     tree.prune(
-        X=Xn[2000:], treatment=treatment[2000:], y=y[2000:], minGain=0.01, rule=rule
+        X=Xn[2000:], treatment=treatment[2000:], y=y[2000:], minGain=0.001, rule=rule
     )
     assert 1 < tree.tree_.node_count < n_nodes
     assert np.isfinite(tree.predict(Xn)).all()

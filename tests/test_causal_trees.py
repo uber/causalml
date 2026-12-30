@@ -1846,6 +1846,25 @@ def test_group_counts_match_decision_path(mode, missing):
     assert tree._count_groups_distribution(pd.DataFrame(X), treatment) == expected
 
 
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_splits_missing_values_from_a_constant(criterion):
+    """A flag stored as 1 or missing must give the same tree as 1 or 2."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    missing = rng.binomial(1, 0.3, size=1000).astype(bool)
+    X_missing = np.where(missing, np.nan, 1.0).reshape(-1, 1)
+    X_coded = np.where(missing, 2.0, 1.0).reshape(-1, 1)
+    treatment = rng.randint(0, 2, size=1000)
+    y = 2.0 * treatment * missing + rng.normal(size=1000)
+    model = CausalTreeRegressor(criterion=criterion, random_state=RANDOM_SEED)
+
+    actual = clone(model).fit(X=X_missing, treatment=treatment, y=y)
+    expected = clone(model).fit(X=X_coded, treatment=treatment, y=y)
+
+    effect = actual.predict(X_missing)
+    assert effect[missing].mean() - effect[~missing].mean() > 1
+    np.testing.assert_allclose(effect, expected.predict(X_coded))
+
+
 @pytest.fixture
 def sparse_fit_data():
     rng = np.random.RandomState(RANDOM_SEED)
