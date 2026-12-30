@@ -1,6 +1,8 @@
 # Synthetic Validation Dataset Generator according to the paper: "Synth-Validation: Selecting the Best Causal Inference Method for a Given Dataset"
 # https://arxiv.org/pdf/1711.00083
 
+from contextlib import contextmanager
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -13,6 +15,17 @@ from functools import partial
 from sklearn.linear_model import LinearRegression
 from causalml.inference.meta import BaseXRegressor, BaseTRegressor
 from scipy.special import expit
+
+
+@contextmanager
+def _numpy_seed(seed):
+    """Seed the global NumPy random state, and put back the caller's state at the end."""
+    state = np.random.get_state()
+    np.random.seed(seed)
+    try:
+        yield
+    finally:
+        np.random.set_state(state)
 
 
 class SemiSynthDataGenerator:
@@ -42,6 +55,7 @@ class SemiSynthDataGenerator:
         self.verbose = verbose
         self.kwargs = kwargs
 
+    @_numpy_seed(42)
     def fit(
         self,
         X: pd.DataFrame,
@@ -52,7 +66,6 @@ class SemiSynthDataGenerator:
         self.X = X
         self.y = y
         self.w = w
-        np.random.seed(42)
         if initial_taus is None:
             # raw_tau
             raw_tau = y[w == 1].mean() - y[w == 0].mean()
