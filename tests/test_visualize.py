@@ -540,6 +540,29 @@ def test_tmle_tied_groups_spanning_multiple_quantiles(curve):
 
 
 @pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("tied", [False, True])
+@pytest.mark.parametrize("n_missing", [2, 12])
+def test_tmle_missing_scores_are_tied_below_present_scores(curve, tied, n_missing):
+    df = _tmle_tied_scores_frame().drop(columns="constant")
+    df["model"] = (
+        df.pop("partial").astype(float) if tied else np.arange(len(df), dtype=float)
+    )
+    df.loc[: n_missing - 1, "model"] = np.nan
+    df.loc[n_missing, "model"] = -1
+    filled = df.assign(model=df["model"].fillna(-2))
+    with_neg_inf = df.copy()
+    with_neg_inf.loc[n_missing, "model"] = -np.inf
+    kwargs = dict(inference_col=["x"], learner=LinearRegression(), n_segment=4, ci=True)
+
+    expected = curve(filled, **kwargs)
+    nullable = df.astype({"model": "Int64"})
+    for data in (df, df.sample(frac=1, random_state=42), with_neg_inf, nullable):
+        pd.testing.assert_frame_equal(
+            curve(data, **kwargs), expected, atol=1e-8, rtol=1e-8
+        )
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
 @pytest.mark.parametrize("ties_within_bins", [False, True])
 def test_tmle_scores_without_crossing_ties_preserve_previous_calculation(
     curve, ties_within_bins

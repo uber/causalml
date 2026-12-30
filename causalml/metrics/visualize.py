@@ -354,12 +354,18 @@ def _tmle_score_segments(scores, n_segment):
     cuts a tie. Otherwise, replace each such boundary with both ends of the
     tied block, so it gets a single TMLE estimate and can be interpolated
     within that block rather than ranked by the input row order.
+    Missing scores form a single tied block below all present scores.
 
     Returns the segment labels in ascending score order and, when a tie
     crosses a boundary, the actual segment sizes in the same order.
     """
+    missing = scores.isna().to_numpy()
+    if missing.any():
+        ranks = np.zeros(len(scores))
+        ranks[~missing] = scores[~missing].rank(method="dense")
+        scores = pd.Series(ranks, index=scores.index)
     segments = pd.qcut(scores.rank(method="first"), n_segment, labels=False)
-    if not scores.duplicated().any() or scores.isna().any():
+    if not scores.duplicated().any():
         return segments, None
 
     # The first-rank bins determine only the requested cut *positions* here,
@@ -432,6 +438,7 @@ def get_tmlegain(
 
     Equal model scores are kept together across quantile cuts; contributions
     within a tied block are interpolated without using input row order.
+    Missing model scores form a single tied block below all present scores.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -542,6 +549,7 @@ def get_tmleqini(
 
     Equal model scores are kept together across quantile cuts; contributions
     within a tied block are interpolated without using input row order.
+    Missing model scores form a single tied block below all present scores.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
