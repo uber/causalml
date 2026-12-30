@@ -21,6 +21,8 @@ from causalml.metrics.visualize import (
 )
 from causalml.inference.meta import LRSRegressor
 
+from .const import RANDOM_SEED
+
 
 def test_visualize_get_cumlift_errors_on_nan():
     df = pd.DataFrame(
@@ -67,6 +69,50 @@ def test_uplift_scores_reject_zero_normalization_endpoint(score):
 
     with pytest.raises(ValueError, match="normalization scale is zero"):
         score(df)
+
+
+@pytest.mark.parametrize("score", [auuc_score, qini_score])
+@pytest.mark.parametrize("scale, shift", [(1, 0), (1e-9, 0), (1, 1e6)])
+@pytest.mark.parametrize("oracle", [False, True])
+def test_uplift_scores_reject_endpoint_that_rounds_to_nonzero(
+    score, scale, shift, oracle
+):
+    # Both arms have the same outcomes in another order, so the effect is 0, but the
+    # two sums usually differ in the last digits.
+    for seed in range(20):
+        rng = np.random.RandomState(seed)
+        y = rng.rand(50).round(2) * scale
+        df = pd.DataFrame({"w": np.repeat([1, 0], 50), "model": rng.rand(100)})
+        if oracle:
+            df["tau"] = np.r_[y, -rng.permutation(y)]
+        df["y"] = np.r_[y, rng.permutation(y)] + shift
+
+        with pytest.raises(ValueError, match="normalization scale is zero"):
+            score(df)
+
+
+@pytest.mark.parametrize("score", [auuc_score, qini_score])
+@pytest.mark.parametrize("column", ["y", "tau"])
+@pytest.mark.parametrize("value", [np.inf, -np.inf])
+def test_uplift_scores_reject_endpoint_that_is_not_finite(score, column, value):
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame({"w": rng.randint(0, 2, 100), "model": rng.rand(100)})
+    df["y"] = rng.rand(100) + df["w"]
+    if column == "tau":
+        df["tau"] = 1.0
+    df.loc[5, column] = value
+
+    with pytest.raises(ValueError, match="normalization scale is not finite"):
+        score(df)
+
+
+@pytest.mark.parametrize("score", [auuc_score, qini_score])
+def test_uplift_scores_normalize_small_effects(score):
+    rng = np.random.RandomState(RANDOM_SEED)
+    df = pd.DataFrame({"w": rng.randint(0, 2, 1000), "model": rng.rand(1000)})
+    expected = score(df.assign(y=1.0 + df["w"]))
+    result = score(df.assign(y=1.0 + 1e-9 * df["w"]))
+    np.testing.assert_allclose(result, expected, atol=1e-3)
 
 
 @pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
