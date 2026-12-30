@@ -217,6 +217,25 @@ def test_counterfactual_value_estimator_keeps_masked_arrays():
     np.testing.assert_array_equal(best, [0, 2, 1, 0])
 
 
+@pytest.mark.parametrize("effect", [np.nan, np.inf, -np.inf])
+def test_predict_best_rejects_nonfinite_expected_values(effect):
+    estimator = CounterfactualValueEstimator(
+        treatment=np.array(["control", "coupon"]),
+        control_name="control",
+        treatment_names=["coupon"],
+        y_proba=np.array([0.5, 0.5]),
+        cate=np.array([[effect], [0.1]]),
+        value=np.ones(2),
+        conversion_cost=np.zeros((2, 2)),
+        impression_cost=np.zeros((2, 2)),
+    )
+
+    # Values remain available for inspection, but cannot be ranked.
+    assert not np.isfinite(estimator.predict_counterfactuals()[0, 1])
+    with pytest.raises(ValueError, match="expected values must be finite"):
+        estimator.predict_best()
+
+
 def test_unsigned_costs_keep_negative_campaign_values():
     treatment = np.array(["control", "coupon"])
     value = np.array([4, 4], dtype=np.uint8)
