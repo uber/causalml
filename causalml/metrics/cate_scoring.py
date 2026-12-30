@@ -57,6 +57,11 @@ def _resolve_outcome_learners(
     return _control_outcome_learner, _treatment_outcome_learner
 
 
+def _validate_binary_treatment(treatment):
+    if pd.isna(treatment).any() or not np.isin(treatment, [0, 1]).all():
+        raise ValueError("treatment must contain only 0 or 1.")
+
+
 def compute_dr_pseudo_outcomes(
     X,
     treatment,
@@ -137,6 +142,7 @@ def compute_dr_pseudo_outcomes(
 
     X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = np.asarray(treatment)
+    _validate_binary_treatment(treatment)
     y = np.asarray(y, dtype=float)
     p = np.asarray(p, dtype=float) if p is not None else None
 
@@ -505,6 +511,7 @@ def plug_in_t_score(
 
     X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = df[treatment_col].to_numpy()
+    _validate_binary_treatment(treatment)
     y = df[outcome_col].to_numpy(dtype=float)
 
     n = len(X)
