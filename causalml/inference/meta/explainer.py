@@ -163,10 +163,11 @@ class Explainer:
             self.models_tau = deepcopy(self.r_learners)
         for group, idx in self.classes.items():
             importance_dict[group] = self.models_tau[group].feature_importances_
+
             if self.normalize:
-                importance_dict[group] = (
-                    importance_dict[group] / importance_dict[group].sum()
-                )
+                total_importance = importance_dict[group].sum()
+                if total_importance > 0:
+                    importance_dict[group] = importance_dict[group] / total_importance
 
         return importance_dict
 
