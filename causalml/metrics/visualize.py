@@ -1143,6 +1143,9 @@ def get_std_diffs(X, W, weight=None, weighted=False, numeric_threshold=5):
     differences in covariate means between the treatment and the control.
     If weighting is set to 'False', calculate unweighted standardized
     differences. Accepts only continuous and binary numerical variables.
+    If W and weight are Series, and weight has the index labels of X in another order,
+    the weights are matched to the rows by label. This needs integer or string indexes
+    of the same dtype (not categorical) without repeated or missing labels.
     """
     cont_cols, prop_cols = _get_numeric_vars(X, threshold=numeric_threshold)
     cols = cont_cols + prop_cols
@@ -1180,6 +1183,21 @@ def get_std_diffs(X, W, weight=None, weighted=False, numeric_threshold=5):
         assert (
             weight is not None
         ), 'weight should be provided when weighting is set to "True"'
+
+        if (
+            isinstance(W, pd.Series)
+            and isinstance(weight, pd.Series)
+            and not weight.index.equals(X.index)
+            and X.index.inferred_type in ("integer", "string")
+            and weight.index.dtype == X.index.dtype
+            and weight.index.inferred_type == X.index.inferred_type
+            and X.index.is_unique
+            and weight.index.is_unique
+            and not X.index.hasnans
+            and set(X.index) == set(weight.index)
+        ):
+            # The mask selects by label but keeps the order of weight.
+            weight = weight.loc[X.index]
 
         weight_1 = weight[treat]
         weight_0 = weight[contr]
