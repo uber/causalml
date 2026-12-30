@@ -1773,6 +1773,21 @@ def test_kernel_uplift_forest_ignores_the_sample_weight_index(rows):
     np.testing.assert_allclose(preds[0], preds[1])
 
 
+@pytest.mark.parametrize("container", [list, np.array, pd.Index])
+def test_uplift_tree_plot_and_string_accept_feature_name_containers(container, capsys):
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    model = UpliftTreeClassifier(control_name=CONTROL_NAME, random_state=RANDOM_SEED)
+    model.fit(X, treatment=treatment, y=y)
+    tree = model.fitted_uplift_tree
+    names = [f"feature_{i}" for i in range(X.shape[1])]
+    expected = f"{names[tree.col]} >= {tree.value}"
+
+    uplift_tree_string(tree, container(names))
+    assert capsys.readouterr().out.startswith(f"{expected}?")
+    dot = uplift_tree_plot(tree, container(names)).to_string()
+    assert f"0 [label=<{expected.replace('>=', '&ge;')}<br/>" in dot
+
+
 def test_uplift_tree_plot_escapes_names():
     """Names holding HTML characters used to break the graph's labels, those
     ``cat_transform`` gives a binned feature (``age_<= p10 (26.99)``) included."""

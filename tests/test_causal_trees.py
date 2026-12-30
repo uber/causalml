@@ -884,6 +884,37 @@ def test_plot_causal_tree_shows_group_counts_if_collected(groups_cnt):
     assert all(("Group 0 = " in text) == groups_cnt for text in texts)
 
 
+@pytest.mark.parametrize("names", [(0, 1, 2), ("control", "a", "b"), ("z", "a", "b")])
+@pytest.mark.parametrize("n_groups", [2, 3])
+@pytest.mark.parametrize("forest", [False, True])
+def test_plot_causal_tree_counts_all_groups_by_default(names, n_groups, forest):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from causalml.inference.tree.plot import plot_causal_tree
+
+    names = names[:n_groups]
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.randn(900, 2)
+    group = rng.randint(0, n_groups, len(X))
+    y = group * X[:, 0]
+    params = dict(control_name=names[0], groups_cnt=True, max_depth=1, random_state=0)
+    if forest:
+        model = CausalRandomForestRegressor(n_estimators=1, **params)
+    else:
+        model = CausalTreeRegressor(**params)
+    model.fit(X=X, treatment=np.array(names)[group], y=y)
+
+    fig, ax = plt.subplots()
+    plot_causal_tree(model.estimators_[0] if forest else model, ax=ax)
+    root = ax.texts[0].get_text()
+    plt.close(fig)
+
+    counts = zip(names, np.bincount(group))
+    assert " ".join(f"Group {name} = {count}" for name, count in counts) in root
+
+
 def test_causal_tree_refit_without_group_counts_drops_old_counts():
     X = np.random.RandomState(RANDOM_SEED).randn(300, 2)
     treatment = np.tile([0, 1], 150)
