@@ -255,3 +255,27 @@ def test_get_uplift_best_nonfinite(bad):
 
 def test_get_uplift_best_includes_control():
     assert get_uplift_best(np.array([0.2, -0.1]), ["control", "a"]) == ["a", "control"]
+
+
+@pytest.mark.parametrize(
+    "cate, conditions",
+    [
+        (np.array([0.2]), ["control", "a", "b"]),
+        (np.array([[0.1, 0.3]]), ["control", "a"]),
+        (np.array([[0.3, 0.1]]), ["control", "a"]),
+    ],
+)
+def test_get_uplift_best_requires_one_effect_per_treatment(cate, conditions):
+    with pytest.raises(ValueError, match="conditions"):
+        get_uplift_best(cate, conditions)
+
+
+@pytest.mark.parametrize("cate", [np.array(0.2), np.zeros((2, 1, 1))])
+def test_get_uplift_best_rejects_invalid_dimensions(cate):
+    with pytest.raises(ValueError, match="cate"):
+        get_uplift_best(cate, ["control", "a"])
+
+
+def test_get_uplift_best_multiple_treatments():
+    cate = np.array([[0.1, 0.3], [-0.2, -0.1], [0.4, 0.2]])
+    assert get_uplift_best(cate, ["control", "a", "b"]) == ["b", "control", "a"]
