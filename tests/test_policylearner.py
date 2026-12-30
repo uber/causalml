@@ -272,6 +272,29 @@ def test_fit_clips_float32_propensity_below_one():
     assert np.isfinite(learner._dr_score).all()
 
 
+@pytest.mark.parametrize("seed", [RANDOM_SEED, np.random.RandomState])
+def test_random_state_makes_default_models_reproducible(seed):
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, n)
+    y = X[:, 0] + treatment * X[:, 1] + rng.normal(size=n)
+
+    learners = []
+    for global_seed in range(3):
+        np.random.seed(global_seed)
+        random_state = seed(RANDOM_SEED) if callable(seed) else seed
+        learner = PolicyLearner(random_state=random_state)
+        learners.append(learner.fit(X, treatment=treatment, y=y, p=np.full(n, 0.5)))
+
+    X_new = rng.normal(size=(1000, 3))
+    for learner in learners[1:]:
+        np.testing.assert_array_equal(learner._dr_score, learners[0]._dr_score)
+        np.testing.assert_array_equal(
+            learner.predict(X_new), learners[0].predict(X_new)
+        )
+
+
 def test_default_models_are_not_shared_between_learners():
     # The defaults used to be created once in the signature, so fitting a second
     # learner replaced the policy of the first.
