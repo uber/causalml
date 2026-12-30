@@ -337,11 +337,11 @@ class NearestNeighborMatch:
                             to_pairs_list.append(to_idx)
                             unmatched[available[pos]] = False
             else:
-                match_to["unmatched"] = True
+                unmatched = pd.Series(True, index=match_to.index)
 
                 for from_idx in from_indices:
                     dist = _abs_difference(
-                        match_to.loc[match_to.unmatched, score_col],
+                        match_to.loc[unmatched, score_col],
                         match_from.loc[from_idx, score_col],
                     )
                     # Stop early once the control pool is exhausted; otherwise
@@ -365,7 +365,7 @@ class NearestNeighborMatch:
                             to_idx_matched.append(to_idx)
                             from_pairs_list.append(from_idx)
                             to_pairs_list.append(to_idx)
-                            match_to.loc[to_idx, "unmatched"] = False
+                            unmatched.loc[to_idx] = False
 
         # Persist the (from, to) pair mapping so callers can join matched pairs
         # back onto the original data without re-running the matching. See

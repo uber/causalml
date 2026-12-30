@@ -286,6 +286,25 @@ def test_nearest_neighbor_match_numpy_and_nullable_scores_agree(
     pd.testing.assert_frame_equal(results[0][1], results[1][1])
 
 
+@pytest.mark.parametrize("dtype", ["Float64", "object"])
+@pytest.mark.parametrize("caliper", [0, 0.2])
+def test_nearest_neighbor_match_score_column_named_unmatched(dtype, caliper):
+    """The name of the score column must not change which rows are matched."""
+    df = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            "unmatched": pd.Series([0.2, 0.5, 0.5, 0.5, 0.2, 0.9], dtype=dtype),
+        }
+    )
+
+    psm = NearestNeighborMatch(caliper=caliper, replace=False, shuffle=False)
+    matched = psm.match(data=df, treatment_col=TREATMENT_COL, score_cols=["unmatched"])
+
+    # Row 2 stays unmatched because row 1 already uses the only control at 0.5.
+    assert psm.matched_indexes_.values.tolist() == [[0, 4], [1, 3]]
+    pd.testing.assert_frame_equal(matched, df.loc[[0, 1, 4, 3]])
+
+
 def test_match_optimizer(generate_unmatched_data):
     df, features = generate_unmatched_data()
 
