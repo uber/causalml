@@ -147,3 +147,16 @@ def test_policy_risk_rejects_missing_effects(tau_hat):
 
     with pytest.raises(ValueError, match="missing"):
         policy_risk(y, treatment, tau_hat)
+
+
+@pytest.mark.parametrize("missing", [np.nan, None, pd.NA])
+def test_policy_risk_rejects_missing_assignment(missing):
+    with pytest.raises(ValueError, match="treatment.*missing"):
+        policy_risk([1, 1], [missing, 0], [1, -1])
+
+
+def test_policy_risk_accepts_string_assignments():
+    assert (
+        policy_risk([1, 0], ["offer", "holdout"], [1, -1], control_name="holdout")
+        == 0.5
+    )
