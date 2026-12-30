@@ -9,6 +9,7 @@ import hashlib
 import logging
 import os
 import shutil
+import tempfile
 from pathlib import Path
 from urllib.request import urlretrieve
 
@@ -87,16 +88,11 @@ def fetch_remote(
         OSError: if the file is absent and ``download_if_missing`` is False
         OSError: if the digest does not match after downloading
     """
-    path = get_data_home(data_home) / filename
+    data_home = get_data_home(data_home)
+    path = data_home / filename
 
-    if path.exists():
-        if _sha256(path) == sha256:
-            return path
-        logger.warning(
-            f"cached {dataset_name} at {path} does not match its expected digest; "
-            "re-downloading"
-        )
-        path.unlink()
+    if path.exists() and _sha256(path) == sha256:
+        return path
 
     if not download_if_missing:
         raise OSError(
@@ -105,24 +101,42 @@ def fetch_remote(
             f"(source: {url})."
         )
 
-    logger.info(f"downloading {dataset_name} from {url}")
-    try:
-        urlretrieve(url, path)
-    except Exception as exc:
-        if path.exists():
-            path.unlink()
-        raise OSError(
-            f"failed to download {dataset_name} from {url}. The benchmark datasets "
-            f"are fetched from their original hosts, which do move; see "
-            f"docs/datasets.rst for the current source."
-        ) from exc
-
-    digest = _sha256(path)
-    if digest != sha256:
-        path.unlink()
-        raise OSError(
-            f"{dataset_name} downloaded from {url} has SHA256 {digest}, expected "
-            f"{sha256}. The file at that URL has changed, so it is not the version "
-            f"these results were produced with."
+    if path.exists():
+        logger.warning(
+            f"cached {dataset_name} at {path} does not match its expected digest; "
+            "re-downloading"
         )
+
+    logger.info(f"downloading {dataset_name} from {url}")
+    # Download into a unique temporary file in the same directory so an
+    # incomplete or unverified download is never visible under the dataset's
+    # real name, then publish it atomically. Concurrent callers each use their
+    # own temp file and cannot delete or corrupt each other's downloads.
+    fd, tmp_name = tempfile.mkstemp(
+        dir=data_home, prefix=f".{filename}.", suffix=".part"
+    )
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        try:
+            urlretrieve(url, tmp)
+        except Exception as exc:
+            raise OSError(
+                f"failed to download {dataset_name} from {url}. The benchmark datasets "
+                f"are fetched from their original hosts, which do move; see "
+                f"docs/datasets.rst for the current source."
+            ) from exc
+
+        digest = _sha256(tmp)
+        if digest != sha256:
+            raise OSError(
+                f"{dataset_name} downloaded from {url} has SHA256 {digest}, expected "
+                f"{sha256}. The file at that URL has changed, so it is not the version "
+                f"these results were produced with."
+            )
+
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return path

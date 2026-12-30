@@ -7,6 +7,9 @@ themselves are covered by ``test_benchmark_loaders.py``, which is marked
 """
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from itertools import count
+from threading import Event, Lock
 
 import pytest
 
@@ -124,6 +127,109 @@ def test_fetch_remote_keeps_a_download_whose_digest_matches(data_home, monkeypat
 
     assert path == data_home / "good.csv"
     assert path.read_bytes() == CONTENT
+
+
+def test_fetch_remote_is_safe_for_concurrent_downloads(data_home, monkeypatch):
+    """Two concurrent fetches of one dataset must not corrupt each other.
+
+    Both callers download the same file into one shared cache directory at the
+    same time. Modeled on the reproduction in issue #1469: caller A writes part
+    of its download and pauses; caller B then runs through its own cache check
+    and begins downloading; finally both are resumed. Both callers must return
+    the published cache path, and the cache file must match the expected digest.
+
+    Before the fix the download went straight to the shared final path, so B saw
+    A's partial file, deleted it as corrupt and re-downloaded; A and B then
+    destroyed each other's files and both raised, leaving no cache file.
+    """
+    started = [Event(), Event()]
+    resume = [Event(), Event()]
+    ids = count()
+    lock = Lock()
+
+    def paused_urlretrieve(url, path, *args, **kwargs):
+        with lock:
+            idx = next(ids)
+        with open(path, "wb") as f:
+            f.write(CONTENT[: len(CONTENT) // 2])
+            f.flush()
+            started[idx].set()
+            assert resume[idx].wait(10)
+            f.write(CONTENT[len(CONTENT) // 2 :])
+        return str(path), None
+
+    monkeypatch.setattr("causalml.dataset._base.urlretrieve", paused_urlretrieve)
+
+    kwargs = dict(
+        url="https://example.invalid/shared.csv", filename="shared.csv", sha256=DIGEST
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(fetch_remote, **kwargs)
+        try:
+            assert started[0].wait(10)
+            second = pool.submit(fetch_remote, **kwargs)
+            assert started[1].wait(10)
+            resume[0].set()
+            path_a = first.result(timeout=10)
+            resume[1].set()
+            path_b = second.result(timeout=10)
+        finally:
+            for event in resume:
+                event.set()
+
+    assert path_a == data_home / "shared.csv"
+    assert path_b == data_home / "shared.csv"
+    assert (data_home / "shared.csv").read_bytes() == CONTENT
+
+
+def test_offline_lookup_during_download_does_not_disturb_it(data_home, monkeypatch):
+    """An offline lookup must not delete or interrupt an in-progress download.
+
+    While one caller is downloading, a concurrent `download_if_missing=False`
+    lookup for the same file reports a cache miss, but it must not delete the
+    in-progress download; the active download then still publishes a file whose
+    digest matches.
+
+    Before the fix the offline branch unlinked the shared final path when its
+    digest did not match, destroying the partial download in progress at that
+    path, so the active download then failed with the file gone.
+    """
+    started = Event()
+    resume = Event()
+
+    def paused_urlretrieve(url, path, *args, **kwargs):
+        with open(path, "wb") as f:
+            f.write(CONTENT[: len(CONTENT) // 2])
+            f.flush()
+            started.set()
+            assert resume.wait(10)
+            f.write(CONTENT[len(CONTENT) // 2 :])
+        return str(path), None
+
+    monkeypatch.setattr("causalml.dataset._base.urlretrieve", paused_urlretrieve)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        download = pool.submit(
+            fetch_remote,
+            url="https://example.invalid/shared.csv",
+            filename="shared.csv",
+            sha256=DIGEST,
+        )
+        try:
+            assert started.wait(10)
+            with pytest.raises(OSError, match="download_if_missing=False"):
+                fetch_remote(
+                    url="https://example.invalid/shared.csv",
+                    filename="shared.csv",
+                    sha256=DIGEST,
+                    download_if_missing=False,
+                )
+        finally:
+            resume.set()
+        path = download.result(timeout=10)
+
+    assert path == data_home / "shared.csv"
+    assert (data_home / "shared.csv").read_bytes() == CONTENT
 
 
 def test_clear_data_dir_removes_the_cache(data_home):
