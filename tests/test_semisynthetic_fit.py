@@ -168,3 +168,16 @@ def test_generate_preserves_requested_sample_size():
             for data in batch:
                 assert len(data) == expected
                 assert abs(data["w"].sum() - expected * w.mean()) <= 0.5
+
+
+@pytest.mark.parametrize("scale", [1, 10])
+def test_generate_preserves_feature_named_y_w(scale):
+    X, w, y = _two_segment_trial(np.full((2, 2), 100), np.array([[20, 40], [20, 80]]))
+    X = X.rename(columns={"segment": "y_w"})
+    generator = SemiSynthDataGenerator(
+        Q=1, B=1, M=2, maxdepths=[1], lambdas=[0.1], n_jobs=1
+    )
+    generator.fit(X, w, scale * y, initial_taus=[0.2 * scale])
+    ((data,),) = generator.generate(K=1)
+
+    pd.testing.assert_series_equal(data["y_w"], X.loc[data.index, "y_w"])
