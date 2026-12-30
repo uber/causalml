@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.colors import to_hex
 
 from causalml.dataset import (
     simulate_nuisance_and_easy_treatment,
@@ -19,6 +20,7 @@ from causalml.dataset import (
 )
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
 from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
+from causalml.dataset import distr_plot_single_sim
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
 from causalml.propensity import ElasticNetPropensityModel
 
@@ -307,6 +309,41 @@ def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
     titles = [plt.figure(num).axes[0].get_title() for num in plt.get_fignums()]
     assert len(titles) == 2
     assert not any("KL Divergence" in title for title in titles)
+
+
+@pytest.mark.parametrize("n_learners", [9, 10, 30])
+@pytest.mark.parametrize(
+    "kwargs, getter",
+    [
+        ({"kind": "kde"}, "get_color"),
+        ({"kind": "hist"}, "get_edgecolor"),
+        ({"kind": "hist", "histtype": "stepfilled"}, "get_facecolor"),
+    ],
+)
+def test_distr_plot_single_sim_colors_every_entry(kwargs, getter, n_learners):
+    # Only the first ten entries had a color, so a later one raised an IndexError,
+    # even when drop_learners left just a few to plot.
+    x = np.linspace(0, 1, 30)
+    learners = [f"M{i}" for i in range(n_learners)]
+    preds = {"generated_data": {}, "Actuals": x}
+    preds.update({learner: x + 0.01 * i for i, learner in enumerate(learners)})
+
+    def plot(drop_learners):
+        distr_plot_single_sim(preds, drop_learners=drop_learners, **kwargs)
+        handles, labels = plt.gca().get_legend_handles_labels()
+        plt.close("all")
+        return {k: to_hex(getattr(h, getter)()) for k, h in zip(labels, handles)}
+
+    colors = plot(drop_learners=[])
+    assert list(colors) == ["Actuals"] + learners
+    assert len(set(colors.values())) == len(colors)
+    first_ten = "black red blue green cyan brown grey pink orange yellow".split()
+    assert list(colors.values())[:10] == [to_hex(color) for color in first_ten]
+
+    # Dropping learners does not recolor the others.
+    for learner in learners[:5]:
+        del colors[learner]
+    assert plot(drop_learners=learners[:5]) == colors
 
 
 def _single_uplift(direction, delta, positive_class_proportion):
