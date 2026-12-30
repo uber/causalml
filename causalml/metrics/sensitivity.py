@@ -751,6 +751,12 @@ class SensitivityMSM(Sensitivity):
         tooling, not a license for observational causal inference; see
         causalml's HTE-for-experiments framing (issue #725).
 
+        The bounds are valid but conservative. They take the worst propensity for
+        each unit on its own, by the sign of its residual, and leave out the quantile
+        balancing constraint that makes the bounds of Dorn & Guo (2023) sharp. Sharp
+        bounds can be clearly narrower for a large gamma, so an interval that contains
+        0 here does not show that the sharp interval does.
+
         Supported learners: S-learner, T-learner, DR-learner. Bounds use
         out-of-fold outcome predictions. X-learner and R-learner are not yet
         supported and will raise NotImplementedError.
@@ -766,13 +772,14 @@ class SensitivityMSM(Sensitivity):
         return (treatment != control_name).astype(float)
 
     def _bounds_for_gamma(self, mu1_hat, mu0_hat, p, t, y, gamma):
-        """Sharp elementwise MSM bound for a single Gamma, given precomputed
-        potential-outcome predictions.
+        """Conservative elementwise MSM bound for a single Gamma, given
+        precomputed potential-outcome predictions.
 
         Each unit's propensity is clipped toward whichever extreme
         (p_lower or p_upper) makes that unit's residual push the bound in
-        the requested direction, per Dorn & Guo (2023) / Dorn, Guo & Kallus
-        (2024).
+        the requested direction. This is at least as wide as the sharp bound of
+        Dorn & Guo (2023), which also requires the weights to balance a quantile of
+        the outcome given X.
 
         Args:
             mu1_hat, mu0_hat (np.array): fitted potential-outcome predictions
