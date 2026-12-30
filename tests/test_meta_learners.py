@@ -1049,6 +1049,30 @@ def test_TMLELearner_segment_uses_all_rows():
     np.testing.assert_allclose(ate_seg, [[1.0, 5.0]], atol=0.1)
 
 
+@pytest.mark.parametrize("segmented", [False, True], ids=["all", "segments"])
+@pytest.mark.parametrize("as_column", ["y", "treatment"])
+@pytest.mark.parametrize("make_column", [np.vstack, pd.DataFrame])
+def test_TMLELearner_accepts_single_columns(make_column, as_column, segmented):
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 2))
+    treatment = rng.binomial(1, 0.5, n)
+    data = {
+        "y": X[:, 0] + treatment * (1 + X[:, 1]) + rng.normal(size=n),
+        "treatment": treatment,
+    }
+    kwargs = {
+        "p": np.full(n, 0.5),
+        "segment": np.arange(n) % 2 if segmented else None,
+    }
+    learner = TMLELearner(learner=LinearRegression())
+    expected = learner.estimate_ate(X, **data, **kwargs)
+
+    data[as_column] = make_column(data[as_column])
+    assert data[as_column].shape == (n, 1)
+    np.testing.assert_allclose(learner.estimate_ate(X, **data, **kwargs), expected)
+
+
 def test_BaseSClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 

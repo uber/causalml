@@ -5,6 +5,7 @@ from scipy.optimize import minimize
 from scipy.special import expit, logit
 from scipy.stats import norm
 from sklearn.preprocessing import MinMaxScaler
+from sklearn.utils.validation import column_or_1d
 
 from causalml.inference.meta.utils import (
     check_treatment_vector,
@@ -127,6 +128,8 @@ class TMLELearner:
     def estimate_ate(self, X, treatment, y, p, segment=None, return_ci=False):
         """Estimate the Average Treatment Effect (ATE).
 
+        treatment and y can have shape (n,) or (n, 1).
+
         Args:
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             treatment (np.array or pd.Series): a treatment vector
@@ -143,6 +146,9 @@ class TMLELearner:
             (tuple): The ATE and its confidence interval (LB, UB) for each treatment, t and segment, s
         """
         X, treatment, y = convert_pd_to_np(X, treatment, y)
+        # A column and a vector would broadcast to an (n, n) influence curve.
+        treatment = column_or_1d(treatment)
+        y = column_or_1d(y)
         check_treatment_vector(treatment, self.control_name)
         self.t_groups = np.unique(treatment[treatment != self.control_name])
         self.t_groups.sort()
