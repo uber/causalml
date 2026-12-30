@@ -243,12 +243,11 @@ class BaseXLearner(BaseLearner):
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
-                yhat[w == 0] = self.models_mu_c[group].predict(
-                    filter_mask(X_filt, w == 0)
-                )
-                yhat[w == 1] = self.models_mu_t[group].predict(
-                    filter_mask(X_filt, w == 1)
-                )
+                for arm, models_mu in enumerate((self.models_mu_c, self.models_mu_t)):
+                    rows = w == arm
+                    # New data can lack a group, and models reject zero rows.
+                    if rows.any():
+                        yhat[rows] = models_mu[group].predict(filter_mask(X_filt, rows))
 
                 logger.info("Error metrics for group {}".format(group))
                 regression_metrics(y_filt, yhat, w)
@@ -738,12 +737,13 @@ class BaseXClassifier(BaseXLearner):
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
-                yhat[w == 0] = predict_positive_proba(
-                    self.models_mu_c[group], filter_mask(X_filt, w == 0)
-                )
-                yhat[w == 1] = predict_positive_proba(
-                    self.models_mu_t[group], filter_mask(X_filt, w == 1)
-                )
+                for arm, models_mu in enumerate((self.models_mu_c, self.models_mu_t)):
+                    rows = w == arm
+                    # New data can lack a group, and models reject zero rows.
+                    if rows.any():
+                        yhat[rows] = predict_positive_proba(
+                            models_mu[group], filter_mask(X_filt, rows)
+                        )
 
                 logger.info("Error metrics for group {}".format(group))
                 classification_metrics(y_filt, yhat, w)

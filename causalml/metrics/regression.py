@@ -167,7 +167,7 @@ def regression_metrics(
         y (numpy.array): target
         p (numpy.array): prediction
         w (numpy.array, optional): a treatment vector (1 or True: treatment, 0 or False: control). If given, log
-            metrics for the treatment and control group separately
+            metrics for the treatment and control group separately, and skip a group without rows
         metrics (dict, optional): a dictionary of the metric names and functions
     """
     assert metrics
@@ -178,7 +178,13 @@ def regression_metrics(
             assert y.shape[0] == w.shape[0]
             if w.dtype != bool:
                 w = w == 1
-            logger.info("{:>8s}   (Control): {:10.4f}".format(name, func(y[~w], p[~w])))
-            logger.info("{:>8s} (Treatment): {:10.4f}".format(name, func(y[w], p[w])))
+            for group, rows in (("  (Control)", ~w), ("(Treatment)", w)):
+                # New data can lack a group, and no rows have no metrics.
+                if rows.any():
+                    logger.info(
+                        "{:>8s} {}: {:10.4f}".format(
+                            name, group, func(y[rows], p[rows])
+                        )
+                    )
         else:
             logger.info("{:>8s}: {:10.4f}".format(name, func(y, p)))

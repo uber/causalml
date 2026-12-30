@@ -1355,6 +1355,39 @@ def test_XGBRegressor_with_sample_weights(generate_regression_data):
     assert len(tau_pred) == len(weights)
 
 
+@pytest.mark.parametrize("groups", [["control"], ["treatment1", "treatment2"], []])
+@pytest.mark.parametrize(
+    "learner_class, base_learners",
+    [
+        (BaseSRegressor, [LinearRegression()]),
+        (BaseTRegressor, [LinearRegression()]),
+        (BaseXRegressor, [LinearRegression()]),
+        (BaseDRRegressor, [LinearRegression()]),
+        (BaseSClassifier, [LogisticRegression()]),
+        (BaseTClassifier, [LogisticRegression()]),
+        (BaseXClassifier, [LogisticRegression(), LinearRegression()]),
+    ],
+)
+def test_predict_with_outcomes_when_new_data_lacks_a_group(
+    learner_class, base_learners, groups
+):
+    """treatment and y are only used to log metrics, so they cannot stop predict."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 2))
+    treatment = np.resize(["control", "treatment1", "treatment2"], n)
+    y = (X[:, 0] + (treatment == "treatment1") + rng.normal(size=n) > 0).astype(int)
+    learner = learner_class(*base_learners, control_name="control")
+    learner.fit(X=X, treatment=treatment, y=y)
+
+    new = np.isin(treatment, groups) if groups else np.arange(n) < 5
+    treatment_new = treatment[new] if groups else np.full(5, "treatment3")
+    np.testing.assert_array_equal(
+        learner.predict(X[new], treatment=treatment_new, y=y[new]),
+        learner.predict(X[new]),
+    )
+
+
 def test_pandas_input(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
     # convert to pandas types
