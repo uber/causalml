@@ -188,6 +188,8 @@ In an experiment with three groups of equal size, this is :math:`1/2`, not :math
 
 If ``p`` is omitted, the X-, R- and DR-learners estimate these scores themselves.
 
+Other libraries differ in this. The ``XLearner`` and ``DomainAdaptationLearner`` of EconML also use scores relative to control. The ``DRLearner`` and ``DRTester`` of EconML and the ``multi_arm_causal_forest`` of ``grf`` use the joint probabilities :math:`P(W = k \mid X = x)` of all groups. ``DoubleMLAPOS`` uses the same probabilities, estimated for one group against all others at a time.
+
 Doubly Robust Instrumental Variable (DRIV) learner
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
