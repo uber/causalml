@@ -199,7 +199,9 @@ class BaseSLearner(BaseLearner):
         """
         X = collect_if_lazy(X)
         self.fit(X, treatment, y)
-        te = self.predict(X, treatment, y, return_components=return_components)
+        te = self.predict(
+            X, treatment, y, return_components=return_components, verbose=verbose
+        )
 
         if not return_ci:
             return te
