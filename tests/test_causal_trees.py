@@ -1898,6 +1898,79 @@ def test_causal_tree_does_not_depend_on_the_outcome_level(criterion):
     np.testing.assert_allclose(shifted.tree_.impurity, tree.tree_.impurity, rtol=1e-6)
 
 
+@pytest.mark.parametrize("ccp_alpha", [0.0, 0.005, "cv"])
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_does_not_depend_on_the_outcome_sign(criterion, ccp_alpha):
+    """A treatment that lowers the outcome gives the same tree as one that raises it.
+
+    The impurity of a ``t_test`` node was its signed t statistic, so with a negative
+    effect any positive ``ccp_alpha`` pruned the whole tree, ``"cv"`` pruned nothing
+    and the feature importances were negative.
+    """
+    X, treatment, y = _weighted_rct_data()
+    common = dict(
+        criterion=criterion,
+        control_name=0,
+        ccp_alpha=ccp_alpha,
+        random_state=RANDOM_SEED,
+    )
+    tree = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y)
+    flipped = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=-y)
+
+    assert tree.tree_.node_count > 1
+    np.testing.assert_allclose(flipped.predict(X), -tree.predict(X))
+    np.testing.assert_allclose(flipped.feature_importances_, tree.feature_importances_)
+
+
+@pytest.mark.parametrize("n_treatments", [1, 2])
+@pytest.mark.parametrize("max_leaf_nodes", [None, 6])
+def test_t_test_splits_lower_the_impurity_by_their_score(max_leaf_nodes, n_treatments):
+    """Pruning and the feature importances follow the score that chose the splits."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 3000
+    X = rng.normal(size=(n, 3))
+    treatment = rng.randint(0, n_treatments + 1, size=n)
+    # feature 0 changes the effect, feature 1 only the outcome
+    effect = -3.0 + (X[:, 0] > 0)
+    y = 2 * X[:, 1] + (treatment > 0) * effect + rng.normal(size=n)
+    model = CausalTreeRegressor(
+        criterion="t_test",
+        control_name=0,
+        honesty=False,
+        max_depth=3,
+        max_leaf_nodes=max_leaf_nodes,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    tree = model.tree_
+    rows = tree.decision_path(X.astype(np.float32)).toarray().astype(bool)
+    left, right = tree.children_left, tree.children_right
+    risk = tree.weighted_n_node_samples * tree.impurity
+    expected_importances = np.zeros(X.shape[1])
+    for node in np.flatnonzero(left != -1):
+        scores = []
+        for group in range(1, n_treatments + 1):
+            cells = [
+                y[rows[:, child] & (treatment == g)]
+                for child in (left[node], right[node])
+                for g in (group, 0)
+            ]
+            sizes = np.array([len(cell) for cell in cells])
+            means = [cell.mean() for cell in cells]
+            pooled = np.dot(sizes - 1, [cell.var() for cell in cells])
+            pooled /= sizes.sum() - 4
+            diff = (means[0] - means[1]) - (means[2] - means[3])
+            scores.append(diff**2 / (pooled * np.sum(1 / sizes)))
+        decrease = risk[node] - risk[left[node]] - risk[right[node]]
+        np.testing.assert_allclose(decrease, np.mean(scores))
+        expected_importances[tree.feature[node]] += np.mean(scores)
+
+    np.testing.assert_allclose(tree.impurity[left == -1], 0)
+    expected_importances /= expected_importances.sum()
+    np.testing.assert_allclose(model.feature_importances_, expected_importances)
+    assert np.argmax(model.feature_importances_) == 0
+
+
 @pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
 def test_groups_penalty_does_not_depend_on_outcome_units(criterion):
     """Rescaling the outcome rescales the effects and leaves the splits unchanged."""

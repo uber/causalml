@@ -41,6 +41,24 @@ def get_check_y_params() -> dict:
     return check_y_params
 
 
+def _set_impurity_from_split_scores(tree: Tree, scores: np.ndarray) -> None:
+    """Make every split lower the impurity of a ``t_test`` tree by its score.
+
+    Pruning and the feature importances compare the impurity of a node with that of
+    its children. ``t_test`` scores a split, not a node: the squared t statistic of the
+    difference between the effects of the two children. The impurity of a node is
+    therefore the total score of the splits below it, per unit of weight, and 0 in a
+    leaf. The t statistic of the node's own effect, which the criterion reports, would
+    make both depend on the size and the sign of the effect.
+    """
+    left, right = tree.children_left, tree.children_right
+    total = np.where(left == -1, 0.0, scores)
+    # a node has a smaller id than its children
+    for node in np.flatnonzero(left != -1)[::-1]:
+        total[node] += total[left[node]] + total[right[node]]
+    tree.impurity[:] = total / tree.weighted_n_node_samples
+
+
 class BaseCausalDecisionTree(BaseDecisionTree):
     """
     Modified base class BaseDecisionTree for causal trees
@@ -314,6 +332,10 @@ class BaseCausalDecisionTree(BaseDecisionTree):
             )
         # Treatment column is described via y cols. The first column is always a control group.
         builder.build(self.tree_, X, y, sample_weight, missing_values_in_feature_mask)
+        if self.criterion == "t_test":
+            _set_impurity_from_split_scores(
+                self.tree_, np.asarray(builder.split_scores)
+            )
 
         self._prune_tree()
 
