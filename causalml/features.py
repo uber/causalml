@@ -37,6 +37,7 @@ class LabelEncoder(base.BaseEstimator):
         min_obs (int): minimum number of observation to assign a label.
         label_encoders (list of dict): label encoders for columns
         label_maxes (list of int): maximum of labels for columns
+        feature_names_in_ (pandas.Index): column labels in fitted order.
     """
 
     def __init__(self, min_obs=10):
@@ -94,6 +95,17 @@ class LabelEncoder(base.BaseEstimator):
         """
         return _fillna_nan_int(x).map(self.label_encoders[i]).fillna(0)
 
+    def _validate_columns(self, X):
+        if not hasattr(self, "feature_names_in_"):
+            raise ValueError(
+                "Fitted columns are unavailable. Please refit the encoder."
+            )
+        if not self.feature_names_in_.equals(X.columns):
+            raise ValueError(
+                "Input columns must match the fitted columns in the same order. "
+                f"Expected {self.feature_names_in_.tolist()}, got {X.columns.tolist()}."
+            )
+
     def fit(self, X, y=None):
         self.label_encoders = [None] * X.shape[1]
         self.label_maxes = [None] * X.shape[1]
@@ -104,6 +116,7 @@ class LabelEncoder(base.BaseEstimator):
                 self.label_maxes[i],
             ) = self._get_label_encoder_and_max(X[col])
 
+        self.feature_names_in_ = X.columns.copy(deep=True)
         return self
 
     def transform(self, X):
@@ -114,7 +127,12 @@ class LabelEncoder(base.BaseEstimator):
 
         Returns:
             X (pandas.DataFrame): label encoded columns
+
+        Raises:
+            ValueError: If column names or order differ from fit. Encoders saved
+                without fitted column names must be refitted.
         """
+        self._validate_columns(X)
         X = X.copy()
         for i, col in enumerate(X.columns):
             X[col] = self._transform_col(X[col], i).astype(float)
@@ -147,6 +165,7 @@ class LabelEncoder(base.BaseEstimator):
                 .astype(float)
             )
 
+        self.feature_names_in_ = X.columns.copy(deep=True)
         return X
 
 
@@ -159,6 +178,7 @@ class OneHotEncoder(base.BaseEstimator):
         min_obs (int): minimum number of observation to create a dummy variable
         label_encoders (list of (dict, int)): label encoders and their maximums
                                               for columns
+        feature_names_in_ (pandas.Index): column labels in fitted order.
     """
 
     def __init__(self, min_obs=10):
@@ -210,6 +230,7 @@ class OneHotEncoder(base.BaseEstimator):
         # min_obs may have changed since __init__, e.g. through set_params
         self.label_encoder.min_obs = self.min_obs
         self.label_encoder.fit(X)
+        self.feature_names_in_ = self.label_encoder.feature_names_in_
 
         return self
 
@@ -222,8 +243,12 @@ class OneHotEncoder(base.BaseEstimator):
         Returns:
             X_new (scipy.sparse.coo_matrix): sparse matrix encoding categorical
                                              variables into dummy variables
-        """
 
+        Raises:
+            ValueError: If column names or order differ from fit. Encoders saved
+                without fitted column names must be refitted.
+        """
+        self.label_encoder._validate_columns(X)
         X_new = None
         for i, col in enumerate(X.columns):
             X_col = self._transform_col(X[col], i)
