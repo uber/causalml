@@ -119,6 +119,7 @@ class CEVAE:
         Returns:
             (np.ndarray): Predictions of treatment effects.
         """
+        X = convert_pd_to_np(X)
         return (
             self.cevae.ite(
                 torch.tensor(X, dtype=torch.float),
