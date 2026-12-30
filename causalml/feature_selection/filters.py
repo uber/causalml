@@ -254,7 +254,8 @@ class FilterSelect:
                 index=[0],
             )
 
-        Y = data[y_name]
+        # Logit computes 2 * Y - 1, which wraps around for unsigned integers.
+        Y = data[y_name].astype(float)
 
         # Restricted model
         x_name_r = ["const", treatment_indicator, feature_name]
