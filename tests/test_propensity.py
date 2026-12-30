@@ -242,3 +242,22 @@ def test_propensity_model_rejects_invalid_clip_bounds(clip_bounds):
         ElasticNetPropensityModel(clip_bounds=clip_bounds).fit(X, w)
     with pytest.raises(ValueError, match="clip_bounds must"):
         compute_propensity_score(X, w, clip_bounds=clip_bounds)
+
+
+def test_float32_clip_bounds_keep_scores_below_one():
+    class SaturatedClassifier:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return np.eye(2, dtype=np.float32)
+
+    X = np.array([[0], [1]])
+    bounds = (1e-8, 1 - 1e-8)
+    model = LogisticRegressionPropensityModel(clip_bounds=bounds, calibrate=False)
+    model.model = SaturatedClassifier()
+    np.testing.assert_array_equal(model.predict(X), bounds)
+    scores, _ = compute_propensity_score(
+        X, np.array([0, 1]), p_model=model.model, clip_bounds=bounds
+    )
+    np.testing.assert_array_equal(scores, bounds)
