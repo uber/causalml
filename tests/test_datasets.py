@@ -296,6 +296,59 @@ def test_scatter_plot_summary_labels_every_learner(synthetic_summary):
     assert labels == list(synthetic_summary.index)
 
 
+def test_bar_plot_summary_holdout_matches_learners_by_label():
+    # Validation values were paired with the training learners by position.
+    metrics = ["Abs % Error of ATE", "MSE", "KL Divergence"]
+    index = ["Actuals", "B", "A", "C"]
+    train = pd.DataFrame({m: [0, 1, 3, 2] for m in metrics}, index=index)
+    validation = pd.DataFrame({m: [0, 10, 30, 20] for m in metrics}, index=index)
+    validation = validation.loc[["A", "C", "Actuals", "B"]]
+    train_before, validation_before = train.copy(), validation.copy()
+
+    plt.close("all")
+    bar_plot_summary_holdout(train, validation, k=1, drop_learners=["C"])
+    axes = [plt.figure(num).axes[0] for num in plt.get_fignums()]
+    plt.close("all")
+
+    assert len(axes) == 3
+    for ax in axes:
+        assert [text.get_text() for text in ax.get_xticklabels()] == ["B", "A"]
+        heights = [[bar.get_height() for bar in bars] for bars in ax.containers]
+        assert heights == [[1, 3], [10, 30]]
+    pd.testing.assert_frame_equal(train, train_before)
+    pd.testing.assert_frame_equal(validation, validation_before)
+
+
+def test_bar_plot_summary_holdout_rejects_different_learners(synthetic_summary):
+    validation = synthetic_summary.rename({"T Learner (LR)": "X Learner (LR)"})
+
+    with pytest.raises(ValueError, match="same learners"):
+        bar_plot_summary_holdout(synthetic_summary, validation, k=1)
+
+
+def test_bar_plot_summary_holdout_preserves_aligned_duplicates(synthetic_summary):
+    train = synthetic_summary.iloc[[0, 1, 1, 2]].copy()
+    train["MSE"] = [0, 1, 2, 3]
+    validation = train.copy()
+    validation["MSE"] = [0, 10, 20, 30]
+
+    plt.close("all")
+    bar_plot_summary_holdout(
+        train, validation, k=1, drop_cols=["Abs % Error of ATE", "KL Divergence"]
+    )
+    heights = [bar.get_height() for bar in plt.gca().containers[1]]
+    plt.close("all")
+    assert heights == [10, 20, 30]
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2], [0, 1, 2, 1]])
+def test_holdout_rejects_ambiguous_duplicates(synthetic_summary, order):
+    train = synthetic_summary.iloc[[0, 1, 1, 2]]
+    validation = synthetic_summary.iloc[order]
+    with pytest.raises(ValueError, match="unique learner names"):
+        bar_plot_summary_holdout(train, validation, k=1)
+
+
 def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
     # drop_cols was applied to the train and validation columns, so naming a
     # metric raised a KeyError.
