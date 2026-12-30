@@ -102,3 +102,4 @@ cdef class CausalRegressionCriterion(RegressionCriterion):
         int32_t* ct_count,
         int32_t* min_size_among_groups) except -1 nogil
     cdef float64_t get_groups_penalty(self, NodeState node) noexcept nogil
+    cdef bint child_lacks_group(self) noexcept nogil
