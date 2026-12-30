@@ -108,6 +108,59 @@ def test_get_treatment_costs_column_order_matches_conditions():
     np.testing.assert_allclose(np.asarray(actual_value), expected)
 
 
+@pytest.mark.parametrize(
+    "treatment, conditions",
+    [
+        # A single match used to be broadcast to every unit.
+        (["a", "unknown"], ["control", "a"]),
+        (["a", np.nan], ["control", "a"]),
+        # Comparing with pd.NA gives pd.NA, not False.
+        (["a", pd.NA], ["control", "a"]),
+        (["a", "unknown"], ["control", "a", pd.NA]),
+        # The repeated label gives as many matches as there are units.
+        (["a", "unknown"], ["control", "a", "a"]),
+    ],
+)
+def test_treatment_must_match_exactly_one_condition(treatment, conditions):
+    n = len(treatment)
+    costs = np.zeros((n, len(conditions)))
+
+    with pytest.raises(ValueError, match="exactly one condition"):
+        get_actual_value(
+            treatment=treatment,
+            observed_outcome=np.ones(n),
+            conversion_value=np.ones(n),
+            conditions=conditions,
+            conversion_cost=costs,
+            impression_cost=costs,
+        )
+
+    estimator = CounterfactualValueEstimator(
+        treatment=treatment,
+        control_name=conditions[0],
+        treatment_names=conditions[1:],
+        y_proba=np.ones(n),
+        cate=costs[:, 1:],
+        value=np.ones(n),
+        conversion_cost=costs,
+        impression_cost=costs,
+    )
+    with pytest.raises(ValueError, match="exactly one condition"):
+        estimator.predict_best()
+
+
+def test_get_actual_value_allows_conditions_without_units():
+    actual = get_actual_value(
+        treatment=np.array(["b", "control"]),
+        observed_outcome=np.ones(2),
+        conversion_value=np.full(2, 10.0),
+        conditions=["control", "unused", "b"],
+        conversion_cost=np.array([[0, 1, 2], [3, 4, 5]]),
+        impression_cost=np.zeros((2, 3)),
+    )
+    np.testing.assert_array_equal(actual, [8, 7])
+
+
 def test_counterfactual_value_estimator_accepts_pandas_series():
     # y_proba and value are often columns of a DataFrame. They must give the
     # same result as the equivalent NumPy arrays, whatever their index.
