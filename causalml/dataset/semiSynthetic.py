@@ -676,7 +676,7 @@ def miu_cv(
     """
     Perform cross-validation to find optimal hyperparameters for the MIU model.
 
-    This function performs bootstrap-based cross-validation to tune the hyperparameters
+    This function performs repeated random-split cross-validation to tune the hyperparameters
     of the MIU algorithm, including max_depth and lambda regularization parameter.
 
     Parameters:
@@ -690,11 +690,11 @@ def miu_cv(
     real_tau : float
         The true treatment effect to constrain the model.
     train_frac : float, default=0.8
-        Fraction of data to use for training in each bootstrap iteration.
+        Fraction of data to use for training in each repetition.
     val_frac : float, default=0.1
         Fraction of training data to use for validation. If 0, no validation is performed.
     B : int, default=5
-        Number of bootstrap iterations for cross-validation.
+        Number of random splits for cross-validation.
     max_depths : List[int], default=[1, 3, 5]
         List of maximum tree depths to try during hyperparameter tuning.
     lambdas : List[float], default=np.logspace(-5, 1, 5).tolist()
@@ -721,9 +721,10 @@ def miu_cv(
 
     Notes:
     ------
-    - Uses stratified bootstrap sampling to maintain treatment group proportions
-    - Performs parallel processing across parameter combinations and bootstrap iterations
-    - Selects best parameters based on mean test loss across bootstrap iterations
+    - Each of the B repetitions draws one split, stratified on treatment, and scores
+      every parameter combination on it
+    - Performs parallel processing across parameter combinations and repetitions
+    - Selects best parameters based on mean test loss across repetitions
     - Final model is trained on the full dataset using the best parameters
     - The params_loss DataFrame contains loss, r_sq, and m for each parameter combination
     """
@@ -744,6 +745,9 @@ def miu_cv(
     params_loss["r_sq"] = np.nan
     params_loss["m"] = np.nan
     params_loss = params_loss.merge(pd.DataFrame({"b": range(B)}), how="cross")
+    # Share each repetition's split across candidates and worker processes.
+    split_seeds = np.random.randint(0, 2**32, size=B, dtype=np.uint32)
+    params_loss["split_seed"] = split_seeds[params_loss["b"].to_numpy()]
 
     # Set number of jobs
     if n_jobs == -1:
@@ -843,17 +847,18 @@ def miu_row(
     **tree_args,
 ) -> pd.Series:
     """
-    Train a single MIU model for a specific parameter combination and bootstrap iteration.
+    Train a single MIU model for a specific parameter combination and random split.
 
     This function is designed to be used in parallel processing for cross-validation.
-    It trains a MIU model with specific hyperparameters on a bootstrap sample and
-    evaluates it on the out-of-bag test set.
+    It trains a MIU model with specific hyperparameters on the training rows of the
+    split and evaluates it on the held-out test rows.
 
     Parameters:
     -----------
     row : pd.Series
         A pandas Series containing the parameter combination to evaluate.
         Must contain 'max_depth' and 'lambda_' keys.
+        If present, 'split_seed' initializes a local RNG for the split.
     y : ArrayLike
         Outcome array. Can be continuous or binary (0/1). Will be converted to np.ndarray.
     w : ArrayLike
@@ -886,9 +891,10 @@ def miu_row(
 
     Notes:
     ------
-    - Performs stratified bootstrap sampling to maintain treatment group proportions
+    - Splits the rows without replacement, stratified on treatment, into training,
+      optional validation and test rows
     - Uses the parameters from 'row' to train the MIU model
-    - Evaluates the model on the out-of-bag test set
+    - Evaluates the model on the test rows
     - Returns results as a pandas Series for easy aggregation
     - Designed for parallel processing in cross-validation
     """
@@ -914,8 +920,10 @@ def miu_row(
     train_size_1 = int(train_frac * len(w_1_indices))
 
     # Randomly select train indices for each treatment group
-    train_indices_0 = np.random.choice(w_0_indices, size=train_size_0, replace=False)
-    train_indices_1 = np.random.choice(w_1_indices, size=train_size_1, replace=False)
+    split_seed = row.get("split_seed")
+    rng = np.random if split_seed is None else np.random.default_rng(int(split_seed))
+    train_indices_0 = rng.choice(w_0_indices, size=train_size_0, replace=False)
+    train_indices_1 = rng.choice(w_1_indices, size=train_size_1, replace=False)
     train_indices = np.concatenate([train_indices_0, train_indices_1])
 
     # Remaining indices go to test
@@ -926,12 +934,8 @@ def miu_row(
         val_size_0 = int(val_frac * len(train_indices_0))
         val_size_1 = int(val_frac * len(train_indices_1))
 
-        val_indices_0 = np.random.choice(
-            train_indices_0, size=val_size_0, replace=False
-        )
-        val_indices_1 = np.random.choice(
-            train_indices_1, size=val_size_1, replace=False
-        )
+        val_indices_0 = rng.choice(train_indices_0, size=val_size_0, replace=False)
+        val_indices_1 = rng.choice(train_indices_1, size=val_size_1, replace=False)
         val_indices = np.concatenate([val_indices_0, val_indices_1])
 
         # Remove validation indices from train
