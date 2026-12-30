@@ -547,6 +547,34 @@ def test_causal_tree_fit_predict_with_nan(criterion):
     assert np.isfinite(te).all()
 
 
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+@pytest.mark.parametrize("as_sparse", [False, True])
+def test_causal_tree_random_splitter_finds_effect(criterion, as_sparse):
+    """``splitter="random"`` grows a tree on every platform.
+
+    On Windows, the thresholds were drawn above the largest value of the feature, so no
+    split was possible and every row got the same effect.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(2000, 3))
+    treatment = rng.randint(0, 2, size=2000)
+    effect = 5.0 * (X[:, 0] > 0)
+    y = effect * treatment + rng.normal(scale=0.1, size=2000)
+    if as_sparse:
+        X = csr_matrix(X)
+
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        control_name=0,
+        splitter="random",
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    assert tree.tree_.n_leaves > 5
+    assert np.corrcoef(np.ravel(tree.predict(X)), effect)[0, 1] > 0.5
+
+
 def test_causal_tree_leaf_effects_match_rows_with_nan():
     """Leaf effects come from the rows that ``predict`` sends to the leaf (#1209).
 
