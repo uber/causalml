@@ -637,6 +637,29 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             if values is not None:
                 setattr(self, name, values[old_ids])
 
+    def fill(self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray):
+        """Re-estimate node probabilities and counts on new data.
+
+        Routes ``(X, treatment, y)`` through the fitted tree and overwrites every
+        node's per-group ``P(Y=1|T=g)`` and counts from the supplied data
+        (typically a validation set) using the existing group encoding --
+        mirroring the legacy ``UpliftTreeClassifier.fill`` used to re-annotate the
+        plotted tree. Returns ``self``.
+        """
+        check_is_fitted(self, "tree_")
+        X = check_array(
+            X, dtype=DTYPE, accept_sparse="csc", ensure_all_finite="allow-nan"
+        )
+        treatment = np.asarray(treatment)
+        y = (np.asarray(y).ravel() > 0).astype(np.float64)
+        y_2dim = np.full((X.shape[0], self.n_outputs_), np.nan)
+        for group, group_index in self._group2index.items():
+            y_2dim[:, group_index] = np.where(treatment == group, y, np.nan)
+        self._honest_reestimate(X, y_2dim)
+        self._node_group_counts = self._compute_node_group_counts(X, y_2dim)
+        self._node_estimation_counts = self._node_group_counts
+        return self
+
     def predict_proba_by_group(
         self, X: np.ndarray, check_input: bool = True
     ) -> np.ndarray:
@@ -829,26 +852,3 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
         """
         proba = self.predict_proba_by_group(X, check_input=check_input)
         return np.nan_to_num(proba, nan=0.0)
-
-    def fill(self, X: np.ndarray, treatment: np.ndarray, y: np.ndarray):
-        """Re-estimate node probabilities and counts on new data.
-
-        Routes ``(X, treatment, y)`` through the fitted tree and overwrites every
-        node's per-group ``P(Y=1|T=g)`` and counts from the supplied data
-        (typically a validation set) using the existing group encoding --
-        mirroring the legacy ``UpliftTreeClassifier.fill`` used to re-annotate the
-        plotted tree. Returns ``self``.
-        """
-        check_is_fitted(self, "tree_")
-        X = check_array(
-            X, dtype=DTYPE, accept_sparse="csc", ensure_all_finite="allow-nan"
-        )
-        treatment = np.asarray(treatment)
-        y = (np.asarray(y).ravel() > 0).astype(np.float64)
-        y_2dim = np.full((X.shape[0], self.n_outputs_), np.nan)
-        for group, group_index in self._group2index.items():
-            y_2dim[:, group_index] = np.where(treatment == group, y, np.nan)
-        self._honest_reestimate(X, y_2dim)
-        self._node_group_counts = self._compute_node_group_counts(X, y_2dim)
-        self._node_estimation_counts = self._node_group_counts
-        return self
