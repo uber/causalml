@@ -111,6 +111,8 @@ class BaseRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs
@@ -320,6 +322,8 @@ class BaseRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             return_ci (bool): whether to return confidence intervals
@@ -422,6 +426,8 @@ class BaseRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
@@ -614,6 +620,8 @@ class BaseRClassifier(BaseRLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs
@@ -823,6 +831,8 @@ class XGBRRegressor(BaseRRegressor):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             verbose (bool, optional): whether to output progress logs

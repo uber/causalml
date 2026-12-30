@@ -81,6 +81,8 @@ class BaseXLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
         """
         X = collect_if_lazy(X)
         if (self.learner is None) and (
@@ -197,6 +199,8 @@ class BaseXLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will use the propensity models trained in fit() with p=None.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (bool, optional): whether to output progress logs
         Returns:
@@ -275,6 +279,8 @@ class BaseXLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
@@ -364,6 +370,8 @@ class BaseXLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
@@ -557,6 +565,8 @@ class BaseXClassifier(BaseXLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
         """
         X = collect_if_lazy(X)
         if (self.outcome_learner is None) and (
@@ -679,6 +689,8 @@ class BaseXClassifier(BaseXLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in
                 the single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will use the propensity models trained in fit() with p=None.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             return_components (bool, optional): whether to return outcome for treatment and control seperately
             verbose (bool, optional): whether to output progress logs
         Returns:
