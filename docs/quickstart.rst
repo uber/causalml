@@ -244,6 +244,7 @@ For more details, please refer to the `sensitivity_example_with_synthetic_data.i
     sens_x_bias_alignment = SensitivitySelectionBias(df, INFERENCE_FEATURES, p_col='pihat', treatment_col=TREATMENT_COL,
                                                  outcome_col=OUTCOME_COL, learner=learner_x, confound='alignment',
                                                  alpha_range=None)
+    lls_x_bias_alignment, partial_rsqs_x_bias_alignment = sens_x_bias_alignment.causalsens()
     # Plot the results by rsquare with partial r-square results by each individual features
     sens_x_bias_alignment.plot(lls_x_bias_alignment, partial_rsqs_x_bias_alignment, type='r.squared', partial_rsqs=True)
 
