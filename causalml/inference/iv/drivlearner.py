@@ -212,7 +212,7 @@ class BaseDRIVLearner(SerializableLearner):
                 can make the treatment more likely for some X and less likely for others.
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
-            p (2-tuple of np.ndarray or pd.Series or dict, optional): The first (second) element corresponds to
+            p (2-tuple of np.ndarray, pd.Series, pl.Series or dict, optional): The first (second) element corresponds to
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
@@ -344,19 +344,9 @@ class BaseDRIVLearner(SerializableLearner):
             else:
                 cur_p_1 = dict()
                 cur_p_0 = dict()
-                if isinstance(p[0], (np.ndarray, pd.Series)):
-                    p_0 = {self.t_groups[0]: convert_pd_to_np(p[0])}
-                else:
-                    p_0 = {g: convert_pd_to_np(prop) for g, prop in p[0].items()}
+                p_0, p_1 = self._validate_p(p)
                 cur_p_0 = {g: prop[tau_idx] for g, prop in p_0.items()}
-                check_p_conditions(cur_p_0, self.t_groups, allow_zero=True)
-
-                if isinstance(p[1], (np.ndarray, pd.Series)):
-                    p_1 = {self.t_groups[0]: convert_pd_to_np(p[1])}
-                else:
-                    p_1 = {g: convert_pd_to_np(prop) for g, prop in p[1].items()}
                 cur_p_1 = {g: prop[tau_idx] for g, prop in p_1.items()}
-                check_p_conditions(cur_p_1, self.t_groups)
 
                 if self.model_tau_init is not None:
                     init_p_0 = {g: prop[treatment_idx] for g, prop in p_0.items()}
@@ -494,7 +484,7 @@ class BaseDRIVLearner(SerializableLearner):
                 can make the treatment more likely for some X and less likely for others.
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
-            p (2-tuple of np.ndarray or pd.Series or dict, optional): The first (second) element corresponds to
+            p (2-tuple of np.ndarray, pd.Series, pl.Series or dict, optional): The first (second) element corresponds to
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
@@ -528,26 +518,7 @@ class BaseDRIVLearner(SerializableLearner):
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
-            check_p_conditions(p[0], self.t_groups, allow_zero=True)
-            check_p_conditions(p[1], self.t_groups)
-
-        if isinstance(p[0], (np.ndarray, pd.Series)):
-            treatment_name = self.t_groups[0]
-            p = (
-                {treatment_name: convert_pd_to_np(p[0])},
-                {treatment_name: convert_pd_to_np(p[1])},
-            )
-        elif isinstance(p[0], dict):
-            p = (
-                {
-                    treatment_name: convert_pd_to_np(_p)
-                    for treatment_name, _p in p[0].items()
-                },
-                {
-                    treatment_name: convert_pd_to_np(_p)
-                    for treatment_name, _p in p[1].items()
-                },
-            )
+            p = self._validate_p(p)
 
         if pZ is None:
             pZ = self.propensity_assign
@@ -622,7 +593,7 @@ class BaseDRIVLearner(SerializableLearner):
                 treatment if assigned.
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
-            p (2-tuple of np.ndarray or pd.Series or dict, optional): The first (second) element corresponds to
+            p (2-tuple of np.ndarray, pd.Series, pl.Series or dict, optional): The first (second) element corresponds to
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
@@ -683,26 +654,7 @@ class BaseDRIVLearner(SerializableLearner):
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
-            check_p_conditions(p[0], self.t_groups, allow_zero=True)
-            check_p_conditions(p[1], self.t_groups)
-
-        if isinstance(p[0], (np.ndarray, pd.Series)):
-            treatment_name = self.t_groups[0]
-            p = (
-                {treatment_name: convert_pd_to_np(p[0])},
-                {treatment_name: convert_pd_to_np(p[1])},
-            )
-        elif isinstance(p[0], dict):
-            p = (
-                {
-                    treatment_name: convert_pd_to_np(_p)
-                    for treatment_name, _p in p[0].items()
-                },
-                {
-                    treatment_name: convert_pd_to_np(_p)
-                    for treatment_name, _p in p[1].items()
-                },
-            )
+            p = self._validate_p(p)
 
         ate, se = self._late(assignment, treatment, y, p, pZ, yhat_cs, yhat_ts)
         if np.isnan(ate).any():
@@ -751,6 +703,20 @@ class BaseDRIVLearner(SerializableLearner):
                 ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
             )
             return ate, ate_lower, ate_upper
+
+    def _validate_p(self, p):
+        """Checks the two propensities in p and returns each as a dict of arrays by
+        treatment group."""
+        check_p_conditions(p[0], self.t_groups, allow_zero=True)
+        check_p_conditions(p[1], self.t_groups)
+        return tuple(
+            (
+                {group: convert_pd_to_np(prop) for group, prop in p_z.items()}
+                if isinstance(p_z, dict)
+                else {self.t_groups[0]: convert_pd_to_np(p_z)}
+            )
+            for p_z in p
+        )
 
     def _late(self, assignment, treatment, y, p, pZ, yhat_cs, yhat_ts):
         """LATE and its standard error for each treatment, from the Neyman-orthogonal score
@@ -863,14 +829,15 @@ class BaseDRIVLearner(SerializableLearner):
             seed = rng.randint(np.iinfo(np.int32).max)
         X_b = X[idxs]
 
-        if isinstance(p[0], (np.ndarray, pd.Series)):
-            p0_b = {self.t_groups[0]: convert_pd_to_np(p[0])[idxs]}
-        else:
-            p0_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[0].items()}
-        if isinstance(p[1], (np.ndarray, pd.Series)):
-            p1_b = {self.t_groups[0]: convert_pd_to_np(p[1])[idxs]}
-        else:
-            p1_b = {g: convert_pd_to_np(prop)[idxs] for g, prop in p[1].items()}
+        # t_groups is not known yet if this is the first fit, so fit() checks p_b
+        p_b = tuple(
+            (
+                {g: convert_pd_to_np(prop)[idxs] for g, prop in p_z.items()}
+                if isinstance(p_z, dict)
+                else convert_pd_to_np(p_z)[idxs]
+            )
+            for p_z in p
+        )
 
         pZ_b = convert_pd_to_np(pZ)[idxs]
         assignment_b = assignment[idxs]
@@ -881,11 +848,11 @@ class BaseDRIVLearner(SerializableLearner):
             assignment=assignment_b,
             treatment=treatment_b,
             y=y_b,
-            p=(p0_b, p1_b),
+            p=p_b,
             pZ=pZ_b,
             seed=seed,
         )
-        return X_b, assignment_b, treatment_b, y_b, (p0_b, p1_b), pZ_b
+        return X_b, assignment_b, treatment_b, y_b, self._validate_p(p_b), pZ_b
 
     def get_importance(
         self,
