@@ -209,7 +209,10 @@ class NearestNeighborMatch:
         match_from = treatment if self.treatment_to_control else control
         match_to = control if self.treatment_to_control else treatment
         # Rows without a score do not count towards the caliper.
-        sdcal = self.caliper * np.nanstd(data[score_cols].astype(float).values)
+        score_values = data[score_cols].astype(float).values
+        sdcal = np.nan
+        if self.replace or not np.isnan(score_values).all():
+            sdcal = self.caliper * np.nanstd(score_values)
 
         if self.replace:
             if len(match_from) == 0 or len(match_to) == 0:
