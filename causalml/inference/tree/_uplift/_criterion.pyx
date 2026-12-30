@@ -63,29 +63,32 @@ cdef float64_t NODE_IMPURITY = 1.0
 cdef float64_t NORM_ALPHA = 0.9
 
 
-cdef inline float64_t _entropy_h(float64_t p, float64_t q) noexcept nogil:
-    """Legacy ``entropyH(p, q=-1)`` (``uplift.pyx`` ~124).
+cdef inline float64_t _share(float64_t part, float64_t total) noexcept nogil:
+    """``part / total``, or 0 for an empty group.
 
-    Single-argument entropy ``-p*log(p)`` is requested by passing ``q = -1``.
+    Kept within [0, 1]: a child's weights are a running sum or a difference, so
+    rounding can put them just outside, where the logarithms are undefined.
     """
-    if q == -1.0 and p > 0.0:
-        return -p * log(p)
-    elif q > 0.0:
-        return -p * log(q)
-    else:
+    if total <= 0.0 or part <= 0.0:
         return 0.0
+    return part / total if part < total else 1.0
+
+
+cdef inline float64_t _entropy(float64_t p) noexcept nogil:
+    """Entropy ``-p*log(p) - (1-p)*log(1-p)`` of a two-way split with share ``p``."""
+    if p <= 0.0 or p >= 1.0:
+        return 0.0
+    return -p * log(p) - (1.0 - p) * log(1.0 - p)
 
 
 cdef inline float64_t _kl_divergence(float64_t pk, float64_t qk) noexcept nogil:
-    """Legacy scalar ``kl_divergence(pk, qk)`` (``uplift.pyx`` ~86).
+    """Divergence between two two-way splits with shares ``pk`` and ``qk``.
 
     Used by the normalization factor for every divergence criterion (KL/ED/Chi),
-    independent of the criterion's own ``_pair_divergence``.
+    independent of the criterion's own ``_pair_divergence``. ``qk`` is clamped at
+    both ends, so ``(pk, qk)`` and ``(1 - pk, 1 - qk)`` give the same value.
     """
     cdef float64_t s
-
-    if qk == 0.0:
-        return 0.0
 
     if qk < EPS:
         qk = EPS
@@ -164,51 +167,46 @@ cdef class UpliftClassificationCriterion(CausalRegressionCriterion):
         return 1
 
     cdef float64_t _norm_factor(self, float64_t gain) noexcept nogil:
-        """Rzepakowski normalization factor (legacy ``arr_normI`` else-branch).
+        """Rzepakowski normalization factor.
 
-        Computed from the *raw* group counts of the current node and one child
-        (``uplift.pyx`` ~1673-1733). ``arr_normI`` is asymmetric -- it reads only
-        the child legacy calls "left", i.e. the ``col_vals >= value`` partition
-        (``group_counts_by_divide`` ~286). The sklearn splitter's left child is
-        the complementary ``X <= threshold`` side, so legacy-left is the kernel's
-        ``state.right``; the factor must be built from ``state.right``. Always
-        >= 0.5, so dividing the gain by it preserves the gain's sign while
-        re-ranking splits. ``gain`` (the raw split gain) is unused here; IDDP
-        overrides this method and uses it.
+        Computed from the *raw* group counts of the current node and of one child.
+        It is the same for either child, so it does not depend on the direction of
+        the feature. Always >= 0.5, so dividing the gain by it preserves the gain's
+        sign while re-ranking splits. ``gain`` (the raw split gain) is unused here;
+        IDDP overrides this method and uses it.
         """
         cdef int32_t i
         cdef float64_t n_c = self.state.node.w_count_1d[0]
-        cdef float64_t n_c_gt = self.state.right.w_count_1d[0]
+        cdef float64_t pc_a = _share(self.state.right.w_count_1d[0], n_c)
         cdef float64_t sum_n_t = 0.0
         cdef float64_t sum_n_t_gt = 0.0
-        cdef float64_t n_t_i, pt_a, pc_a, pt_a_i
+        cdef float64_t n_t_i, pt_a, pt_a_i
         cdef float64_t norm_res = 0.0
 
         for i in range(1, self.n_outputs):
             sum_n_t += self.state.node.w_count_1d[i]
             sum_n_t_gt += self.state.right.w_count_1d[i]
 
-        pt_a = sum_n_t_gt / (sum_n_t + 0.1)
-        pc_a = n_c_gt / (n_c + 0.1)
+        pt_a = _share(sum_n_t_gt, sum_n_t)
 
         # Part 1
         norm_res += (
             NORM_ALPHA
-            * _entropy_h(sum_n_t / (sum_n_t + n_c), n_c / (sum_n_t + n_c))
+            * _entropy(_share(n_c, sum_n_t + n_c))
             * _kl_divergence(pt_a, pc_a)
         )
         # Parts 2 & 3
         for i in range(1, self.n_outputs):
             n_t_i = self.state.node.w_count_1d[i]
-            pt_a_i = self.state.right.w_count_1d[i] / (n_t_i + 0.1)
+            pt_a_i = _share(self.state.right.w_count_1d[i], n_t_i)
             norm_res += (
                 (1.0 - NORM_ALPHA)
-                * _entropy_h(n_t_i / (n_t_i + n_c), n_c / (n_t_i + n_c))
+                * _entropy(_share(n_c, n_t_i + n_c))
                 * _kl_divergence(pt_a_i, pc_a)
             )
-            norm_res += n_t_i / (sum_n_t + n_c) * _entropy_h(pt_a_i, -1.0)
+            norm_res += _share(n_t_i, sum_n_t + n_c) * _entropy(pt_a_i)
         # Part 4
-        norm_res += n_c / (sum_n_t + n_c) * _entropy_h(pc_a, -1.0)
+        norm_res += _share(n_c, sum_n_t + n_c) * _entropy(pc_a)
         # Part 5
         norm_res += 0.5
         return norm_res
@@ -552,35 +550,28 @@ cdef class IDDPCriterion(UpliftClassificationCriterion):
         return 1
 
     cdef float64_t _norm_factor(self, float64_t gain) noexcept nogil:
-        """IDDP branch of legacy ``arr_normI`` (``uplift.pyx`` ~1715-1732).
+        """Normalization factor of the IDDP criterion.
 
-        Simpler than the KL/ED/Chi branch: no per-class loop and no
+        Simpler than the KL/ED/Chi factor: no per-class loop and no
         ``kl_divergence``; instead it scales by ``currentDivergence`` derived from
-        the raw gain. Reads the same asymmetric child as the base factor
-        (``state.right`` == legacy-left; see :meth:`UpliftClassificationCriterion.
-        _norm_factor`).
+        the raw gain.
         """
         cdef int32_t i
         cdef float64_t n_c = self.state.node.w_count_1d[0]
-        cdef float64_t n_c_gt = self.state.right.w_count_1d[0]
         cdef float64_t sum_n_t = 0.0
         cdef float64_t sum_n_t_gt = 0.0
-        cdef float64_t pt_a, pc_a, current_divergence
-        cdef float64_t norm_res = 0.0
+        cdef float64_t share_c, current_divergence
 
         for i in range(1, self.n_outputs):
             sum_n_t += self.state.node.w_count_1d[i]
             sum_n_t_gt += self.state.right.w_count_1d[i]
 
-        pt_a = sum_n_t_gt / (sum_n_t + 0.1)
-        pc_a = n_c_gt / (n_c + 0.1)
+        share_c = _share(n_c, sum_n_t + n_c)
         current_divergence = 2.0 * (gain + 1.0) / 3.0
 
-        norm_res += (
-            _entropy_h(sum_n_t / (sum_n_t + n_c), n_c / (sum_n_t + n_c))
-            * current_divergence
+        return (
+            _entropy(share_c) * current_divergence
+            + (1.0 - share_c) * _entropy(_share(sum_n_t_gt, sum_n_t))
+            + share_c * _entropy(_share(self.state.right.w_count_1d[0], n_c))
+            + 0.5
         )
-        norm_res += sum_n_t / (sum_n_t + n_c) * _entropy_h(pt_a, -1.0)
-        norm_res += n_c / (sum_n_t + n_c) * _entropy_h(pc_a, -1.0)
-        norm_res += 0.5
-        return norm_res

@@ -896,6 +896,141 @@ def test_kernel_uplift_feature_importances_match_manual_gains():
     )
 
 
+def _make_continuous_feature_data(n_treatments, n_samples=3000):
+    """Generate uplift data with continuous features and more controls than treated."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(n_samples, 4)).astype(np.float32)
+    groups = np.array([CONTROL_NAME, "treatment1", "treatment2"][: n_treatments + 1])
+    share = [0.6, 0.4] if n_treatments == 1 else [0.5, 0.3, 0.2]
+    arm = rng.choice(n_treatments + 1, size=n_samples, p=share)
+    lift = 0.05 + 0.2 * (X[:, 0] > 0.8) + 0.1 * (X[:, 1] < -0.5)
+    y = (rng.random(n_samples) < 0.3 + (arm > 0) * lift).astype(int)
+    return X, groups[arm], y
+
+
+@pytest.mark.parametrize("min_samples_treatment", [0, 20])
+@pytest.mark.parametrize(
+    "criterion, n_treatments",
+    [
+        (criterion, n)
+        for criterion in ("KL", "ED", "Chi", "CTS", "DDP", "IT", "CIT", "IDDP")
+        for n in ((1, 2) if criterion in ("KL", "ED", "Chi", "CTS") else (1,))
+    ],
+)
+def test_uplift_tree_does_not_depend_on_the_feature_sign(
+    criterion, n_treatments, min_samples_treatment
+):
+    """Growing on ``-X`` swaps left and right, and changes nothing else."""
+    X, treatment, y = _make_continuous_feature_data(n_treatments)
+    trees = [
+        UpliftTreeClassifier(
+            control_name=CONTROL_NAME,
+            evaluationFunction=criterion,
+            max_depth=4,
+            min_samples_leaf=60,
+            min_samples_treatment=min_samples_treatment,
+            random_state=RANDOM_SEED,
+        ).fit(X=sign * X, treatment=treatment, y=y)
+        for sign in (1, -1)
+    ]
+    assert trees[0].tree_.node_count > 3
+    np.testing.assert_allclose(trees[1].predict(-X), trees[0].predict(X), atol=1e-12)
+    np.testing.assert_allclose(
+        trees[1].feature_importances_, trees[0].feature_importances_, atol=1e-9
+    )
+
+
+@pytest.mark.parametrize("criterion", KERNEL_UPLIFT_CRITERIA)
+def test_uplift_tree_weighted_split_can_leave_a_group_on_one_side(criterion):
+    """Rounding in the weights of a group must not hide a split.
+
+    All rows of the small group are on one side of many candidate splits, so its
+    weight there equals its total weight, up to rounding.
+    """
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        X = rng.normal(size=(1000, 3)).astype(np.float32)
+        arm = rng.choice(3, size=1000, p=[0.95, 0.04, 0.01])
+        treatment = np.array([CONTROL_NAME, "treatment1", "treatment2"])[arm]
+        y = (rng.random(1000) < 0.3 + (arm > 0) * 0.2 * (X[:, 0] > 0.5)).astype(int)
+        weight = rng.uniform(0.1, 3, size=1000)
+        gains = [
+            UpliftTreeClassifier(
+                control_name=CONTROL_NAME,
+                evaluationFunction=criterion,
+                max_depth=1,
+                min_samples_leaf=5,
+                min_samples_treatment=0,
+                random_state=RANDOM_SEED,
+            )
+            .fit(
+                X=sign * X,
+                treatment=treatment,
+                y=y,
+                sample_weight=weight,
+            )
+            ._node_split_gains[0]
+            for sign in (1, -1)
+        ]
+        np.testing.assert_allclose(gains[1], gains[0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("n_treatments", [1, 2])
+def test_uplift_tree_normalized_gains_match_the_formula(n_treatments):
+    """Each gain is divided by the factor of Rzepakowski and Jaroszewicz (2012)."""
+    X, treatment, y = _make_continuous_feature_data(n_treatments)
+    raw_gains, gains = [], []
+    est = _KernelUpliftTreeClassifier(
+        criterion="ED",
+        control_name=CONTROL_NAME,
+        max_depth=3,
+        min_samples_leaf=60,
+        min_samples_treatment=0,
+        n_reg=0,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    def entropy(*p):
+        return -sum(q * np.log(q) for q in p if q > 0)
+
+    def divergence(rows):
+        rate = [y[rows & (treatment == group)].mean() for group in est.classes_]
+        return sum(2 * (r - rate[0]) ** 2 for r in rate[1:])
+
+    def kl(a, b):
+        return a * np.log(a / b) + (1 - a) * np.log((1 - a) / (1 - b))
+
+    tree = est.tree_
+    reached = tree.decision_path(X).toarray().astype(bool)
+    for node in np.flatnonzero(tree.children_left != -1):
+        parent = reached[:, node]
+        left = reached[:, tree.children_left[node]]
+        right = reached[:, tree.children_right[node]]
+        raw_gains.append(
+            left.sum() / parent.sum() * divergence(left)
+            + right.sum() / parent.sum() * divergence(right)
+            - divergence(parent)
+        )
+        # The rows of each group, control first, in the node and in one child.
+        n = np.array([(parent & (treatment == g)).sum() for g in est.classes_])
+        share = np.array([(left & (treatment == g)).sum() for g in est.classes_]) / n
+        treated_share = (share[1:] * n[1:]).sum() / n[1:].sum()
+        factor = 0.5 + 0.9 * entropy(n[0] / n.sum(), 1 - n[0] / n.sum()) * kl(
+            treated_share, share[0]
+        )
+        for i, n_group in enumerate(n):
+            factor += n_group / n.sum() * entropy(share[i], 1 - share[i])
+            if i > 0:
+                p_control = n[0] / (n[0] + n_group)
+                factor += (
+                    0.1 * entropy(p_control, 1 - p_control) * kl(share[i], share[0])
+                )
+        gains.append(est._node_split_gains[node] * factor)
+
+    assert len(gains) > 2
+    np.testing.assert_allclose(gains, raw_gains, rtol=1e-6)
+
+
 @pytest.mark.parametrize(
     "criterion", ["KL", "ED", "Chi", "CTS", "DDP", "IT", "CIT", "IDDP"]
 )
