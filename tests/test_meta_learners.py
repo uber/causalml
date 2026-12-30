@@ -43,6 +43,7 @@ from causalml.inference.meta import (
 )
 from causalml.inference.meta import rlearner
 from causalml.inference.meta import TMLELearner
+from causalml.inference.meta.tmle import _joint_propensity
 from causalml.inference.meta import BaseDRLearner
 from causalml.inference.meta import BaseDRRegressor
 from causalml.inference.meta import BaseDRClassifier
@@ -1012,15 +1013,99 @@ def test_TMLELearner_multi_treatment(cv):
     assert ate_seg.shape == (2, 2)
     np.testing.assert_allclose(ate_seg, [[1.0, 1.0], [5.0, 5.0]], atol=0.15)
 
-    # A group's estimate does not change when the other group's rows are removed.
+    # A group's estimate does not depend on the outcomes of the other group.
     for i, group in enumerate([1, 2]):
-        mask = (treatment == 0) | (treatment == group)
-        ate_group, _, _ = TMLELearner(
-            learner=LinearRegression(), control_name=0, cv=cv
-        ).estimate_ate(
-            X=X[mask], treatment=treatment[mask], y=y[mask], p=p[group][mask]
+        y_other = np.where((treatment == 0) | (treatment == group), y, y + 100)
+        estimates = learner.estimate_ate(X=X, treatment=treatment, y=y_other, p=p)
+        np.testing.assert_allclose(
+            [estimate[i] for estimate in estimates], [ate[i], lb[i], ub[i]]
         )
-        np.testing.assert_allclose(ate[i], ate_group[0])
+
+
+def test_TMLELearner_stratified_folds_ignore_other_groups():
+    """The outcomes of the other groups must not change the folds either."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 600
+    X = rng.normal(size=(n, 2))
+    treatment = np.tile([0, 1, 2], n // 3)
+    y = (X[:, 0] + treatment + rng.normal(size=n) > 1).astype(int)
+    p = {1: np.full(n, 0.5), 2: np.full(n, 0.5)}
+    y_other = np.where(treatment == 2, 1 - y, y)
+
+    learner = TMLELearner(learner=LinearRegression(), cv=StratifiedKFold(n_splits=3))
+    ate, _, _ = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+    ate_other, _, _ = learner.estimate_ate(X=X, treatment=treatment, y=y_other, p=p)
+    np.testing.assert_allclose(ate_other[0], ate[0])
+
+
+@pytest.mark.parametrize(
+    "cv", [None, KFold(n_splits=3, shuffle=True, random_state=RANDOM_SEED)]
+)
+def test_TMLELearner_multi_treatment_averages_over_all_rows(cv):
+    """With confounding, the effects of all groups still belong to the same rows."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 20000
+    X = rng.normal(size=(n, 2))
+    # Each group is more common where its effect is larger. Both effects are 1 on
+    # average over all rows, and larger over the rows of the group and control.
+    odds = np.column_stack((np.ones(n), np.exp(0.5 * X[:, 0]), np.exp(-0.5 * X[:, 0])))
+    prob = odds / odds.sum(axis=1, keepdims=True)
+    treatment = (rng.random(n)[:, None] > prob.cumsum(axis=1)).sum(axis=1)
+    tau = np.column_stack((np.zeros(n), 1 + X[:, 0], 1 - X[:, 0]))
+    y = X[:, 0] + tau[np.arange(n), treatment] + 0.5 * rng.normal(size=n)
+    p = {k: prob[:, k] / (prob[:, k] + prob[:, 0]) for k in (1, 2)}
+    segment = (X[:, 0] > 0).astype(int)
+
+    learner = TMLELearner(learner=LinearRegression(), cv=cv)
+    ate, lb, ub = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p)
+    expected = tau[:, 1:].mean(axis=0)
+    np.testing.assert_allclose(ate, expected, atol=0.05)
+    assert np.all((lb < expected) & (expected < ub))
+
+    ate_seg, _, _ = learner.estimate_ate(
+        X=X, treatment=treatment, y=y, p=p, segment=segment
+    )
+    expected = [tau[segment == s, 1:].mean(axis=0) for s in (0, 1)]
+    np.testing.assert_allclose(ate_seg, np.transpose(expected), atol=0.1)
+
+
+def test_joint_propensity():
+    p = {
+        "a": np.array([0.5, 0.75, 0.999, 1 - 1e-15, 1e-15]),
+        "b": np.array([0.5, 0.5, 0.999, 1 - 1e-15, 0.5]),
+    }
+    p_control, p_treat = _joint_propensity(p, np.array(["a", "b"]))
+    # The probability of control in the third row is 1 / 1999.
+    np.testing.assert_allclose(p_control, [1 / 3, 0.2, 1e-3, 1e-3, 0.5])
+    np.testing.assert_allclose(p_treat["a"], [1 / 3, 0.6, 999 / 1999, 0.5, 1e-3])
+    np.testing.assert_allclose(p_treat["b"], [1 / 3, 0.2, 999 / 1999, 0.5, 0.5])
+
+    # One treatment group needs no conversion.
+    p_control, p_treat = _joint_propensity(p, np.array(["a"]))
+    np.testing.assert_array_equal(p_control, 1 - p["a"])
+    np.testing.assert_array_equal(p_treat["a"], p["a"])
+
+
+@pytest.mark.parametrize("extreme", [0.999, 1 - 1e-8, 1 - 1e-15])
+@pytest.mark.parametrize("n_groups", [2, 5])
+def test_TMLELearner_multi_treatment_extreme_propensity(n_groups, extreme):
+    """Control is almost absent for 5% of the rows, and one group is rare for 5%."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 6000
+    X = rng.normal(size=(n, 2))
+    u = rng.random(n)
+    p = {k: np.where(u < 0.05, extreme, 0.5) for k in range(1, n_groups + 1)}
+    p[1] = np.where(u > 0.95, 1 - extreme, p[1])
+    odds = np.column_stack([np.ones(n)] + [_p / (1 - _p) for _p in p.values()])
+    prob = odds / odds.sum(axis=1, keepdims=True)
+    treatment = (rng.random(n)[:, None] > prob.cumsum(axis=1)[:, :-1]).sum(axis=1)
+    y = X[:, 0] + treatment + 0.5 * rng.normal(size=n)
+
+    ate, lb, ub = TMLELearner(learner=LinearRegression()).estimate_ate(
+        X=X, treatment=treatment, y=y, p=p
+    )
+    np.testing.assert_allclose(ate, np.arange(1, n_groups + 1), atol=0.15)
+    assert np.all((lb < ate) & (ate < ub) & (ub - lb < 0.5))
 
 
 def test_TMLELearner_segment_uses_all_rows():
