@@ -78,6 +78,32 @@ def test_compute_dr_pseudo_outcomes_rejects_invalid_clip_bounds(bounds):
         )
 
 
+@pytest.mark.parametrize("invalid", [2, -1, np.nan])
+def test_binary_cate_scores_reject_invalid_treatment(invalid):
+    w = np.tile([0, 1, invalid], 4)
+    X = np.arange(len(w))[:, None]
+    df = pd.DataFrame({"w": w, "y": np.tile([0, 1, 10], 4), "model": 1.0})
+    p = np.full(len(w), 0.5)
+    kwargs = dict(learner=LinearRegression(), n_folds=2, random_state=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        compute_dr_pseudo_outcomes(X, w, df["y"], p=p, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        dr_score(df, X=X, p=p, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        plug_in_t_score(df, X=X, **kwargs)
+
+
+def test_binary_cate_scores_accept_boolean_treatment():
+    w = np.tile([False, True], 4)
+    X = np.arange(len(w))[:, None]
+    df = pd.DataFrame({"w": w, "y": w.astype(float), "model": 1.0})
+    kwargs = dict(learner=LinearRegression(), n_folds=2, random_state=RANDOM_SEED)
+    scores = dr_score(df, X=X, p=np.full(len(w), 0.5), **kwargs)
+    assert scores["model"] == pytest.approx(0)
+    assert plug_in_t_score(df, X=X, **kwargs)["model"] == pytest.approx(0)
+
+
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
     class CheckHeldOutUsers(LinearRegression):
         def fit(self, X, y):
