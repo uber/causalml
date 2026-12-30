@@ -86,6 +86,9 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
             y (numpy.ndarray, pd.Series, or pl.Series): the binary treatment
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
+
+        Returns:
+            (PropensityModel): the fitted model itself.
         """
         _validate_clip_bounds(self.clip_bounds)
         self.model.fit(X, y)
@@ -98,6 +101,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
                 y_max=self.clip_bounds[1],
             )
             self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
+        return self
 
     def predict(self, X):
         """
@@ -211,6 +215,9 @@ class GradientBoostedPropensityModel(PropensityModel):
             y (numpy.ndarray, pd.Series, or pl.Series): the binary treatment
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
+
+        Returns:
+            (PropensityModel): the fitted model itself.
         """
         _validate_clip_bounds(self.clip_bounds)
         if self.early_stop:
@@ -242,6 +249,7 @@ class GradientBoostedPropensityModel(PropensityModel):
                 self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
         else:
             super().fit(X, y)
+        return self
 
 
 def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):

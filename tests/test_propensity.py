@@ -221,6 +221,23 @@ def test_propensity_model_clone():
     assert ElasticNetPropensityModel().set_params(Cs=3).model.Cs == 3
 
 
+@pytest.mark.parametrize("calibrate", [True, False])
+@pytest.mark.parametrize(
+    "model_cls, kwargs",
+    [
+        (LogisticRegressionPropensityModel, {"n_fold": 2}),
+        (GradientBoostedPropensityModel, {"early_stop": False}),
+        (GradientBoostedPropensityModel, {"early_stop": True}),
+    ],
+)
+def test_propensity_model_fit_returns_self(model_cls, kwargs, calibrate):
+    X = np.random.RandomState(RANDOM_SEED).normal(size=(100, 2))
+    w = np.tile([0, 1], 50)
+
+    pm = model_cls(calibrate=calibrate, **kwargs)
+    assert pm.fit(X, w) is pm
+
+
 @pytest.mark.parametrize(
     "clip_bounds",
     [
