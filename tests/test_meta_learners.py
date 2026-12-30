@@ -736,6 +736,29 @@ def test_explainer_auto_importance_catboost(generate_regression_data):
     assert len(importance[CONTROL_NAME]) == X.shape[1]
 
 
+def test_explainer_auto_importance_handles_zero_importance():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(100, 3))
+    tau = np.zeros(100)
+
+    explainer = Explainer(
+        method="auto",
+        control_name=CONTROL_NAME,
+        X=X,
+        tau=tau,
+        classes={CONTROL_NAME: 0},
+        model_tau=DecisionTreeRegressor(random_state=RANDOM_SEED),
+    )
+
+    importance = explainer.get_importance()[CONTROL_NAME]
+
+    np.testing.assert_array_equal(
+        importance.to_numpy(),
+        np.zeros(X.shape[1]),
+    )
+    assert np.isfinite(importance.to_numpy()).all()
+
+
 def test_BaseRLearner_ate_standard_error():
     np.random.seed(RANDOM_SEED)
 
