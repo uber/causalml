@@ -82,8 +82,20 @@ def create_table_one(data, treatment_col, features, with_std=True, with_counts=T
 
 
 def _abs_difference(values, value):
-    """Absolute difference, without wraparound below zero for unsigned values."""
+    """Absolute difference without integer wraparound."""
     is_sparse = isinstance(values.dtype, pd.SparseDtype)
+    if (
+        not is_sparse
+        and pd.api.types.is_signed_integer_dtype(values.dtype)
+        and values.dtype.itemsize == 8
+    ):
+        # A signed 64-bit difference can span the entire uint64 range.
+        # Choose the extrema before casting, preserving signed ordering.
+        # Use the nullable counterpart for pandas extension dtypes.
+        unsigned = "uint64" if isinstance(values.dtype, np.dtype) else "UInt64"
+        return np.maximum(values, value).astype(unsigned) - np.minimum(
+            values, value
+        ).astype(unsigned)
     if pd.api.types.is_unsigned_integer_dtype(values.dtype) and not is_sparse:
         return np.maximum(values, value) - np.minimum(values, value)
     return np.abs(values - value)
