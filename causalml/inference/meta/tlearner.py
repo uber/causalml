@@ -287,7 +287,9 @@ class BaseTLearner(BaseLearner):
         y_np = to_numpy(y)
 
         self.fit(X, treatment_np, y_np)
-        te = self.predict(X, treatment_np, y_np, return_components=return_components)
+        te = self.predict(
+            X, treatment_np, y_np, return_components=return_components, verbose=verbose
+        )
 
         if not return_ci:
             return te

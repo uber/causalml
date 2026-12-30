@@ -640,7 +640,7 @@ def test_drivlearner_pretrain_interval_unchanged_by_bootstrap():
     np.testing.assert_allclose(learner.estimate_ate(**data, pretrain=True), before)
 
 
-def test_drivlearner_fit_predict_forwards_fit_arguments():
+def test_drivlearner_fit_predict_forwards_arguments():
     learner = BaseDRIVLearner(
         learner=LinearRegression(),
         treatment_effect_learner=LinearRegression(),
@@ -664,6 +664,7 @@ def test_drivlearner_fit_predict_forwards_fit_arguments():
         y=y,
         p=p,
         pZ=pZ,
+        verbose=False,
         seed=42,
         calibrate=False,
     )
@@ -683,6 +684,7 @@ def test_drivlearner_fit_predict_forwards_fit_arguments():
     assert np.array_equal(kwargs["pZ"], pZ)
     assert kwargs["seed"] == 42
     assert kwargs["calibrate"] is False
+    assert learner.predict.call_args.kwargs["verbose"] is False
 
 
 def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():

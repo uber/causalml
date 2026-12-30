@@ -163,6 +163,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             )
             self._maybe_prune()
             self._node_group_counts = self._compute_node_group_counts(X_enc, y_2dim)
+            self._node_estimation_counts = self._node_group_counts
             return self
 
         # Honest approach (Athey & Imbens 2016): grow the tree on one split and
@@ -208,6 +209,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         self._honest_reestimate(X_est, y_est, sample_weight=sw_est)
         # Per-group counts for plotting come from the structure (train) split.
         self._node_group_counts = self._compute_node_group_counts(X_tr, y_tr)
+        # The p-values need the counts of the rows that the rates come from.
+        self._node_estimation_counts = self._compute_node_group_counts(X_est, y_est)
         return self
 
     def _fit_with_pruning(
@@ -277,6 +280,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         X_prune, w_prune, y_prune = holdout
         # Left by an earlier fit; the counts of this tree are not computed yet.
         self._node_group_counts = None
+        self._node_estimation_counts = None
         self.n_nodes_before_pruning_ = self.tree_.node_count
         self.prune(
             X=X_prune,
@@ -325,6 +329,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         build_pruned_tree_from_mask(pruned, tree, leaves_in_subtree.astype(np.uint8))
         # An earlier fit left the counts of its own tree; fit sets them again.
         self._node_group_counts = None
+        self._node_estimation_counts = None
         self._remap_node_arrays(leaves_in_subtree)
         self.tree_ = pruned
 
@@ -428,7 +433,9 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         tree = self.tree_
         p = tree.value[node_id, :, 0]  # per-group P(Y=1|T=g)
         n = self._node_group_counts[node_id]  # per-group N(T=g)
-        max_diff, p_value = self._uplift_score(p, n)
+        # Trees saved before this attribute existed do not have it.
+        n_est = getattr(self, "_node_estimation_counts", self._node_group_counts)
+        max_diff, p_value = self._uplift_score(p, n_est[node_id])
         summary = {
             "impurity": "%.3f" % tree.impurity[node_id],
             "samples": "%d" % tree.n_node_samples[node_id],
@@ -595,7 +602,8 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
     def _remap_node_arrays(self, leaves_in_subtree: np.ndarray) -> None:
         """Carry the per-node arrays over to the pruned tree's node ids.
 
-        These are ``_node_group_counts`` and ``_node_split_gains``.
+        These are ``_node_group_counts``, ``_node_estimation_counts`` and
+        ``_node_split_gains``.
 
         The counts are per-node totals of the rows reaching each node, and a node
         that survives pruning is reached by exactly the same rows, so the values
@@ -620,7 +628,11 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
             if not leaves_in_subtree[old_id]:
                 stack.append(right[old_id])
                 stack.append(left[old_id])
-        for name in ("_node_group_counts", "_node_split_gains"):
+        for name in (
+            "_node_group_counts",
+            "_node_estimation_counts",
+            "_node_split_gains",
+        ):
             values = getattr(self, name, None)
             if values is not None:
                 setattr(self, name, values[old_ids])
@@ -838,4 +850,5 @@ class UpliftTreeClassifier(_KernelUpliftTreeClassifier):
             y_2dim[:, group_index] = np.where(treatment == group, y, np.nan)
         self._honest_reestimate(X, y_2dim)
         self._node_group_counts = self._compute_node_group_counts(X, y_2dim)
+        self._node_estimation_counts = self._node_group_counts
         return self

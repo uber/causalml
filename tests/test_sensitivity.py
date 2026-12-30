@@ -364,6 +364,38 @@ def test_alpha_range_is_sorted_without_changing_the_input(
     np.testing.assert_array_equal(alpha_range, [1.0, 0.0, -1.0])
 
 
+@pytest.mark.parametrize("dtype", [bool, "boolean"])
+@pytest.mark.parametrize("alpha_range", [None, np.array([0.0, 0.5])])
+def test_boolean_outcome_matches_integer_outcome(dtype, alpha_range):
+    df = pd.DataFrame(
+        {
+            "x": [0.1, 0.7, 0.3, 0.9, 0.2, 0.8, 0.4, 0.6],
+            TREATMENT_COL: [0, 1] * 4,
+            SCORE_COL: 0.5,
+            OUTCOME_COL: [0, 1, 0, 1, 1, 0, 0, 1],
+        }
+    )
+
+    def analyze(df):
+        args = (df, ["x"], SCORE_COL, TREATMENT_COL, OUTCOME_COL)
+        args += (BaseTLearner(LinearRegression()),)
+        bias = SensitivitySelectionBias(*args, alpha_range=alpha_range)
+        summary = Sensitivity(*args).sensitivity_analysis(
+            methods=["Selection Bias"], alpha_range=alpha_range
+        )
+        return bias.alpha_range, bias.summary(), summary
+
+    df_bool = df.astype({OUTCOME_COL: dtype})
+    original = df_bool.copy()
+    expected_range, *expected = analyze(df)
+    actual_range, *actual = analyze(df_bool)
+
+    np.testing.assert_allclose(actual_range, expected_range)
+    for actual_df, expected_df in zip(actual, expected):
+        pd.testing.assert_frame_equal(actual_df, expected_df)
+    pd.testing.assert_frame_equal(df_bool, original)
+
+
 @pytest.mark.parametrize("plot_type", ["raw", "r.squared"])
 @pytest.mark.parametrize("ci", [False, True])
 @pytest.mark.parametrize(
@@ -620,6 +652,39 @@ def test_msm_cross_fits_small_groups_by_position():
             treatment=df.w.iloc[:3],
             y=df.y.iloc[:3],
         )
+
+
+@pytest.mark.parametrize(
+    "dtype, largest",
+    [("float16", 1 - 2**-11), ("float32", 1 - 2**-24), ("Float32", 1 - 2**-24)],
+)
+def test_msm_bounds_match_float64_for_narrow_floats(dtype, largest):
+    # largest is the largest score below 1 in this dtype. For gamma=4, its upper
+    # bound is so close to 1 that the dtype rounds it to 1.
+    df = pd.DataFrame(
+        {
+            "x": [0, 1, 2, 3],
+            "w": [0, 1, 1, 0],
+            "y": [1, 3, 4, 2],
+            "p": [0.2, 0.6, 0.4, largest],
+        },
+        index=[5, 3, 7, 1],
+    ).astype({"p": dtype})
+    df_float64 = df.astype({"p": float})
+
+    lower, upper = msm_propensity_bounds(df["p"], 4.0)
+    expected_lower, expected_upper = msm_propensity_bounds(df_float64["p"], 4.0)
+    assert upper.max() < 1
+    pd.testing.assert_series_equal(lower, expected_lower, check_exact=True)
+    pd.testing.assert_series_equal(upper, expected_upper, check_exact=True)
+
+    ate_bounds, expected_ate_bounds = (
+        SensitivityMSM(
+            data, ["x"], "p", "w", "y", BaseTLearner(LinearRegression())
+        ).get_msm_bounds(gamma=[1.0, 4.0])
+        for data in (df, df_float64)
+    )
+    pd.testing.assert_frame_equal(ate_bounds, expected_ate_bounds)
 
 
 def test_SensitivityMSM_unsupported_learner():

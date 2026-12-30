@@ -428,6 +428,61 @@ def test_CausalRandomForestRegressor_no_inf_predictions_ttest():
     assert np.all(np.isfinite(preds)), "Predictions contain inf or NaN values"
 
 
+def _rare_treatment_data(n=2000, seed=RANDOM_SEED):
+    """Binary outcome and few treated rows, so small nodes often have no treated row."""
+    rng = np.random.RandomState(seed)
+    X = rng.normal(size=(n, 5))
+    treatment = (rng.uniform(size=n) < 0.1).astype(int)
+    y = (rng.uniform(size=n) < 0.1 + 0.05 * treatment * (X[:, 0] > 0)).astype(float)
+    return X, treatment, y
+
+
+_SMALL_LEAVES = dict(
+    control_name=0, min_samples_leaf=5, min_samples_split=10, min_group_samples=2
+)
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+@pytest.mark.parametrize(
+    "params",
+    [{}, {"max_leaf_nodes": 100}],
+    ids=["depth_first", "best_first"],
+)
+@pytest.mark.parametrize("as_sparse", [False, True])
+def test_causal_tree_leaves_have_rows_of_every_group(criterion, params, as_sparse):
+    """No split may leave a child without treated or control rows.
+
+    Such a leaf has no treatment effect, so ``predict`` returned NaN for its rows.
+    """
+    X, treatment, y = _rare_treatment_data()
+    if as_sparse:
+        X = csr_matrix(X)
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        honesty=False,
+        random_state=RANDOM_SEED,
+        **_SMALL_LEAVES,
+        **params,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    leaves = tree.apply(X)
+    assert len(np.unique(leaves)) > 10
+    for group in (0, 1):
+        assert set(leaves[treatment == group]) == set(leaves)
+    assert np.isfinite(tree.predict(X)).all()
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_forest_effects_are_finite_with_small_leaves(criterion):
+    """One tree without an effect for a row made the forest's prediction NaN."""
+    X, treatment, y = _rare_treatment_data()
+    forest = CausalRandomForestRegressor(
+        criterion=criterion, n_estimators=20, random_state=RANDOM_SEED, **_SMALL_LEAVES
+    )
+    forest.fit(X=X, treatment=treatment, y=y)
+    assert np.isfinite(forest.predict(X)).all()
+
+
 # ---------------------------------------------------------------------------
 # Native missing-value (NaN) support (prerequisite for issue #955)
 #
@@ -490,6 +545,34 @@ def test_causal_tree_fit_predict_with_nan(criterion):
     te = np.ravel(model.predict(Xn))
     assert te.shape == (n,)
     assert np.isfinite(te).all()
+
+
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+@pytest.mark.parametrize("as_sparse", [False, True])
+def test_causal_tree_random_splitter_finds_effect(criterion, as_sparse):
+    """``splitter="random"`` grows a tree on every platform.
+
+    On Windows, the thresholds were drawn above the largest value of the feature, so no
+    split was possible and every row got the same effect.
+    """
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(2000, 3))
+    treatment = rng.randint(0, 2, size=2000)
+    effect = 5.0 * (X[:, 0] > 0)
+    y = effect * treatment + rng.normal(scale=0.1, size=2000)
+    if as_sparse:
+        X = csr_matrix(X)
+
+    tree = CausalTreeRegressor(
+        criterion=criterion,
+        control_name=0,
+        splitter="random",
+        min_samples_leaf=20,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    assert tree.tree_.n_leaves > 5
+    assert np.corrcoef(np.ravel(tree.predict(X)), effect)[0, 1] > 0.5
 
 
 def test_causal_tree_leaf_effects_match_rows_with_nan():
@@ -1232,6 +1315,98 @@ def test_causal_tree_cv_penalty_with_node_pvalues():
     assert set(model._node_pvalues) == set(range(model.tree_.node_count))
 
 
+@pytest.fixture
+def honest_objective_data():
+    X = np.repeat([0.0, 1.0], 12).reshape(-1, 1)
+    treatment = np.tile(np.repeat(np.arange(3), 4), 2)
+    y = np.arange(len(X)) % 4 + 4 * X[:, 0] * treatment
+    model = CausalTreeRegressor(
+        honesty=False,
+        max_depth=1,
+        min_samples_split=4,
+        min_samples_leaf=2,
+        min_group_samples=2,
+        random_state=RANDOM_SEED,
+    ).fit(X, treatment=treatment, y=y)
+    assert model.tree_.n_leaves == 2
+    X, outcomes = model._prepare_data(X, treatment, y)
+    return model, X, outcomes
+
+
+def test_honest_objective_integer_weights_match_repeated_rows(honest_objective_data):
+    model, X, y = honest_objective_data
+    weights = 1 + np.arange(len(X)) % 5
+    repeated = np.repeat(np.arange(len(X)), weights)
+
+    assert model._honest_objective(
+        model.tree_, X, y, sample_weight=weights
+    ) == pytest.approx(model._honest_objective(model.tree_, X[repeated], y[repeated]))
+
+
+def test_honest_objective_matches_weighted_splitter_impurity():
+    """On the rows it was grown on, the score is minus the impurity of the leaves."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    X = rng.normal(size=(400, 2))
+    treatment = rng.randint(0, 2, len(X))
+    y = X[:, 0] * treatment + rng.normal(size=len(X))
+    weights = rng.uniform(0.5, 3, len(X))
+    weights[:20] = -0.5
+    model = CausalTreeRegressor(
+        honesty=False, max_depth=2, min_samples_leaf=40, random_state=RANDOM_SEED
+    ).fit(X, treatment=treatment, y=y, sample_weight=weights)
+    X, outcomes = model._prepare_data(X, treatment, y)
+    tree = model.tree_
+    assert tree.n_leaves > 1
+
+    share = np.bincount(tree.apply(X.astype(np.float32)), weights) / weights.sum()
+    assert model._honest_objective(tree, X, outcomes, weights) == pytest.approx(
+        -np.sum(share * tree.impurity)
+    )
+
+
+def test_honest_objective_unit_weights_and_positive_row_support(honest_objective_data):
+    model, X, y = honest_objective_data
+    weights = np.ones(len(X))
+    tree = model.tree_
+    assert model._honest_objective(tree, X, y, weights) == model._honest_objective(
+        tree, X, y
+    )
+
+    # The left leaf has a single positive-weight control, even with weight 10.
+    left = X[:, 0] == 0
+    weights[:4] = [10, 0, 0, 0]
+    right_score = model._honest_objective(tree, X[~left], y[~left])
+    assert model._honest_objective(tree, X, y, weights) == pytest.approx(
+        right_score * weights[~left].sum() / weights.sum()
+    )
+    weights[left] = 0
+    assert model._honest_objective(tree, X, y, weights) == right_score
+    y[left] *= 1e200  # zero weight: the squares must not overflow into the score
+    assert model._honest_objective(tree, X, y, weights) == right_score
+    assert model._honest_objective(tree, X, y, np.zeros(len(X))) == 0.0
+
+
+def test_causal_tree_cv_penalty_ignores_zero_weight_outcomes():
+    rng = np.random.RandomState(0)
+    X = np.repeat([0.0, 1.0], 200).reshape(-1, 1)
+    treatment = np.tile([0, 1], 200)
+    weights = (rng.rand(len(X)) > 0.25).astype(float)
+    y = (1 + 3 * X[:, 0]) * treatment + rng.normal(size=len(X))
+    changed = y.copy()
+    masked = weights == 0
+    changed[masked] += 12 * (1 - 2 * X[masked, 0]) * treatment[masked]
+
+    def fit(outcomes, weights):
+        return CausalTreeRegressor(
+            ccp_alpha="cv", max_depth=1, min_samples_leaf=10, random_state=RANDOM_SEED
+        ).fit(X, treatment=treatment, y=outcomes, sample_weight=weights)
+
+    baseline = fit(y, weights)
+    for other in (fit(changed, weights), fit(y, weights.astype(object))):
+        assert baseline.ccp_alpha_ == other.ccp_alpha_
+        np.testing.assert_array_equal(baseline.predict(X), other.predict(X))
+
+
 @pytest.mark.parametrize(
     "estimation_sample_size, expected", [(0.5, 1.0), (0.25, 3.0), (0.75, 1 / 3)]
 )
@@ -1299,7 +1474,7 @@ def _spy_on_honest_objective(monkeypatch, score):
     """
     calls, folds = [], {}
 
-    def objective(self, tree, X, y):
+    def objective(self, tree, X, y, sample_weight=None):
         fold = folds.setdefault(X.tobytes(), len(folds))
         n_leaves = int((tree.children_left == -1).sum())
         calls.append((fold, n_leaves))
@@ -1397,7 +1572,8 @@ def test_causal_forest_cv_penalty_reaches_every_tree():
     assert all(tree.cv_folds == 3 for tree in cth.estimators_)
     # Each tree runs its own cross-validation, so the penalties are not shared.
     assert len({tree.ccp_alpha_ for tree in cth.estimators_}) > 1
-    assert all(tree.ccp_alpha_ > 0.0 for tree in cth.estimators_)
+    # The weighted bootstrap sample can favor the unpruned tree.
+    assert all(tree.ccp_alpha_ >= 0.0 for tree in cth.estimators_)
 
     preds = cth.predict(X)
     assert np.isfinite(preds).all()
@@ -1722,6 +1898,79 @@ def test_causal_tree_does_not_depend_on_the_outcome_level(criterion):
     np.testing.assert_allclose(shifted.tree_.impurity, tree.tree_.impurity, rtol=1e-6)
 
 
+@pytest.mark.parametrize("ccp_alpha", [0.0, 0.005, "cv"])
+@pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
+def test_causal_tree_does_not_depend_on_the_outcome_sign(criterion, ccp_alpha):
+    """A treatment that lowers the outcome gives the same tree as one that raises it.
+
+    The impurity of a ``t_test`` node was its signed t statistic, so with a negative
+    effect any positive ``ccp_alpha`` pruned the whole tree, ``"cv"`` pruned nothing
+    and the feature importances were negative.
+    """
+    X, treatment, y = _weighted_rct_data()
+    common = dict(
+        criterion=criterion,
+        control_name=0,
+        ccp_alpha=ccp_alpha,
+        random_state=RANDOM_SEED,
+    )
+    tree = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=y)
+    flipped = CausalTreeRegressor(**common).fit(X=X, treatment=treatment, y=-y)
+
+    assert tree.tree_.node_count > 1
+    np.testing.assert_allclose(flipped.predict(X), -tree.predict(X))
+    np.testing.assert_allclose(flipped.feature_importances_, tree.feature_importances_)
+
+
+@pytest.mark.parametrize("n_treatments", [1, 2])
+@pytest.mark.parametrize("max_leaf_nodes", [None, 6])
+def test_t_test_splits_lower_the_impurity_by_their_score(max_leaf_nodes, n_treatments):
+    """Pruning and the feature importances follow the score that chose the splits."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 3000
+    X = rng.normal(size=(n, 3))
+    treatment = rng.randint(0, n_treatments + 1, size=n)
+    # feature 0 changes the effect, feature 1 only the outcome
+    effect = -3.0 + (X[:, 0] > 0)
+    y = 2 * X[:, 1] + (treatment > 0) * effect + rng.normal(size=n)
+    model = CausalTreeRegressor(
+        criterion="t_test",
+        control_name=0,
+        honesty=False,
+        max_depth=3,
+        max_leaf_nodes=max_leaf_nodes,
+        random_state=RANDOM_SEED,
+    ).fit(X=X, treatment=treatment, y=y)
+
+    tree = model.tree_
+    rows = tree.decision_path(X.astype(np.float32)).toarray().astype(bool)
+    left, right = tree.children_left, tree.children_right
+    risk = tree.weighted_n_node_samples * tree.impurity
+    expected_importances = np.zeros(X.shape[1])
+    for node in np.flatnonzero(left != -1):
+        scores = []
+        for group in range(1, n_treatments + 1):
+            cells = [
+                y[rows[:, child] & (treatment == g)]
+                for child in (left[node], right[node])
+                for g in (group, 0)
+            ]
+            sizes = np.array([len(cell) for cell in cells])
+            means = [cell.mean() for cell in cells]
+            pooled = np.dot(sizes - 1, [cell.var() for cell in cells])
+            pooled /= sizes.sum() - 4
+            diff = (means[0] - means[1]) - (means[2] - means[3])
+            scores.append(diff**2 / (pooled * np.sum(1 / sizes)))
+        decrease = risk[node] - risk[left[node]] - risk[right[node]]
+        np.testing.assert_allclose(decrease, np.mean(scores))
+        expected_importances[tree.feature[node]] += np.mean(scores)
+
+    np.testing.assert_allclose(tree.impurity[left == -1], 0)
+    expected_importances /= expected_importances.sum()
+    np.testing.assert_allclose(model.feature_importances_, expected_importances)
+    assert np.argmax(model.feature_importances_) == 0
+
+
 @pytest.mark.parametrize("criterion", ["causal_mse", "standard_mse", "t_test"])
 def test_groups_penalty_does_not_depend_on_outcome_units(criterion):
     """Rescaling the outcome rescales the effects and leaves the splits unchanged."""
@@ -1965,15 +2214,14 @@ def test_causal_forest_oob_score_leaves_out_rows_drawn_by_every_tree():
 
 def test_causal_forest_oob_score_with_leaves_that_lack_a_group():
     # Such a leaf has a NaN outcome for the group. One tree must not take away the
-    # out-of-bag predictions of the others.
+    # out-of-bag predictions of the others. With five rows per tree, some trees draw
+    # rows of one group only.
     X, treatment, y = _make_heterogeneous_effect_data(n=1000)
     forest = CausalRandomForestRegressor(
         n_estimators=50,
         oob_score=True,
         honesty=False,
-        min_samples_split=10,
-        min_samples_leaf=5,
-        min_group_samples=1,
+        max_samples=5,
         random_state=RANDOM_SEED,
     ).fit(X=X, treatment=treatment, y=y)
 

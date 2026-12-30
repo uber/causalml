@@ -5,6 +5,7 @@ the properties asserted here are exact ones the definitions imply.
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from causalml.dataset import synthetic_data
@@ -128,3 +129,21 @@ def test_policy_risk_rejects_mismatched_lengths(short):
     inputs[short] = inputs[short][:1]
     with pytest.raises(ValueError, match="same length"):
         policy_risk(**inputs)
+
+
+@pytest.mark.parametrize(
+    "tau_hat",
+    [
+        np.array([np.nan, np.nan, 1.0, 1.0]),
+        np.array([np.nan, np.nan, 1.0, 1.0], dtype=object),
+        pd.Series([pd.NA, pd.NA, 1.0, 1.0], dtype="Float64"),
+    ],
+    ids=["float", "object", "nullable"],
+)
+def test_policy_risk_rejects_missing_effects(tau_hat):
+    """A missing effect is not a decision to leave the unit untreated."""
+    y = np.array([1.0, 0.0, 1.0, 0.0])
+    treatment = np.array([0, 1, 1, 0])
+
+    with pytest.raises(ValueError, match="missing"):
+        policy_risk(y, treatment, tau_hat)

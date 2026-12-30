@@ -332,6 +332,12 @@ def check_p_conditions(p, t_groups, allow_zero=False):
     ), "p must be an np.ndarray, pd.Series, pl.Series (if polars is installed), or dict type"
 
     def validate(p_np):
+        # A column vector would broadcast against treatment to an (n, n) array.
+        if p_np.ndim != 1:
+            raise ValueError(
+                "p must be one-dimensional, with one score per row, but had "
+                f"shape {p_np.shape}. Pass p.ravel() for a column of scores."
+            )
         lower_bound_valid = (
             ((p_np == 0) | (p_np > eps)).all() if allow_zero else (p_np > eps).all()
         )

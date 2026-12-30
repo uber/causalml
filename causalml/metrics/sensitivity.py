@@ -21,6 +21,18 @@ def _padded_limits(lower, upper):
     return lower - abs(lower) * 0.1, upper + abs(upper) * 0.1
 
 
+def _default_alpha_range(y):
+    """Return evenly spaced values around 0 spanning the interquartile range of y."""
+    if pd.api.types.is_bool_dtype(y):
+        # pandas cannot interpolate the quantiles of booleans.
+        y = y.dropna().astype(float)
+    iqr = y.quantile(0.75) - y.quantile(0.25)
+    alpha_range = np.linspace(-iqr / 2, iqr / 2, 11)
+    if 0 not in alpha_range:
+        alpha_range = np.append(alpha_range, 0)
+    return alpha_range
+
+
 def one_sided(alpha, p, treatment):
     """One sided confounding function.
     Reference:  Blackwell, Matthew. "A selection bias approach to sensitivity analysis
@@ -110,6 +122,10 @@ def msm_propensity_bounds(p, gamma):
         (tuple of np.array): (p_lower, p_upper) bounds on the true propensity
     """
     _validate_gamma(gamma)
+    # 16- and 32-bit floats can round p_upper to 1 even though p is below 1.
+    if getattr(p, "dtype", None) in (np.float16, np.float32, pd.Float32Dtype()):
+        p = p.astype(float)
+
     p_lower = p / (p + gamma * (1 - p))
     p_upper = gamma * p / (gamma * p + (1 - p))
     return p_lower, p_upper
@@ -238,11 +254,7 @@ class Sensitivity:
             (pd.DataFrame): a summary dataframe with one row per sensitivity analysis method
         """
         if alpha_range is None:
-            y = self.df[self.outcome_col]
-            iqr = y.quantile(0.75) - y.quantile(0.25)
-            alpha_range = np.linspace(-iqr / 2, iqr / 2, 11)
-            if 0 not in alpha_range:
-                alpha_range = np.append(alpha_range, 0)
+            alpha_range = _default_alpha_range(self.df[self.outcome_col])
         else:
             alpha_range = alpha_range
 
@@ -521,11 +533,7 @@ class SensitivitySelectionBias(Sensitivity):
             self.sensitivity_features = sensitivity_features
 
         if alpha_range is None:
-            y = self.df[self.outcome_col]
-            iqr = y.quantile(0.75) - y.quantile(0.25)
-            self.alpha_range = np.linspace(-iqr / 2, iqr / 2, 11)
-            if 0 not in self.alpha_range:
-                self.alpha_range = np.append(self.alpha_range, 0)
+            self.alpha_range = _default_alpha_range(self.df[self.outcome_col])
         else:
             self.alpha_range = alpha_range
 

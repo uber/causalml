@@ -82,8 +82,20 @@ def create_table_one(data, treatment_col, features, with_std=True, with_counts=T
 
 
 def _abs_difference(values, value):
-    """Absolute difference, without wraparound below zero for unsigned values."""
+    """Absolute difference without integer wraparound."""
     is_sparse = isinstance(values.dtype, pd.SparseDtype)
+    if (
+        not is_sparse
+        and pd.api.types.is_signed_integer_dtype(values.dtype)
+        and values.dtype.itemsize == 8
+    ):
+        # A signed 64-bit difference can span the entire uint64 range.
+        # Choose the extrema before casting, preserving signed ordering.
+        # Use the nullable counterpart for pandas extension dtypes.
+        unsigned = "uint64" if isinstance(values.dtype, np.dtype) else "UInt64"
+        return np.maximum(values, value).astype(unsigned) - np.minimum(
+            values, value
+        ).astype(unsigned)
     if pd.api.types.is_unsigned_integer_dtype(values.dtype) and not is_sparse:
         return np.maximum(values, value) - np.minimum(values, value)
     return np.abs(values - value)
@@ -197,7 +209,10 @@ class NearestNeighborMatch:
         match_from = treatment if self.treatment_to_control else control
         match_to = control if self.treatment_to_control else treatment
         # Rows without a score do not count towards the caliper.
-        sdcal = self.caliper * np.nanstd(data[score_cols].astype(float).values)
+        score_values = data[score_cols].astype(float).values
+        sdcal = np.nan
+        if self.replace or not np.isnan(score_values).all():
+            sdcal = self.caliper * np.nanstd(score_values)
 
         if self.replace:
             if len(match_from) == 0 or len(match_to) == 0:
@@ -325,11 +340,11 @@ class NearestNeighborMatch:
                             to_pairs_list.append(to_idx)
                             unmatched[available[pos]] = False
             else:
-                match_to["unmatched"] = True
+                unmatched = pd.Series(True, index=match_to.index)
 
                 for from_idx in from_indices:
                     dist = _abs_difference(
-                        match_to.loc[match_to.unmatched, score_col],
+                        match_to.loc[unmatched, score_col],
                         match_from.loc[from_idx, score_col],
                     )
                     # Stop early once the control pool is exhausted; otherwise
@@ -353,7 +368,7 @@ class NearestNeighborMatch:
                             to_idx_matched.append(to_idx)
                             from_pairs_list.append(from_idx)
                             to_pairs_list.append(to_idx)
-                            match_to.loc[to_idx, "unmatched"] = False
+                            unmatched.loc[to_idx] = False
 
         # Persist the (from, to) pair mapping so callers can join matched pairs
         # back onto the original data without re-running the matching. See

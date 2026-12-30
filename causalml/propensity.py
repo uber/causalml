@@ -86,6 +86,9 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
             y (numpy.ndarray, pd.Series, or pl.Series): the binary treatment
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
+
+        Returns:
+            (PropensityModel): the fitted model itself.
         """
         _validate_clip_bounds(self.clip_bounds)
         self.model.fit(X, y)
@@ -98,6 +101,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
                 y_max=self.clip_bounds[1],
             )
             self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
+        return self
 
     def predict(self, X):
         """
@@ -114,7 +118,7 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
         if self.calibrate:
             p = self.calibrator.transform(p)
 
-        return np.clip(p, *self.clip_bounds)
+        return np.clip(np.asarray(p, dtype=float), *self.clip_bounds)
 
     def fit_predict(self, X, y):
         """
@@ -211,6 +215,9 @@ class GradientBoostedPropensityModel(PropensityModel):
             y (numpy.ndarray, pd.Series, or pl.Series): the binary treatment
                 indicator, not the outcome. A propensity score is P(W = 1 | X),
                 so this vector must be the treatment assignment.
+
+        Returns:
+            (PropensityModel): the fitted model itself.
         """
         _validate_clip_bounds(self.clip_bounds)
         if self.early_stop:
@@ -242,6 +249,7 @@ class GradientBoostedPropensityModel(PropensityModel):
                 self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
         else:
             super().fit(X, y)
+        return self
 
 
 def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):
@@ -256,7 +264,7 @@ def _predict_propensity_score(p_model, X, clip_bounds=(1e-3, 1 - 1e-3)):
     except AttributeError:
         logger.info("predict_proba not available, using predict instead")
         return p_model.predict(X)
-    return np.clip(p, *clip_bounds)
+    return np.clip(np.asarray(p, dtype=float), *clip_bounds)
 
 
 def compute_propensity_score(
@@ -304,7 +312,7 @@ def compute_propensity_score(
     # does not, and a score of exactly 0 or 1 divides by zero in the DR-learner
     # and TMLE, and trips check_p_conditions. Clip whatever the model returned
     # so clip_bounds holds for every model.
-    return np.clip(p, *clip_bounds), p_model
+    return np.clip(np.asarray(p, dtype=float), *clip_bounds), p_model
 
 
 def compute_r_residuals(
@@ -319,12 +327,13 @@ def compute_r_residuals(
     random_state=None,
     n_jobs=-1,
     compute_w_residual=True,
+    *,
+    splits=None,
 ):
     """Cross-fitted outcome/treatment residuals for the R-loss (Nie & Wager, 2021).
 
     Computes out-of-fold m_hat(X) = E[Y|X] and e_hat(X) = E[W|X] via
-    n_folds-fold cross-fitting, stratified on treatment so every fold retains
-    both arms, and returns:
+    cross-fitting with treatment-stratified folds by default, and returns:
 
         y_residual = y - m_hat(X)
         w_residual = w - e_hat(X)
@@ -340,8 +349,9 @@ def compute_r_residuals(
 
     Args:
         X (numpy.ndarray or pandas.DataFrame): a feature matrix
-        treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1)
-        y (numpy.ndarray or pandas.Series): an outcome vector
+        treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1),
+            of shape (n,) or (n, 1)
+        y (numpy.ndarray or pandas.Series): an outcome vector, of shape (n,) or (n, 1)
         outcome_learner (model): a model to estimate E[Y|X]. Must implement
             fit/predict (or predict_proba if method="predict_proba")
         propensity_learner (PropensityModel, optional): passed through to
@@ -365,6 +375,9 @@ def compute_r_residuals(
             BaseRLearner.fit(), which already has propensity scores from
             elsewhere and would otherwise pay for a redundant per-fold
             propensity fit whose output is discarded. Default True.
+        splits (list of tuple, optional): (train, test) position arrays in X.
+            Test positions must partition the rows of X. If supplied, these
+            folds are used instead of drawing splits with n_folds and random_state.
 
     Returns:
         (tuple):
@@ -379,12 +392,20 @@ def compute_r_residuals(
     """
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
+    # Preserve the target shape for regressors that require a 2-D y.
+    regression_target = y
+    # Use one value per row for binary classification and residual arithmetic.
+    if treatment.ndim == 2 and treatment.shape[1] == 1:
+        treatment = treatment.ravel()
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y.ravel()
 
-    splits = list(
-        StratifiedKFold(
-            n_splits=n_folds, shuffle=True, random_state=random_state
-        ).split(X, treatment)
-    )
+    if splits is None:
+        splits = list(
+            StratifiedKFold(
+                n_splits=n_folds, shuffle=True, random_state=random_state
+            ).split(X, treatment)
+        )
 
     if compute_w_residual and p is not None:
         p = np.asarray(p, dtype=float)
@@ -394,17 +415,18 @@ def compute_r_residuals(
             if p.shape == (n, 1):
                 message += " Pass p.ravel() instead."
             raise ValueError(message)
-        # Match treatment, so that treatment - p does not broadcast to (n, n).
-        p = p.reshape(treatment.shape)
 
     if method == "predict_proba":
         yhat = cross_val_predict(
             outcome_learner, X, y, cv=splits, method="predict_proba", n_jobs=n_jobs
         )[:, 1]
     else:
-        yhat = cross_val_predict(outcome_learner, X, y, cv=splits, n_jobs=n_jobs)
+        yhat = cross_val_predict(
+            outcome_learner, X, regression_target, cv=splits, n_jobs=n_jobs
+        )
 
-    y_residual = y - yhat
+    # Some learners return a column even for a vector y.
+    y_residual = y - yhat.reshape(y.shape)
 
     if not compute_w_residual:
         return y_residual, None

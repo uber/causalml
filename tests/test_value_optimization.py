@@ -108,6 +108,59 @@ def test_get_treatment_costs_column_order_matches_conditions():
     np.testing.assert_allclose(np.asarray(actual_value), expected)
 
 
+@pytest.mark.parametrize(
+    "treatment, conditions",
+    [
+        # A single match used to be broadcast to every unit.
+        (["a", "unknown"], ["control", "a"]),
+        (["a", np.nan], ["control", "a"]),
+        # Comparing with pd.NA gives pd.NA, not False.
+        (["a", pd.NA], ["control", "a"]),
+        (["a", "unknown"], ["control", "a", pd.NA]),
+        # The repeated label gives as many matches as there are units.
+        (["a", "unknown"], ["control", "a", "a"]),
+    ],
+)
+def test_treatment_must_match_exactly_one_condition(treatment, conditions):
+    n = len(treatment)
+    costs = np.zeros((n, len(conditions)))
+
+    with pytest.raises(ValueError, match="exactly one condition"):
+        get_actual_value(
+            treatment=treatment,
+            observed_outcome=np.ones(n),
+            conversion_value=np.ones(n),
+            conditions=conditions,
+            conversion_cost=costs,
+            impression_cost=costs,
+        )
+
+    estimator = CounterfactualValueEstimator(
+        treatment=treatment,
+        control_name=conditions[0],
+        treatment_names=conditions[1:],
+        y_proba=np.ones(n),
+        cate=costs[:, 1:],
+        value=np.ones(n),
+        conversion_cost=costs,
+        impression_cost=costs,
+    )
+    with pytest.raises(ValueError, match="exactly one condition"):
+        estimator.predict_best()
+
+
+def test_get_actual_value_allows_conditions_without_units():
+    actual = get_actual_value(
+        treatment=np.array(["b", "control"]),
+        observed_outcome=np.ones(2),
+        conversion_value=np.full(2, 10.0),
+        conditions=["control", "unused", "b"],
+        conversion_cost=np.array([[0, 1, 2], [3, 4, 5]]),
+        impression_cost=np.zeros((2, 3)),
+    )
+    np.testing.assert_array_equal(actual, [8, 7])
+
+
 def test_counterfactual_value_estimator_accepts_pandas_series():
     # y_proba and value are often columns of a DataFrame. They must give the
     # same result as the equivalent NumPy arrays, whatever their index.
@@ -164,6 +217,25 @@ def test_counterfactual_value_estimator_keeps_masked_arrays():
     np.testing.assert_array_equal(best, [0, 2, 1, 0])
 
 
+@pytest.mark.parametrize("effect", [np.nan, np.inf, -np.inf])
+def test_predict_best_rejects_nonfinite_expected_values(effect):
+    estimator = CounterfactualValueEstimator(
+        treatment=np.array(["control", "coupon"]),
+        control_name="control",
+        treatment_names=["coupon"],
+        y_proba=np.array([0.5, 0.5]),
+        cate=np.array([[effect], [0.1]]),
+        value=np.ones(2),
+        conversion_cost=np.zeros((2, 2)),
+        impression_cost=np.zeros((2, 2)),
+    )
+
+    # Values remain available for inspection, but cannot be ranked.
+    assert not np.isfinite(estimator.predict_counterfactuals()[0, 1])
+    with pytest.raises(ValueError, match="expected values must be finite"):
+        estimator.predict_best()
+
+
 def test_unsigned_costs_keep_negative_campaign_values():
     treatment = np.array(["control", "coupon"])
     value = np.array([4, 4], dtype=np.uint8)
@@ -202,3 +274,27 @@ def test_get_uplift_best_nonfinite(bad):
 
 def test_get_uplift_best_includes_control():
     assert get_uplift_best(np.array([0.2, -0.1]), ["control", "a"]) == ["a", "control"]
+
+
+@pytest.mark.parametrize(
+    "cate, conditions",
+    [
+        (np.array([0.2]), ["control", "a", "b"]),
+        (np.array([[0.1, 0.3]]), ["control", "a"]),
+        (np.array([[0.3, 0.1]]), ["control", "a"]),
+    ],
+)
+def test_get_uplift_best_requires_one_effect_per_treatment(cate, conditions):
+    with pytest.raises(ValueError, match="conditions"):
+        get_uplift_best(cate, conditions)
+
+
+@pytest.mark.parametrize("cate", [np.array(0.2), np.zeros((2, 1, 1))])
+def test_get_uplift_best_rejects_invalid_dimensions(cate):
+    with pytest.raises(ValueError, match="cate"):
+        get_uplift_best(cate, ["control", "a"])
+
+
+def test_get_uplift_best_multiple_treatments():
+    cate = np.array([[0.1, 0.3], [-0.2, -0.1], [0.4, 0.2]])
+    assert get_uplift_best(cate, ["control", "a", "b"]) == ["b", "control", "a"]

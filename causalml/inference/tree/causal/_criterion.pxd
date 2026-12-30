@@ -4,6 +4,7 @@
 # cython: language_level=3
 # distutils: language = c++
 
+from libc.math cimport INFINITY
 from libc.math cimport fabs
 from libc.math cimport isnan
 from libc.math cimport sqrt

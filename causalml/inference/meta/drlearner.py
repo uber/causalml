@@ -138,6 +138,8 @@ class BaseDRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             seed (int): random seed for cross-fitting
         """
         X = collect_if_lazy(X)
@@ -441,6 +443,8 @@ class BaseDRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             return_ci (bool): whether to return confidence intervals
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
@@ -464,7 +468,11 @@ class BaseDRLearner(BaseLearner):
             p = {k: to_numpy(v) for k, v in p.items()}
 
         te = self.predict(
-            X, treatment=treatment, y=y, return_components=return_components
+            X,
+            treatment=treatment,
+            y=y,
+            return_components=return_components,
+            verbose=verbose,
         )
 
         if not return_ci:
@@ -543,6 +551,8 @@ class BaseDRLearner(BaseLearner):
             p (np.ndarray, pd.Series, pl.Series, or dict, optional): an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of
                 float (0,1); if None will run ElasticNetPropensityModel() to generate the propensity scores.
+                With several treatment groups, the scores of a group must be its probability relative to control,
+                P(group) / (P(group) + P(control)), not its overall probability.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
             n_bootstraps (int): number of bootstrap iterations
             bootstrap_size (int, optional): draws per bootstrap. None uses the number

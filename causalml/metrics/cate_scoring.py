@@ -57,6 +57,11 @@ def _resolve_outcome_learners(
     return _control_outcome_learner, _treatment_outcome_learner
 
 
+def _validate_binary_treatment(treatment):
+    if pd.isna(treatment).any() or not np.isin(treatment, [0, 1]).all():
+        raise ValueError("treatment must contain only 0 or 1.")
+
+
 def compute_dr_pseudo_outcomes(
     X,
     treatment,
@@ -98,8 +103,9 @@ def compute_dr_pseudo_outcomes(
         X (numpy.ndarray or pandas.DataFrame): a feature matrix
         treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1)
         y (numpy.ndarray or pandas.Series): an outcome vector
-        p (numpy.ndarray or pandas.Series, optional): propensity scores. If None,
-            they are estimated in-fold via ``causalml.propensity.compute_propensity_score``
+        p (numpy.ndarray or pandas.Series, optional): propensity scores of shape
+            (n,), one per row of ``X`` in the same order. If None, they are estimated
+            in-fold via ``causalml.propensity.compute_propensity_score``
             (``ElasticNetPropensityModel`` by default)
         learner (model, optional): a model used for both control and treatment outcome
             regressions if the group-specific learners below are not given
@@ -136,10 +142,16 @@ def compute_dr_pseudo_outcomes(
 
     X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = np.asarray(treatment)
+    _validate_binary_treatment(treatment)
     y = np.asarray(y, dtype=float)
     p = np.asarray(p, dtype=float) if p is not None else None
 
     n = len(X)
+    if p is not None and p.shape != (n,):
+        message = f"p must have shape ({n},), but had shape {p.shape}."
+        if p.shape == (n, 1):
+            message += " Pass p.ravel() instead."
+        raise ValueError(message)
     phi = np.empty(n, dtype=float)
 
     if groups is None:
@@ -499,6 +511,7 @@ def plug_in_t_score(
 
     X_rows = X.iloc if isinstance(X, pd.DataFrame) else np.asarray(X)
     treatment = df[treatment_col].to_numpy()
+    _validate_binary_treatment(treatment)
     y = df[outcome_col].to_numpy(dtype=float)
 
     n = len(X)

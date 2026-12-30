@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.compose import make_column_transformer
+from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
 
@@ -78,6 +80,32 @@ def test_compute_dr_pseudo_outcomes_rejects_invalid_clip_bounds(bounds):
         )
 
 
+@pytest.mark.parametrize("invalid", [2, -1, np.nan])
+def test_binary_cate_scores_reject_invalid_treatment(invalid):
+    w = np.tile([0, 1, invalid], 4)
+    X = np.arange(len(w))[:, None]
+    df = pd.DataFrame({"w": w, "y": np.tile([0, 1, 10], 4), "model": 1.0})
+    p = np.full(len(w), 0.5)
+    kwargs = dict(learner=LinearRegression(), n_folds=2, random_state=RANDOM_SEED)
+
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        compute_dr_pseudo_outcomes(X, w, df["y"], p=p, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        dr_score(df, X=X, p=p, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        plug_in_t_score(df, X=X, **kwargs)
+
+
+def test_binary_cate_scores_accept_boolean_treatment():
+    w = np.tile([False, True], 4)
+    X = np.arange(len(w))[:, None]
+    df = pd.DataFrame({"w": w, "y": w.astype(float), "model": 1.0})
+    kwargs = dict(learner=LinearRegression(), n_folds=2, random_state=RANDOM_SEED)
+    scores = dr_score(df, X=X, p=np.full(len(w), 0.5), **kwargs)
+    assert scores["model"] == pytest.approx(0)
+    assert plug_in_t_score(df, X=X, **kwargs)["model"] == pytest.approx(0)
+
+
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
     class CheckHeldOutUsers(LinearRegression):
         def fit(self, X, y):
@@ -121,6 +149,44 @@ def test_compute_dr_pseudo_outcomes_rejects_invalid_groups(groups, message):
             groups=groups,
             n_folds=2,
         )
+
+
+@pytest.mark.parametrize("shape", [(9,), (7,), (8, 1), (1, 8), (8, 2), (1,), ()])
+def test_dr_pseudo_outcomes_reject_invalid_propensity_shape(shape):
+    X = np.arange(8.0)[:, None]
+    df = pd.DataFrame({"w": np.tile([0, 1], 4), "y": np.arange(8.0), "model": 1.0})
+    p = np.full(shape, 0.5)
+    options = {"p": p, "learner": LinearRegression(), "n_folds": 2}
+
+    with pytest.raises(ValueError, match=r"p must have shape \(8,\)") as error:
+        compute_dr_pseudo_outcomes(X, df["w"], df["y"], **options)
+    assert f"had shape {shape}" in str(error.value)
+    assert ("p.ravel()" in str(error.value)) == (shape == (8, 1))
+
+    with pytest.raises(ValueError, match="p must have shape"):
+        dr_score(df, X=X, **options)
+
+    # p is unused, and so not validated, with precomputed pseudo-outcomes.
+    assert dr_score(df.assign(phi=1.0), pseudo_outcome_col="phi", p=p)["model"] == 0
+
+
+@pytest.mark.parametrize(
+    "convert", [list, lambda p: pd.Series(p, index=np.arange(8)[::-1])]
+)
+def test_dr_pseudo_outcomes_match_propensity_by_position(convert):
+    p = np.linspace(0.2, 0.8, 8)
+    kwargs = {
+        "X": np.arange(8.0)[:, None],
+        "treatment": np.tile([0, 1], 4),
+        "y": np.arange(8.0) ** 2,
+        "learner": LinearRegression(),
+        "n_folds": 2,
+        "random_state": RANDOM_SEED,
+    }
+    np.testing.assert_array_equal(
+        compute_dr_pseudo_outcomes(p=convert(p), **kwargs),
+        compute_dr_pseudo_outcomes(p=p, **kwargs),
+    )
 
 
 def test_compute_dr_pseudo_outcomes_recovers_ate(synthetic_data):
@@ -705,6 +771,60 @@ def test_compute_r_residuals_validates_propensity_shape(shape, valid):
     y_residual, w_residual = compute_r_residuals(compute_w_residual=False, **kwargs)
     assert y_residual.shape == (6,)
     assert w_residual is None
+
+
+@pytest.mark.parametrize("prediction", ["vector", "column", "proba"])
+@pytest.mark.parametrize("y_shape", [(6,), (6, 1)])
+@pytest.mark.parametrize("treatment_shape", [(6,), (6, 1)])
+def test_compute_r_residuals_accepts_single_columns(
+    treatment_shape, y_shape, prediction
+):
+    class PredictX(DummyClassifier):
+        def predict(self, X):
+            return X if prediction == "column" else X[:, 0]
+
+        def predict_proba(self, X):
+            return np.hstack([1 - X, X])
+
+    X = np.linspace(0.1, 0.6, 6)[:, None]
+    # With y equal to treatment, every stratified training fold has both classes.
+    treatment = y = np.tile([0, 1], 3)
+
+    y_residual, w_residual = compute_r_residuals(
+        X,
+        treatment=treatment.reshape(treatment_shape),
+        y=y.reshape(y_shape),
+        outcome_learner=PredictX(),
+        p=np.full(6, 0.5),
+        method="predict_proba" if prediction == "proba" else "predict",
+        n_folds=2,
+        random_state=RANDOM_SEED,
+        n_jobs=1,
+    )
+
+    # Both are vectors, so the R-loss pairs them row by row.
+    np.testing.assert_array_equal(y_residual, y - X[:, 0])
+    np.testing.assert_array_equal(w_residual, treatment - 0.5)
+
+
+@pytest.mark.parametrize("n_outputs", [1, 2])
+def test_compute_r_residuals_preserves_regression_target_shape(n_outputs):
+    X = np.arange(12.0)[:, None]
+    treatment = np.tile([0, 1], 6)
+    y = np.hstack([X, 2 * X])[:, :n_outputs]
+    residual, _ = compute_r_residuals(
+        X,
+        treatment=treatment,
+        y=y,
+        outcome_learner=MultiOutputRegressor(LinearRegression()),
+        p=np.full(len(X), 0.5),
+        n_folds=2,
+        random_state=RANDOM_SEED,
+        n_jobs=1,
+    )
+
+    expected = np.zeros(len(X)) if n_outputs == 1 else np.zeros_like(y)
+    np.testing.assert_allclose(residual, expected, atol=1e-12)
 
 
 def test_compute_dr_pseudo_outcomes_without_learner(synthetic_data):

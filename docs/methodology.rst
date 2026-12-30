@@ -176,6 +176,20 @@ with :math:`\{Y^3, X^3, W^3\}`
 
 Repeat Stage 1 and Stage 2 again twice, rotating the three partitions so that each one trains the CATE model exactly once. First use :math:`\{Y^2, X^2, W^2\}`, :math:`\{Y^3, X^3, W^3\}`, and :math:`\{Y^1, X^1, W^1\}` for the propensity score model, the outcome models, and the CATE model. Then use :math:`\{Y^3, X^3, W^3\}`, :math:`\{Y^1, X^1, W^1\}`, and :math:`\{Y^2, X^2, W^2\}` for the propensity score model, the outcome models, and the CATE model. The final CATE model is the average of the 3 CATE models.
 
+Propensity scores with multiple treatments
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With several treatment groups, the X-, R- and DR-learners and TMLE compare each group :math:`k` with the control group :math:`0` only. The propensity scores passed as ``p`` must therefore be the probability of the group among the rows of these two groups:
+
+.. math::
+   e_k(x) = P(W = k \mid X = x, W \in \{0, k\}) = \frac{P(W = k \mid X = x)}{P(W = k \mid X = x) + P(W = 0 \mid X = x)}
+
+In an experiment with three groups of equal size, this is :math:`1/2`, not :math:`1/3`. Passing the assignment probabilities :math:`P(W = k \mid X = x)` instead shrinks the effects of the R-learner towards zero. The DR-learner and TMLE lose their protection against a misspecified outcome model. The X-learner uses the scores only as weights.
+
+If ``p`` is omitted, the X-, R- and DR-learners estimate these scores themselves.
+
+Other libraries differ in this. The ``XLearner`` and ``DomainAdaptationLearner`` of EconML also use scores relative to control. The ``DRLearner`` and ``DRTester`` of EconML and the ``multi_arm_causal_forest`` of ``grf`` use the joint probabilities :math:`P(W = k \mid X = x)` of all groups. ``DoubleMLAPOS`` uses the same probabilities, estimated for one group against all others at a time.
+
 Doubly Robust Instrumental Variable (DRIV) learner
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

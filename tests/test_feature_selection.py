@@ -391,6 +391,29 @@ def test_filter_powers_do_not_overflow_the_feature_dtype(method, order, dtype):
     assert actual.loc["age", "score"] == pytest.approx(expected.loc["age", "score"])
 
 
+@pytest.mark.parametrize("dtype", ["uint8", "uint16", "uint32", "uint64", "UInt8"])
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_filter_lr_does_not_depend_on_the_outcome_dtype(order, dtype):
+    """Unsigned outcomes used to give negative, infinite or NaN scores."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 2000
+    w = rng.integers(0, 2, n)
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "x": x,
+            "noise": rng.normal(size=n),
+            "group": np.where(w == 1, "treatment", "control"),
+            "y": (rng.uniform(size=n) < 0.3 + 0.2 * w * (x > 0)).astype(int),
+        }
+    )
+
+    expected = _importance(df, ["x", "noise"], "LR", order)
+    actual = _importance(df.astype({"y": dtype}), ["x", "noise"], "LR", order)
+    pd.testing.assert_frame_equal(actual, expected)
+    assert expected["score"].idxmax() == "x"
+
+
 @pytest.mark.parametrize("order", [2, 3])
 @pytest.mark.parametrize("method", ["F", "LR"])
 def test_filter_scores_do_not_depend_on_the_units_of_a_feature(method, order):

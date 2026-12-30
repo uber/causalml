@@ -38,9 +38,10 @@ cdef inline uint32_t our_rand_r(uint32_t* seed) nogil:
     seed[0] ^= <uint32_t>(seed[0] >> 17)
     seed[0] ^= <uint32_t>(seed[0] << 5)
 
-    # Use the modulo to ensure we don't return values greater than
-    # the maximum representable value for signed 32bit integers.
-    return seed[0] % ((<uint32_t>RAND_R_MAX) + 1)
+    # Keep the lowest 31 bits to ensure we don't return values greater than
+    # the maximum representable value for signed 32bit integers. The modulo of
+    # RAND_R_MAX + 1 is the same, but overflows where a C long has 32 bits (Windows).
+    return seed[0] & <uint32_t>RAND_R_MAX
 
 # =============================================================================
 # Helper functions

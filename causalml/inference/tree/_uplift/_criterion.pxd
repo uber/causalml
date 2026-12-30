@@ -51,7 +51,7 @@ cdef class UpliftClassificationCriterion(CausalRegressionCriterion):
     # Whether ``_norm_factor`` normalization applies (0 for CTS/DDP/IT/CIT).
     cdef bint _normalizable(self) noexcept nogil
     # Rzepakowski normalization factor from the raw node / one-child group counts
-    # (the child matching legacy ``arr_normI``'s asymmetric "left" = X >= value).
+    # (either child gives the same factor).
     # ``gain`` is the raw (pre-normalization) split gain; the KL/ED/Chi factor
     # ignores it, IDDP uses it (``currentDivergence = 2*(gain+1)/3``).
     cdef float64_t _norm_factor(self, float64_t gain) noexcept nogil

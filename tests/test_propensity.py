@@ -221,6 +221,23 @@ def test_propensity_model_clone():
     assert ElasticNetPropensityModel().set_params(Cs=3).model.Cs == 3
 
 
+@pytest.mark.parametrize("calibrate", [True, False])
+@pytest.mark.parametrize(
+    "model_cls, kwargs",
+    [
+        (LogisticRegressionPropensityModel, {"n_fold": 2}),
+        (GradientBoostedPropensityModel, {"early_stop": False}),
+        (GradientBoostedPropensityModel, {"early_stop": True}),
+    ],
+)
+def test_propensity_model_fit_returns_self(model_cls, kwargs, calibrate):
+    X = np.random.RandomState(RANDOM_SEED).normal(size=(100, 2))
+    w = np.tile([0, 1], 50)
+
+    pm = model_cls(calibrate=calibrate, **kwargs)
+    assert pm.fit(X, w) is pm
+
+
 @pytest.mark.parametrize(
     "clip_bounds",
     [
@@ -242,3 +259,22 @@ def test_propensity_model_rejects_invalid_clip_bounds(clip_bounds):
         ElasticNetPropensityModel(clip_bounds=clip_bounds).fit(X, w)
     with pytest.raises(ValueError, match="clip_bounds must"):
         compute_propensity_score(X, w, clip_bounds=clip_bounds)
+
+
+def test_float32_clip_bounds_keep_scores_below_one():
+    class SaturatedClassifier:
+        def fit(self, X, y):
+            return self
+
+        def predict_proba(self, X):
+            return np.eye(2, dtype=np.float32)
+
+    X = np.array([[0], [1]])
+    bounds = (1e-8, 1 - 1e-8)
+    model = LogisticRegressionPropensityModel(clip_bounds=bounds, calibrate=False)
+    model.model = SaturatedClassifier()
+    np.testing.assert_array_equal(model.predict(X), bounds)
+    scores, _ = compute_propensity_score(
+        X, np.array([0, 1]), p_model=model.model, clip_bounds=bounds
+    )
+    np.testing.assert_array_equal(scores, bounds)

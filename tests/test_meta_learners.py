@@ -5,12 +5,12 @@ import pandas as pd
 import pytest
 from unittest.mock import patch
 
-from sklearn.base import clone
+from sklearn.base import BaseEstimator, clone
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import KFold, train_test_split
+from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from scipy.stats import norm
 from xgboost import XGBRegressor
@@ -734,6 +734,29 @@ def test_explainer_auto_importance_catboost(generate_regression_data):
     assert CONTROL_NAME in importance
     assert isinstance(importance[CONTROL_NAME], pd.Series)
     assert len(importance[CONTROL_NAME]) == X.shape[1]
+
+
+def test_explainer_auto_importance_handles_zero_importance():
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = rng.normal(size=(100, 3))
+    tau = np.zeros(100)
+
+    explainer = Explainer(
+        method="auto",
+        control_name=CONTROL_NAME,
+        X=X,
+        tau=tau,
+        classes={CONTROL_NAME: 0},
+        model_tau=DecisionTreeRegressor(random_state=RANDOM_SEED),
+    )
+
+    importance = explainer.get_importance()[CONTROL_NAME]
+
+    np.testing.assert_array_equal(
+        importance.to_numpy(),
+        np.zeros(X.shape[1]),
+    )
+    assert np.isfinite(importance.to_numpy()).all()
 
 
 def test_BaseRLearner_ate_standard_error():
@@ -3201,6 +3224,31 @@ def test_fit_returns_self_classifier(Cls, kwargs):
     assert _sklearn_fit(m) is m, f"{Cls.__name__}.fit() must return self"
 
 
+@pytest.mark.parametrize(
+    "Cls,kwargs",
+    [
+        (BaseSRegressor, {"learner": _DT_REG}),
+        (BaseSClassifier, {"learner": _DT_CLF}),
+        (BaseTRegressor, {"learner": _DT_REG}),
+        (BaseTClassifier, {"learner": _DT_CLF}),
+        (BaseXRegressor, {"learner": _DT_REG}),
+        (BaseXClassifier, {"outcome_learner": _DT_CLF, "effect_learner": _DT_REG}),
+        (BaseDRRegressor, {"learner": _DT_REG}),
+        (BaseDRClassifier, {"learner": _DT_CLF, "treatment_effect_learner": _DT_REG}),
+    ],
+)
+def test_fit_predict_verbose(Cls, kwargs, caplog):
+    """fit_predict() logs the error metrics by default but not with verbose=False."""
+    y = _Y_BIN if "Classifier" in Cls.__name__ else _Y_CONT
+    data = dict(X=_X, treatment=_TREATMENT, y=y, p=np.full(_N, 0.5))
+    learner = Cls(**kwargs)
+    with caplog.at_level("INFO", logger="causalml"):
+        learner.fit_predict(**data, verbose=False)
+        assert "Error metrics" not in caplog.text
+        learner.fit_predict(**data)
+        assert "Error metrics" in caplog.text
+
+
 def test_xgb_rregressor_clone_no_kwargs():
     """XGBRRegressor() (no extra kwargs) clones cleanly; xgb_kwargs stored verbatim."""
     r = XGBRRegressor()
@@ -3719,6 +3767,84 @@ def test_rlearner_propensity_is_out_of_fold(learner):
     assert abs(np.corrcoef(learner.propensity[1], treatment)[0, 1]) < 0.2
 
 
+@pytest.mark.parametrize(
+    "n_arms, seed",
+    [
+        (1, None),
+        (2, 0),
+        (2, "rng"),
+    ],
+)
+def test_rlearner_nuisance_models_share_folds(n_arms, seed):
+    random_state = np.random.RandomState(0) if seed == "rng" else seed
+    rng = np.random.default_rng(0)
+    counts = [30, 27, 25][: n_arms + 1]
+    treatment = rng.permutation(np.repeat(np.arange(n_arms + 1), counts))
+    X = np.arange(len(treatment)).reshape(-1, 1)
+    y = rng.integers(0, 2, len(X))
+    seen = {"outcome": {}, "propensity": {}}
+
+    class Recorder(BaseEstimator):
+        def __init__(self, role):
+            self.role = role
+
+        def fit(self, X, y):
+            self.rows_ = tuple(X[:, 0])
+            self.arm_ = treatment[X[:, 0]].max()
+            self.mean_ = y.mean()
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict(self, X):
+            for row in X[:, 0]:
+                seen[self.role][self.arm_, row] = self.rows_
+            return np.full(len(X), self.mean_)
+
+        def predict_proba(self, X):
+            positive = self.predict(X)
+            return np.column_stack((1 - positive, positive))
+
+    learner = BaseRRegressor(
+        outcome_learner=Recorder("outcome"),
+        effect_learner=LinearRegression(),
+        random_state=random_state,
+    )
+    learner.propensity_learner = Recorder("propensity")
+    learner.cv_n_jobs = 1
+    state = np.random.get_state()
+    try:
+        np.random.seed(0)
+        learner.fit(X, treatment=treatment, y=y, verbose=False)
+        expected_seed = np.random.RandomState(0) if seed == "rng" else 0
+        cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=expected_seed)
+        for arm in range(1, n_arms + 1):
+            pair = (treatment == 0) | (treatment == arm)
+            rows = np.flatnonzero(pair)
+            w = treatment == arm
+            yhat = np.empty(len(X))
+            p = np.full(len(X), w[rows].mean())
+            for train, test in cv.split(X[pair], w[pair]):
+                train_rows, test_rows = rows[train], rows[test]
+                expected_rows = tuple(train_rows)
+                for row in test_rows:
+                    assert seen["propensity"][arm, row] == expected_rows
+                    assert seen["outcome"][arm, row] == expected_rows
+                yhat[test_rows] = y[train_rows].mean()
+                p[test_rows] = w[train_rows].mean()
+            for row in np.flatnonzero(~pair):
+                assert seen["propensity"][arm, row] == tuple(rows)
+            np.testing.assert_array_equal(learner.propensity[arm], p)
+
+        if n_arms == 1:
+            residual = treatment - p
+            expected = LinearRegression().fit(
+                X, (y - yhat) / residual, sample_weight=residual**2
+            )
+            np.testing.assert_allclose(learner.predict(X)[:, 0], expected.predict(X))
+    finally:
+        np.random.set_state(state)
+
+
 @pytest.mark.parametrize("ci_method", ["fit_predict", "estimate_ate"])
 @pytest.mark.parametrize(
     "learner_class", [BaseXRegressor, BaseRRegressor, BaseDRRegressor]
@@ -3834,3 +3960,21 @@ def test_rlearner_multi_arm_outcome_cv_isolates_other_treatments(
     np.testing.assert_allclose(ub1[0], ub2[0], atol=1e-12)
     np.testing.assert_allclose(te1[:, 0], te2[:, 0], atol=1e-12)
     assert yhat1.shape == (n,)
+
+
+@pytest.mark.parametrize(
+    "make_learner",
+    [
+        lambda: BaseXRegressor(LinearRegression()),
+        lambda: BaseRRegressor(LinearRegression(), random_state=RANDOM_SEED),
+        lambda: BaseDRRegressor(LinearRegression()),
+        lambda: TMLELearner(LinearRegression()),
+    ],
+    ids=["X", "R", "DR", "TMLE"],
+)
+def test_meta_learners_reject_column_vector_propensity(make_learner):
+    X, treatment, y, e = _confounded_data(RANDOM_SEED, n=300)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e.reshape(-1, 1))
+    # The same scores as a 1-D array still work.
+    make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e)

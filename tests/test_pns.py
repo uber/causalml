@@ -147,3 +147,28 @@ def test_pns_missing_observations(column):
     obs.loc[0, column] = float("nan")
     with pytest.raises(ValueError, match="missing"):
         get_pns_bounds(exp, obs, "T", "Y")
+
+
+@pytest.mark.parametrize("source", ["experimental", "observational"])
+@pytest.mark.parametrize("column", ["T", "Y"])
+def test_pns_rejects_nonbinary_values(source, column):
+    exp, obs = _pns_data()
+    data = exp if source == "experimental" else obs
+    data.loc[0, column] = 2
+    with pytest.raises(ValueError, match=source):
+        get_pns_bounds(exp, obs, "T", "Y")
+
+
+@pytest.mark.parametrize(
+    "kind, unused_arm, expected", [("PN", 1, (1 / 3, 2 / 3)), ("PS", 0, (0.6, 0.8))]
+)
+def test_nonbinary_outcomes_in_unused_experimental_arm(kind, unused_arm, expected):
+    exp, obs = _pns_data()
+    exp.loc[exp["T"] == unused_arm, "Y"] = 2
+    assert get_pns_bounds(exp, obs, "T", "Y", type=kind) == pytest.approx(expected)
+
+
+def test_pns_accepts_boolean_indicators():
+    exp, obs = _pns_data()
+    bounds = get_pns_bounds(exp.astype(bool), obs.astype(bool), "T", "Y")
+    assert bounds == pytest.approx((0.4, 0.6))

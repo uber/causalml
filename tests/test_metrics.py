@@ -1,9 +1,11 @@
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import pytest
 from numpy import isclose
 from causalml.metrics.classification import logloss
-from causalml.metrics.regression import ape, gini, mape, smape
+from causalml.metrics.regression import ape, gini, mape, regression_metrics, rmse, smape
 from causalml.metrics.visualize import qini_score
 
 
@@ -30,6 +32,23 @@ def test_qini_score():
     # for each learner, its qini score should stay same no matter calling with another model or calling separately
     assert isclose(full_result["learner_1"], learner_1_result["learner_1"])
     assert isclose(full_result["learner_2"], learner_2_result["learner_2"])
+
+
+@pytest.mark.parametrize("label", [0, 1])
+def test_logloss_single_binary_class(label):
+    p = np.array([0.2, 0.6])
+    expected = -np.log(p if label else 1 - p).mean()
+    y = np.full(2, label)
+    assert logloss(y, p) == pytest.approx(expected)
+    assert logloss(y, np.column_stack((1 - p, p))) == pytest.approx(expected)
+
+
+def test_logloss_does_not_force_binary_labels_for_multiclass_predictions():
+    y = np.array([0, 1])
+    p = np.array([[0.7, 0.2, 0.1], [0.1, 0.7, 0.2]])
+    with patch("causalml.metrics.classification.log_loss") as loss:
+        logloss(y, p)
+    assert "labels" not in loss.call_args.kwargs
 
 
 def test_logloss_does_not_modify_prediction():
@@ -131,6 +150,36 @@ def test_smape_unchanged_for_non_degenerate_input():
     assert isclose(smape(y, p), 0.1072681704260651)
 
 
+@pytest.mark.parametrize(
+    "y_shape, p_shape", [((4,), (4, 1)), ((4, 1), (4,)), ((2, 2), (2, 2))]
+)
+def test_rmse_accepts_compatible_shapes(y_shape, p_shape):
+    y = np.array([1.0, 2.0, 4.0, 5.0]).reshape(y_shape)
+    p = np.array([1.0, 2.0, 4.0, 1.0]).reshape(p_shape)
+    assert isclose(rmse(y, p), 2.0)
+
+
+@pytest.mark.parametrize("shape", [(2,), (1, 3), (3, 2)])
+def test_rmse_rejects_incompatible_shapes(shape):
+    with pytest.raises(ValueError):
+        rmse(np.ones(3), np.ones(shape))
+
+
+@pytest.mark.parametrize("w", [None, np.array([0, 1, 0, 1])])
+def test_regression_metrics_accept_single_columns(w, caplog):
+    y = np.array([1.0, 2.0, 4.0, 5.0])
+    p = np.array([1.0, 2.0, 4.0, 1.0])
+
+    logs = []
+    with caplog.at_level("INFO", logger="causalml"):
+        for args in [(y, p), (y, p[:, None]), (y[:, None], p)]:
+            caplog.clear()
+            regression_metrics(*args, w)
+            logs.append(caplog.messages)
+    assert logs[0]
+    assert logs[1] == logs[2] == logs[0]
+
+
 def test_gini_tied_predictions_do_not_depend_on_row_order():
     y = np.array([0.0, 0.0, 1.0, 1.0])
     p = np.full(4, 0.5)
@@ -148,6 +197,20 @@ def test_gini_perfect_and_untied_predictions_unchanged():
     y = rng.normal(size=500)
     p = y + rng.normal(size=500)
     assert isclose(gini(y, p), 0.6518378939231072)
+
+
+@pytest.mark.parametrize(
+    "y, p",
+    [
+        ([1, 2, 3], [np.nan, 2, 3]),
+        ([1, 2, 3], [None, 2, 3]),
+        ([1, 2, 3], [np.nan, np.nan, np.nan]),
+        ([1, 1, 1], [1, np.nan, 3]),
+        ([1, np.nan, 3], [1, 2, 3]),
+    ],
+)
+def test_gini_returns_nan_for_missing_values(y, p):
+    assert np.isnan(gini(np.array(y), np.array(p)))
 
 
 def test_gini_constant_target_scores_zero():

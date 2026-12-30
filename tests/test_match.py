@@ -286,6 +286,25 @@ def test_nearest_neighbor_match_numpy_and_nullable_scores_agree(
     pd.testing.assert_frame_equal(results[0][1], results[1][1])
 
 
+@pytest.mark.parametrize("dtype", ["Float64", "object"])
+@pytest.mark.parametrize("caliper", [0, 0.2])
+def test_nearest_neighbor_match_score_column_named_unmatched(dtype, caliper):
+    """The name of the score column must not change which rows are matched."""
+    df = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 1, 0, 0, 0],
+            "unmatched": pd.Series([0.2, 0.5, 0.5, 0.5, 0.2, 0.9], dtype=dtype),
+        }
+    )
+
+    psm = NearestNeighborMatch(caliper=caliper, replace=False, shuffle=False)
+    matched = psm.match(data=df, treatment_col=TREATMENT_COL, score_cols=["unmatched"])
+
+    # Row 2 stays unmatched because row 1 already uses the only control at 0.5.
+    assert psm.matched_indexes_.values.tolist() == [[0, 4], [1, 3]]
+    pd.testing.assert_frame_equal(matched, df.loc[[0, 1, 4, 3]])
+
+
 def test_match_optimizer(generate_unmatched_data):
     df, features = generate_unmatched_data()
 
@@ -744,6 +763,43 @@ def test_match_skips_rows_with_missing_scores(dtype):
 
     assert sorted(matched.index) == [0, 1, 3, 4]
     assert sorted(matcher.matched_indexes_.values.tolist()) == [[0, 3], [1, 4]]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+@pytest.mark.parametrize("empty", [False, True])
+def test_match_with_no_scores(dtype, empty):
+    missing = pd.NA if dtype == "Float64" else np.nan
+    df = pd.DataFrame({"w": [1, 0], "score": pd.array([missing, missing], dtype=dtype)})
+    if empty:
+        df = df.iloc[:0]
+    matcher = NearestNeighborMatch(random_state=RANDOM_SEED)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    pd.testing.assert_frame_equal(matched, df.iloc[:0])
+    pd.testing.assert_frame_equal(
+        matcher.matched_indexes_,
+        pd.DataFrame({"from": df.index[:0], "to": df.index[:0]}),
+    )
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+def test_match_by_group_with_all_missing_scores(dtype):
+    df = pd.DataFrame(
+        {
+            "g": ["a", "a", "b", "b"],
+            "w": [1, 0, 1, 0],
+            "score": [0.5, 0.5, np.nan, np.nan],
+        }
+    ).astype({"score": dtype})
+    matcher = NearestNeighborMatch(random_state=RANDOM_SEED)
+
+    matched = matcher.match_by_group(df, "w", ["score"], "g")
+
+    pd.testing.assert_frame_equal(matched, df.iloc[:2])
+    assert matcher.matched_indexes_.empty
 
 
 def test_zero_caliper_rejects_missing_scores_with_replacement():

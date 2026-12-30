@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.colors import to_hex
 
 from causalml.dataset import (
     simulate_nuisance_and_easy_treatment,
@@ -19,6 +20,7 @@ from causalml.dataset import (
 )
 from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_holdout
 from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
+from causalml.dataset import distr_plot_single_sim
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
 from causalml.propensity import ElasticNetPropensityModel
 
@@ -46,6 +48,13 @@ def test_get_synthetic_preds(synthetic_data_func):
     assert (
         preds_dict["S Learner (LR)"].shape[0] == preds_dict["T Learner (XGB)"].shape[0]
     )
+
+
+@pytest.mark.parametrize("predict", [get_synthetic_preds, get_synthetic_preds_holdout])
+@pytest.mark.parametrize("name", ["Actuals", "generated_data"])
+def test_synthetic_preds_reject_reserved_estimator_names(predict, name):
+    with pytest.raises(ValueError, match=name):
+        predict(simulate_randomized_trial, estimators={name: LRSRegressor()})
 
 
 def test_get_synthetic_summary():
@@ -296,6 +305,59 @@ def test_scatter_plot_summary_labels_every_learner(synthetic_summary):
     assert labels == list(synthetic_summary.index)
 
 
+def test_bar_plot_summary_holdout_matches_learners_by_label():
+    # Validation values were paired with the training learners by position.
+    metrics = ["Abs % Error of ATE", "MSE", "KL Divergence"]
+    index = ["Actuals", "B", "A", "C"]
+    train = pd.DataFrame({m: [0, 1, 3, 2] for m in metrics}, index=index)
+    validation = pd.DataFrame({m: [0, 10, 30, 20] for m in metrics}, index=index)
+    validation = validation.loc[["A", "C", "Actuals", "B"]]
+    train_before, validation_before = train.copy(), validation.copy()
+
+    plt.close("all")
+    bar_plot_summary_holdout(train, validation, k=1, drop_learners=["C"])
+    axes = [plt.figure(num).axes[0] for num in plt.get_fignums()]
+    plt.close("all")
+
+    assert len(axes) == 3
+    for ax in axes:
+        assert [text.get_text() for text in ax.get_xticklabels()] == ["B", "A"]
+        heights = [[bar.get_height() for bar in bars] for bars in ax.containers]
+        assert heights == [[1, 3], [10, 30]]
+    pd.testing.assert_frame_equal(train, train_before)
+    pd.testing.assert_frame_equal(validation, validation_before)
+
+
+def test_bar_plot_summary_holdout_rejects_different_learners(synthetic_summary):
+    validation = synthetic_summary.rename({"T Learner (LR)": "X Learner (LR)"})
+
+    with pytest.raises(ValueError, match="same learners"):
+        bar_plot_summary_holdout(synthetic_summary, validation, k=1)
+
+
+def test_bar_plot_summary_holdout_preserves_aligned_duplicates(synthetic_summary):
+    train = synthetic_summary.iloc[[0, 1, 1, 2]].copy()
+    train["MSE"] = [0, 1, 2, 3]
+    validation = train.copy()
+    validation["MSE"] = [0, 10, 20, 30]
+
+    plt.close("all")
+    bar_plot_summary_holdout(
+        train, validation, k=1, drop_cols=["Abs % Error of ATE", "KL Divergence"]
+    )
+    heights = [bar.get_height() for bar in plt.gca().containers[1]]
+    plt.close("all")
+    assert heights == [10, 20, 30]
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2], [0, 1, 2, 1]])
+def test_holdout_rejects_ambiguous_duplicates(synthetic_summary, order):
+    train = synthetic_summary.iloc[[0, 1, 1, 2]]
+    validation = synthetic_summary.iloc[order]
+    with pytest.raises(ValueError, match="unique learner names"):
+        bar_plot_summary_holdout(train, validation, k=1)
+
+
 def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
     # drop_cols was applied to the train and validation columns, so naming a
     # metric raised a KeyError.
@@ -307,6 +369,41 @@ def test_bar_plot_summary_holdout_skips_dropped_metrics(synthetic_summary):
     titles = [plt.figure(num).axes[0].get_title() for num in plt.get_fignums()]
     assert len(titles) == 2
     assert not any("KL Divergence" in title for title in titles)
+
+
+@pytest.mark.parametrize("n_learners", [9, 10, 30])
+@pytest.mark.parametrize(
+    "kwargs, getter",
+    [
+        ({"kind": "kde"}, "get_color"),
+        ({"kind": "hist"}, "get_edgecolor"),
+        ({"kind": "hist", "histtype": "stepfilled"}, "get_facecolor"),
+    ],
+)
+def test_distr_plot_single_sim_colors_every_entry(kwargs, getter, n_learners):
+    # Only the first ten entries had a color, so a later one raised an IndexError,
+    # even when drop_learners left just a few to plot.
+    x = np.linspace(0, 1, 30)
+    learners = [f"M{i}" for i in range(n_learners)]
+    preds = {"generated_data": {}, "Actuals": x}
+    preds.update({learner: x + 0.01 * i for i, learner in enumerate(learners)})
+
+    def plot(drop_learners):
+        distr_plot_single_sim(preds, drop_learners=drop_learners, **kwargs)
+        handles, labels = plt.gca().get_legend_handles_labels()
+        plt.close("all")
+        return {k: to_hex(getattr(h, getter)()) for k, h in zip(labels, handles)}
+
+    colors = plot(drop_learners=[])
+    assert list(colors) == ["Actuals"] + learners
+    assert len(set(colors.values())) == len(colors)
+    first_ten = "black red blue green cyan brown grey pink orange yellow".split()
+    assert list(colors.values())[:10] == [to_hex(color) for color in first_ten]
+
+    # Dropping learners does not recolor the others.
+    for learner in learners[:5]:
+        del colors[learner]
+    assert plot(drop_learners=learners[:5]) == colors
 
 
 def _single_uplift(direction, delta, positive_class_proportion):

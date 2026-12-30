@@ -311,24 +311,24 @@ def get_qini(
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
         w = sorted_df[treatment_col].values
-        sorted_df["cumsum_tr"] = _average_over_ties(w, scores).cumsum()
+        cumsum_tr = pd.Series(
+            _average_over_ties(w, scores).cumsum(), index=sorted_df.index
+        )
 
         if use_oracle:
             tau = _average_over_ties(sorted_df[treatment_effect_col].values, scores)
-            l = tau.cumsum() / sorted_df.index * sorted_df["cumsum_tr"]
+            l = tau.cumsum() / sorted_df.index * cumsum_tr
         else:
             # When treatment_effect_col is not given, use outcome_col and treatment_col
             # to calculate the average treatment_effects of cumulative population.
             y = sorted_df[outcome_col].values
-            sorted_df["cumsum_ct"] = sorted_df.index.values - sorted_df["cumsum_tr"]
+            sorted_df["cumsum_ct"] = sorted_df.index.values - cumsum_tr
             sorted_df["cumsum_y_tr"] = _average_over_ties(y * w, scores).cumsum()
             sorted_df["cumsum_y_ct"] = _average_over_ties(y * (1 - w), scores).cumsum()
 
             l = (
                 sorted_df["cumsum_y_tr"]
-                - sorted_df["cumsum_y_ct"]
-                * sorted_df["cumsum_tr"]
-                / sorted_df["cumsum_ct"]
+                - sorted_df["cumsum_y_ct"] * cumsum_tr / sorted_df["cumsum_ct"]
             )
 
         qini.append(l)
@@ -354,12 +354,18 @@ def _tmle_score_segments(scores, n_segment):
     cuts a tie. Otherwise, replace each such boundary with both ends of the
     tied block, so it gets a single TMLE estimate and can be interpolated
     within that block rather than ranked by the input row order.
+    Missing scores form a single tied block below all present scores.
 
     Returns the segment labels in ascending score order and, when a tie
     crosses a boundary, the actual segment sizes in the same order.
     """
+    missing = scores.isna().to_numpy()
+    if missing.any():
+        ranks = np.zeros(len(scores))
+        ranks[~missing] = scores[~missing].rank(method="dense")
+        scores = pd.Series(ranks, index=scores.index)
     segments = pd.qcut(scores.rank(method="first"), n_segment, labels=False)
-    if not scores.duplicated().any() or scores.isna().any():
+    if not scores.duplicated().any():
         return segments, None
 
     # The first-rank bins determine only the requested cut *positions* here,
@@ -398,6 +404,24 @@ def _tmle_segment_curve(estimates, endpoint, weights, sizes, n_segment):
     return np.interp(np.linspace(0, 1, n_segment + 1), population, cumulative)
 
 
+def _tmle_segment_margin(margins, endpoint, weights, sizes, n_segment):
+    """Margin of error of each point of ``_tmle_segment_curve``.
+
+    The segments have no rows in common, so the variances of their estimates add
+    up, not their margins of error.
+    """
+    sizes = np.ones(n_segment) if sizes is None else sizes
+    ends = np.cumsum(sizes[::-1]) / sizes.sum()
+    starts = np.r_[0.0, ends[:-1]]
+    # The share of each segment that is in the top part of the population, for each
+    # point of the curve (rows) and each segment from highest to lowest score (columns).
+    top = np.linspace(0, 1, n_segment + 1).reshape(-1, 1)
+    share = np.clip((top - starts) / (ends - starts), 0, 1)
+    margin = np.sqrt(np.square(share * (margins * weights)[::-1]).sum(axis=1))
+    margin[-1] = endpoint
+    return margin
+
+
 def get_tmlegain(
     df,
     inference_col,
@@ -414,6 +438,7 @@ def get_tmlegain(
 
     Equal model scores are kept together across quantile cuts; contributions
     within a tied block are interpolated without using input row order.
+    Missing model scores form a single tied block below all present scores.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -476,16 +501,15 @@ def get_tmlegain(
         )
 
         if ci:
-            lift_lb.append(
-                _tmle_segment_curve(
-                    ate_model_lb[0], ate_all_lb[0], weights, sizes, n_segment
-                )
+            margin = _tmle_segment_margin(
+                (ate_model_ub[0] - ate_model_lb[0]) / 2,
+                (ate_all_ub[0] - ate_all_lb[0]) / 2,
+                weights,
+                sizes,
+                n_segment,
             )
-            lift_ub.append(
-                _tmle_segment_curve(
-                    ate_model_ub[0], ate_all_ub[0], weights, sizes, n_segment
-                )
-            )
+            lift_lb.append(lift[-1] - margin)
+            lift_ub.append(lift[-1] + margin)
 
     lift = pd.DataFrame(lift).T
     lift.columns = model_names
@@ -525,6 +549,7 @@ def get_tmleqini(
 
     Equal model scores are kept together across quantile cuts; contributions
     within a tied block are interpolated without using input row order.
+    Missing model scores form a single tied block below all present scores.
 
     Args:
         df (pandas.DataFrame): a data frame with model estimates and actual data as columns
@@ -592,24 +617,15 @@ def get_tmleqini(
         )
 
         if ci:
-            qini_lb.append(
-                _tmle_segment_curve(
-                    ate_model_lb[0],
-                    ate_all_lb[0] * n_treated,
-                    weights,
-                    sizes,
-                    n_segment,
-                )
+            margin = _tmle_segment_margin(
+                (ate_model_ub[0] - ate_model_lb[0]) / 2,
+                (ate_all_ub[0] - ate_all_lb[0]) / 2 * n_treated,
+                weights,
+                sizes,
+                n_segment,
             )
-            qini_ub.append(
-                _tmle_segment_curve(
-                    ate_model_ub[0],
-                    ate_all_ub[0] * n_treated,
-                    weights,
-                    sizes,
-                    n_segment,
-                )
-            )
+            qini_lb.append(qini[-1] - margin)
+            qini_ub.append(qini[-1] + margin)
 
     qini = pd.DataFrame(qini).T
     qini.columns = model_names
@@ -1148,6 +1164,11 @@ def get_std_diffs(X, W, weight=None, weighted=False, numeric_threshold=5):
         # The p(1-p) formula below assumes 0/1 coding.
         X_1[col] = X_1[col].eq(higher_level).astype(float).where(X_1[col].notna())
         X_0[col] = X_0[col].eq(higher_level).astype(float).where(X_0[col].notna())
+
+    # np.apply_along_axis would build an object array from nullable and other
+    # columns, and the pd.NA left in it cannot be cast to float.
+    X_1 = X_1.to_numpy(dtype=float, na_value=np.nan)
+    X_0 = X_0.to_numpy(dtype=float, na_value=np.nan)
 
     cont_index = np.array([col in cont_cols for col in cols])
     prop_index = np.array([col in prop_cols for col in cols])

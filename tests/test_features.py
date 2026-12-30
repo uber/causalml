@@ -1,10 +1,12 @@
 from functools import partial
 import logging
 from operator import add
+import pickle
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 from causalml.features import OneHotEncoder, LabelEncoder, load_data
 
 
@@ -212,6 +214,79 @@ def test_load_data_string_dtype_with_missing_values(dtype):
     result = load_data(df_str, ["num", "cat"])
 
     np.testing.assert_array_equal(result, load_data(df_obj, ["num", "cat"]))
+
+
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+@pytest.mark.parametrize(
+    "columns",
+    [
+        ["device", "city"],
+        ["city"],
+        ["city", "device", "extra"],
+        ["town", "device"],
+    ],
+)
+def test_encoders_reject_mismatched_columns(encoder_class, method, columns):
+    train = pd.DataFrame({"city": ["a", "a", "b"], "device": ["x", "y", "y"]})
+    encoder = encoder_class(min_obs=1)
+    getattr(encoder, method)(train)
+    test = train.assign(town=train.city, extra="z")[columns]
+    original = test.copy()
+
+    with pytest.raises(ValueError, match="columns") as exc:
+        encoder.transform(test)
+    assert str(list(train.columns)) in str(exc.value)
+    assert str(columns) in str(exc.value)
+    pd.testing.assert_frame_equal(test, original)
+
+
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+def test_encoders_column_schema_after_pickle_and_refit(encoder_class, method):
+    train = pd.DataFrame({"city": ["a", "a", "b"], "device": ["x", "y", "y"]})
+    original = train.copy()
+    encoder = encoder_class(min_obs=1)
+    getattr(encoder, method)(train)
+    encoder = pickle.loads(pickle.dumps(encoder))
+
+    def check_encoding(frame, expected):
+        result = encoder.transform(frame)
+        if encoder_class is OneHotEncoder:
+            assert sparse.issparse(result)
+            np.testing.assert_array_equal(result.toarray(), expected)
+        else:
+            pd.testing.assert_frame_equal(
+                result,
+                pd.DataFrame(
+                    expected, index=frame.index, columns=frame.columns, dtype=float
+                ),
+            )
+
+    check_encoding(train, [[0, 1], [0, 0], [1, 0]])
+    test = pd.DataFrame({"city": ["new", "a"], "device": ["x", "new"]}, index=[7, 9])
+    check_encoding(test, [[0, 1], [0, 0]])
+    reversed_train = train[["device", "city"]]
+    with pytest.raises(ValueError, match="columns"):
+        encoder.transform(reversed_train)
+
+    getattr(encoder, method)(reversed_train)
+    check_encoding(reversed_train, [[1, 0], [0, 0], [0, 1]])
+    with pytest.raises(ValueError, match="columns"):
+        encoder.transform(train)
+    pd.testing.assert_frame_equal(train, original)
+
+
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+@pytest.mark.parametrize("columns", [[0, 1], [0, "device"], [("a", 1), ("b", 2)]])
+def test_encoders_non_string_columns(encoder_class, columns):
+    train = pd.DataFrame([["a", "x"], ["a", "y"], ["b", "y"]], columns=columns)
+    encoder = encoder_class(min_obs=1).fit(train)
+    result = encoder.transform(train.copy())
+    values = result.toarray() if sparse.issparse(result) else result.to_numpy()
+    np.testing.assert_array_equal(values, [[0, 1], [0, 0], [1, 0]])
+    with pytest.raises(ValueError, match="columns"):
+        encoder.transform(train.iloc[:, ::-1])
 
 
 def test_OneHotEncoder_transform_keeps_fitted_columns():

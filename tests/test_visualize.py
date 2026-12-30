@@ -39,6 +39,21 @@ def test_incomplete_treatment_effects_use_observed_data(curve, tau):
     pd.testing.assert_frame_equal(curve(df.assign(tau=tau)), curve(df))
 
 
+@pytest.mark.parametrize("column", ["y", "tau"])
+def test_qini_preserves_column_named_cumsum_tr(column):
+    df = pd.DataFrame({"w": [0, 1, 0, 1], column: [1, 0, 1, 0], "model": [4, 3, 2, 1]})
+    renamed = df.rename(columns={column: "cumsum_tr"})
+    key = "outcome_col" if column == "y" else "treatment_effect_col"
+    kwargs = {key: "cumsum_tr", "normalize": False}
+
+    pd.testing.assert_frame_equal(
+        get_qini(renamed, **kwargs), get_qini(df, normalize=False)
+    )
+    pd.testing.assert_series_equal(
+        qini_score(renamed, **kwargs), qini_score(df, normalize=False)
+    )
+
+
 def _zero_endpoint_data():
     n = 20
     tau = np.r_[np.ones(10), -np.ones(10)]
@@ -302,6 +317,30 @@ def test_get_std_diffs_ignores_missing_values():
     )
 
 
+@pytest.mark.parametrize("dtype", ["Int64", "Float64"])
+@pytest.mark.parametrize("weighted, x_diff", [(False, 3.575277), (True, 3.031089)])
+def test_get_std_diffs_accepts_nullable_covariates(dtype, weighted, x_diff):
+    """A nullable column with pd.NA raised TypeError next to any other column."""
+    from causalml.metrics.visualize import get_std_diffs
+
+    X = pd.DataFrame(
+        {
+            "x": [1, 2, 3, np.nan, 4, 5, 6, 7],
+            "flag": [0, 1, np.nan, 0, 1, 1, 0, 1],
+            "plain": np.arange(8) ** 2,
+            "cat": pd.Categorical([1, 2, 2, 2, 1, 1, 2, 1]),
+        },
+        index=list("abcdefgh"),
+    )
+    w = np.repeat([0, 1], 4)
+    kwargs = {"weight": np.ones(8), "weighted": weighted}
+
+    expected = get_std_diffs(X, w, **kwargs)
+    assert expected.loc["x", 0] == pytest.approx(x_diff)
+    nullable = X.astype({"x": dtype, "flag": "boolean"})
+    pd.testing.assert_frame_equal(get_std_diffs(nullable, w, **kwargs), expected)
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
@@ -501,6 +540,29 @@ def test_tmle_tied_groups_spanning_multiple_quantiles(curve):
 
 
 @pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("tied", [False, True])
+@pytest.mark.parametrize("n_missing", [2, 12])
+def test_tmle_missing_scores_are_tied_below_present_scores(curve, tied, n_missing):
+    df = _tmle_tied_scores_frame().drop(columns="constant")
+    df["model"] = (
+        df.pop("partial").astype(float) if tied else np.arange(len(df), dtype=float)
+    )
+    df.loc[: n_missing - 1, "model"] = np.nan
+    df.loc[n_missing, "model"] = -1
+    filled = df.assign(model=df["model"].fillna(-2))
+    with_neg_inf = df.copy()
+    with_neg_inf.loc[n_missing, "model"] = -np.inf
+    kwargs = dict(inference_col=["x"], learner=LinearRegression(), n_segment=4, ci=True)
+
+    expected = curve(filled, **kwargs)
+    nullable = df.astype({"model": "Int64"})
+    for data in (df, df.sample(frac=1, random_state=42), with_neg_inf, nullable):
+        pd.testing.assert_frame_equal(
+            curve(data, **kwargs), expected, atol=1e-8, rtol=1e-8
+        )
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
 @pytest.mark.parametrize("ties_within_bins", [False, True])
 def test_tmle_scores_without_crossing_ties_preserve_previous_calculation(
     curve, ties_within_bins
@@ -532,14 +594,47 @@ def test_tmle_scores_without_crossing_ties_preserve_previous_calculation(
         else np.array([df.loc[segments == i, "w"].sum() for i in range(n_segment)])
     )
     scale = 1 if curve == get_tmlegain else df["w"].sum()
-    for col, endpoint, values in zip(
-        ["model", "model LB", "model UB"], overall, by_segment
-    ):
-        expected = [0.0]
-        for i in range(n_segment - 1, 0, -1):
-            expected.append(expected[-1] + values[0][i] * weights[i])
-        expected.append(endpoint[0] * scale)
-        np.testing.assert_allclose(actual[col], expected, atol=1e-10)
+    expected, variance = [0.0], [0.0]
+    for i in range(n_segment - 1, 0, -1):
+        margin = (by_segment[2][0][i] - by_segment[0][0][i]) * weights[i]
+        expected.append(expected[-1] + by_segment[0][0][i] * weights[i])
+        variance.append(variance[-1] + margin**2)
+    expected.append(overall[0][0] * scale)
+    variance.append(((overall[2][0] - overall[0][0]) * scale) ** 2)
+    margins = np.sqrt(variance)
+    np.testing.assert_allclose(actual["model"], expected, atol=1e-10)
+    np.testing.assert_allclose(actual["model LB"], expected - margins, atol=1e-10)
+    np.testing.assert_allclose(actual["model UB"], expected + margins, atol=1e-10)
+
+
+@pytest.mark.parametrize("curve", [get_tmlegain, get_tmleqini])
+@pytest.mark.parametrize("ties", [False, True])
+def test_tmle_intervals_are_as_wide_as_those_of_a_direct_estimate(curve, ties):
+    from causalml.inference.meta import TMLELearner
+
+    rng = np.random.default_rng(0)
+    n = 5000
+    x = rng.normal(size=n)
+    w = rng.integers(0, 2, n)
+    y = x + w * (1 + x) + rng.normal(size=n)
+    df = pd.DataFrame({"x": x, "w": w, "y": y, "p": 0.5, "model": x})
+    if ties:
+        df["model"] = np.floor(3 * x)
+    result = curve(
+        df, inference_col=["x"], learner=LinearRegression(), n_segment=10, ci=True
+    )
+    margin = (result["model UB"] - result["model LB"]).to_numpy() / 2
+
+    # One TMLE estimate for all rows of the top part, instead of one per segment.
+    rank = df["model"].rank(method="first", ascending=False)
+    for i in range(1, 10):
+        top = rank <= n * i / 10
+        _, lb, ub = TMLELearner(LinearRegression()).estimate_ate(
+            X=df[["x"]], treatment=w, y=y, p=df["p"], segment=top.to_numpy()
+        )
+        size = i / 10 if curve == get_tmlegain else w[top].sum()
+        direct = (ub[0][1] - lb[0][1]) / 2 * size
+        assert margin[i] == pytest.approx(direct, rel=0.15)
 
 
 @pytest.mark.parametrize("kind", ["gain", "qini"])

@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 
 
 def get_treatment_costs(treatment, control_name, cc_dict, ic_dict):
@@ -51,6 +52,34 @@ def get_treatment_costs(treatment, control_name, cc_dict, ic_dict):
     return conversion_cost, impression_cost, conditions_sorted
 
 
+def _get_condition_filter(treatment, conditions):
+    """
+    Flag each unit's own condition in a flattened (num_samples, num_conditions)
+    array. A unit without exactly one match would shift or broadcast the values
+    selected for the other units.
+    """
+    condition_filter = np.array(
+        [
+            actual_group is not pd.NA
+            and possible_group is not pd.NA
+            and actual_group == possible_group
+            for actual_group in treatment
+            for possible_group in conditions
+        ],
+        dtype=bool,
+    )
+    num_matches = condition_filter.reshape(len(treatment), len(conditions)).sum(axis=1)
+    if (num_matches != 1).any():
+        row = np.argmax(num_matches != 1)
+        raise ValueError(
+            "Each treatment must match exactly one condition, but "
+            f"{np.asarray(treatment, dtype=object)[row]!r} in row {row} matches "
+            f"{num_matches[row]} of {conditions}"
+        )
+
+    return condition_filter
+
+
 def get_actual_value(
     treatment,
     observed_outcome,
@@ -77,7 +106,7 @@ def get_actual_value(
         The value of converting a given user.
 
     conditions : list, len = len(set(treatment))
-        List of treatment conditions.
+        List of treatment conditions. Each treatment must appear in it exactly once.
 
     conversion_cost : array, shape = (num_samples, num_treatment)
         Array of conversion costs for each unit in each treatment.
@@ -94,11 +123,7 @@ def get_actual_value(
         Array of payoffs from converting a user.
     """
 
-    cost_filter = [
-        actual_group == possible_group
-        for actual_group in treatment
-        for possible_group in conditions
-    ]
+    cost_filter = _get_condition_filter(treatment, conditions)
 
     conversion_cost_flat = conversion_cost.flatten()
     actual_cc = conversion_cost_flat[cost_filter]
@@ -122,13 +147,21 @@ def get_uplift_best(cate, conditions):
     cate : array, shape = (num_samples,) or (num_samples, num_treatments)
         Finite treatment effects, one column per non-control condition.
 
-    conditions : list, len = len(set(treatment))
+    conditions : list
+        Control label followed by one treatment label per CATE column, in order.
 
     Returns
     -------
     uplift_recomm_name : array, shape = (num_samples, )
         The experimental group recommended by the learner.
     """
+    if cate.ndim not in (1, 2):
+        raise ValueError("cate must be a vector or a two-dimensional array")
+    n_treatments = 1 if cate.ndim == 1 else cate.shape[1]
+    if len(conditions) != n_treatments + 1:
+        raise ValueError(
+            "conditions must include the control followed by one label per CATE column"
+        )
     # argmax can select a missing estimate over any observed uplift.
     if not np.isfinite(cate).all():
         raise ValueError("CATE predictions must be finite")

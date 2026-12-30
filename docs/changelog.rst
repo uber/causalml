@@ -20,6 +20,10 @@ New Features
   cross-fitting (#1097).
 * Add ``preliminary_effect_learner`` and ``opt_reweighted`` (default ``True``) to
   ``BaseDRIVLearner`` and subclasses (#1250).
+* Add the experimental ``causalml.optimize.bandit`` module with
+  ``BatchedEffectThompsonSampler`` (odds-ratio Thompson sampling) and
+  ``BetaBernoulliThompsonSampler`` for batched adaptive experiments with binary
+  outcomes. It is not exported from ``causalml.optimize`` (#1058).
 
 Compatibility & Packaging
 ~~~~~~~~~~~~~~~~~~~~~~~~~
