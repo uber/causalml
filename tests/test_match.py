@@ -746,6 +746,43 @@ def test_match_skips_rows_with_missing_scores(dtype):
     assert sorted(matcher.matched_indexes_.values.tolist()) == [[0, 3], [1, 4]]
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+@pytest.mark.parametrize("empty", [False, True])
+def test_match_with_no_scores(dtype, empty):
+    missing = pd.NA if dtype == "Float64" else np.nan
+    df = pd.DataFrame({"w": [1, 0], "score": pd.array([missing, missing], dtype=dtype)})
+    if empty:
+        df = df.iloc[:0]
+    matcher = NearestNeighborMatch(random_state=RANDOM_SEED)
+
+    matched = matcher.match(df, "w", ["score"])
+
+    pd.testing.assert_frame_equal(matched, df.iloc[:0])
+    pd.testing.assert_frame_equal(
+        matcher.matched_indexes_,
+        pd.DataFrame({"from": df.index[:0], "to": df.index[:0]}),
+    )
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+def test_match_by_group_with_all_missing_scores(dtype):
+    df = pd.DataFrame(
+        {
+            "g": ["a", "a", "b", "b"],
+            "w": [1, 0, 1, 0],
+            "score": [0.5, 0.5, np.nan, np.nan],
+        }
+    ).astype({"score": dtype})
+    matcher = NearestNeighborMatch(random_state=RANDOM_SEED)
+
+    matched = matcher.match_by_group(df, "w", ["score"], "g")
+
+    pd.testing.assert_frame_equal(matched, df.iloc[:2])
+    assert matcher.matched_indexes_.empty
+
+
 def test_zero_caliper_rejects_missing_scores_with_replacement():
     # Two missing scores are not an exact match.
     df = pd.DataFrame({"w": [1, 0, 0], "score": [np.nan, np.nan, 0.5]})
