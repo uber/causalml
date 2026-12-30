@@ -122,13 +122,21 @@ def get_uplift_best(cate, conditions):
     cate : array, shape = (num_samples,) or (num_samples, num_treatments)
         Finite treatment effects, one column per non-control condition.
 
-    conditions : list, len = len(set(treatment))
+    conditions : list
+        Control label followed by one treatment label per CATE column, in order.
 
     Returns
     -------
     uplift_recomm_name : array, shape = (num_samples, )
         The experimental group recommended by the learner.
     """
+    if cate.ndim not in (1, 2):
+        raise ValueError("cate must be a vector or a two-dimensional array")
+    n_treatments = 1 if cate.ndim == 1 else cate.shape[1]
+    if len(conditions) != n_treatments + 1:
+        raise ValueError(
+            "conditions must include the control followed by one label per CATE column"
+        )
     # argmax can select a missing estimate over any observed uplift.
     if not np.isfinite(cate).all():
         raise ValueError("CATE predictions must be finite")
