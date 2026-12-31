@@ -79,17 +79,21 @@ class PolicyLearner:
                 zero in PolicyLearner.fit(). Must satisfy 0 < lower < upper < 1
             n_fold (int, optional): the number of cross validation folds for outcome_learner
             random_state (int or RandomState, optional): a seed (int) or random number generator (RandomState)
+                for the cross validation folds and the default outcome and policy learners. Learners passed by
+                the caller keep their own random state
             calibration (bool, optional): whether to calibrate the default propensity model. Ignored when
                 treatment_learner is given
         """
         self.model_mu = (
             outcome_learner
             if outcome_learner is not None
-            else GradientBoostingRegressor()
+            else GradientBoostingRegressor(random_state=random_state)
         )
         self.model_w = treatment_learner
         self.model_pi = (
-            policy_learner if policy_learner is not None else DecisionTreeClassifier()
+            policy_learner
+            if policy_learner is not None
+            else DecisionTreeClassifier(random_state=random_state)
         )
         self._policy_template = self.model_pi
         self.clip_bounds = clip_bounds
