@@ -240,6 +240,9 @@ def _run_training_loop(
 
     Returns:
         None; model and optimizer are updated in-place.
+
+    Raises:
+        FloatingPointError: If the validation loss is not finite.
     """
     best_val_loss = float("inf")
     no_improve = 0
@@ -263,6 +266,12 @@ def _run_training_loop(
             train_step_fn(model, optimizer, xb, yb)
 
         val_loss = float(val_step_fn(model, X_val, y_val))
+        if not np.isfinite(val_loss):
+            raise FloatingPointError(
+                f"DragonNet training diverged: non-finite validation loss at {phase_name} "
+                f"epoch {epoch + 1}. Check the data for missing values, scale X and y, "
+                "or use a lower learning rate."
+            )
 
         if verbose:
             print(f"[{phase_name}] epoch {epoch + 1}/{epochs}  val_loss={val_loss:.6f}")
@@ -307,6 +316,8 @@ class DragonNet:
     Note:
         Unlike the TensorFlow backend, this JAX implementation does not
         currently use ``ReduceLROnPlateau`` or ``TerminateOnNaN`` callbacks.
+        ``fit`` raises a ``FloatingPointError`` if the validation loss is not
+        finite, for example because ``y`` has large values and is not scaled.
     """
 
     def __init__(
