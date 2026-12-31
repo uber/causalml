@@ -538,7 +538,7 @@ class MatchOptimizer:
         score += np.sum([dev * 10 * self.dev_factor for dev in deviations])
 
         # check if can be considered as best score
-        if score < self.best_score and num_users_per_group > self.min_users_per_group:
+        if score < self.best_score and num_users_per_group >= self.min_users_per_group:
             self.best_score = score
             self.best_params = {
                 "score_cols": score_cols.copy(),
@@ -555,7 +555,7 @@ class MatchOptimizer:
 
         # check if passes all criteria
         self.pass_all = (
-            (num_users_per_group > self.min_users_per_group)
+            (num_users_per_group >= self.min_users_per_group)
             and (num_cols_over_smd == 0)
             and all(dev < self.max_deviation for dev in deviations)
         )
@@ -605,7 +605,7 @@ class MatchOptimizer:
 
         if self.best_matched is None:
             raise ValueError(
-                "No matching result exceeded "
+                "No matching result met "
                 f"min_users_per_group={self.min_users_per_group} users per group."
             )
 

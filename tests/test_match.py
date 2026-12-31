@@ -362,14 +362,14 @@ def test_match_optimizer_raises_clear_error_when_no_candidate_qualifies():
         treatment_col=TREATMENT_COL,
         ps_col=SCORE_COL,
         matching_covariates=[SCORE_COL],
-        min_users_per_group=3,
+        min_users_per_group=4,
         smd_cols=[SCORE_COL],
         dev_cols_transformations={SCORE_COL: np.mean},
         max_iter_per_param=2,
         verbose=False,
     )
 
-    with pytest.raises(ValueError, match="min_users_per_group=3"):
+    with pytest.raises(ValueError, match="min_users_per_group=4"):
         optimizer.search_best_match(df)
 
 
@@ -388,7 +388,7 @@ def test_match_optimizer_counts_distinct_users_with_replacement():
         verbose=False,
     )
 
-    with pytest.raises(ValueError, match="No matching result exceeded"):
+    with pytest.raises(ValueError, match="No matching result met"):
         optimizer.search_best_match(df)
 
     optimizer.min_users_per_group = 1
@@ -458,7 +458,7 @@ def test_match_optimizer_raises_clear_error_when_all_trials_are_empty():
 
     with pytest.raises(
         ValueError,
-        match=r"^No matching result exceeded min_users_per_group=1 users per group\.$",
+        match=r"^No matching result met min_users_per_group=1 users per group\.$",
     ):
         optimizer.search_best_match(df)
 
@@ -920,3 +920,29 @@ def test_create_table_one_reversed_categories(with_counts):
     assert table.loc["x", "Treatment"] == "9.00"
     if with_counts:
         assert table.loc["n", ["Control", "Treatment"]].tolist() == [3, 2]
+
+
+def test_match_optimizer_accepts_exact_min_users_per_group():
+    optimizer = MatchOptimizer(
+        treatment_col=TREATMENT_COL,
+        min_users_per_group=2,
+        max_deviation=0.1,
+        smd_cols=[],
+        dev_cols_transformations={"spend": np.median},
+        verbose=False,
+    )
+    optimizer.original_stats = {"spend": 2.0}
+
+    matched = pd.DataFrame(
+        {
+            TREATMENT_COL: [1, 1, 0, 0],
+            "spend": [1.0, 3.0, 1.0, 2.0],
+        }
+    )
+    tableone = pd.DataFrame({"SMD": [0.05]}, index=["spend"])
+
+    optimizer.check_table_one(tableone, matched, [SCORE_COL], 0.95, 0.1)
+
+    assert optimizer.best_score == 0.0
+    assert optimizer.best_matched.equals(matched)
+    assert optimizer.pass_all
