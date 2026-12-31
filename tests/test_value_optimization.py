@@ -161,6 +161,55 @@ def test_get_actual_value_allows_conditions_without_units():
     np.testing.assert_array_equal(actual, [8, 7])
 
 
+@pytest.mark.parametrize("name", ["observed_outcome", "conversion_value"])
+@pytest.mark.parametrize("n", [1, 2])
+def test_get_actual_value_rejects_columns(name, n):
+    # A column used to be broadcast to an (n, n) matrix of values.
+    kwargs = {
+        "observed_outcome": np.ones(n),
+        "conversion_value": np.full(n, 10.0),
+        name: np.ones((n, 1)),
+    }
+
+    with pytest.raises(ValueError, match=f"{name} must be one-dimensional"):
+        get_actual_value(
+            treatment=np.full(n, "a"),
+            conditions=["control", "a"],
+            conversion_cost=np.zeros((n, 2)),
+            impression_cost=np.zeros((n, 2)),
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize("conversion_value", [10, np.array([10])])
+def test_get_actual_value_accepts_one_conversion_value_for_all_units(conversion_value):
+    actual = get_actual_value(
+        treatment=np.array(["a", "control"]),
+        observed_outcome=np.array([1, 0]),
+        conversion_value=conversion_value,
+        conditions=["control", "a"],
+        conversion_cost=np.array([[0, 3], [0, 3]]),
+        impression_cost=np.zeros((2, 2)),
+    )
+    np.testing.assert_array_equal(actual, [7, 0])
+
+
+@pytest.mark.parametrize("name", ["y_proba", "value"])
+def test_counterfactual_value_estimator_rejects_columns(name):
+    kwargs = {"y_proba": np.ones(2), "value": np.ones(2), name: np.ones((2, 1))}
+
+    with pytest.raises(ValueError, match=f"{name} must be one-dimensional"):
+        CounterfactualValueEstimator(
+            treatment=np.array(["control", "a"]),
+            control_name="control",
+            treatment_names=["a"],
+            cate=np.zeros((2, 1)),
+            conversion_cost=np.zeros((2, 2)),
+            impression_cost=np.zeros((2, 2)),
+            **kwargs,
+        ).predict_best()
+
+
 def test_counterfactual_value_estimator_accepts_pandas_series():
     # y_proba and value are often columns of a DataFrame. They must give the
     # same result as the equivalent NumPy arrays, whatever their index.
