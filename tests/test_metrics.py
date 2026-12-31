@@ -103,6 +103,11 @@ def test_mape_ignores_zero_targets_but_keeps_the_rest():
     assert isclose(mape(y, p), 0.1125)
 
 
+@pytest.mark.parametrize("y", [[1.0, np.nan], [0.0, np.nan], [np.nan, np.nan]])
+def test_mape_returns_nan_for_missing_targets(y):
+    assert np.isnan(mape(np.array(y), np.array([1.0, 5.0])))
+
+
 def test_mape_keeps_minimum_signed_target():
     y = np.array([-128, 1], dtype=np.int8)
     p = np.array([0, 1], dtype=np.int8)
