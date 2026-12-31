@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from numpy import isclose
-from causalml.metrics.classification import logloss
+from causalml.metrics.classification import classification_metrics, logloss
 from causalml.metrics.regression import ape, gini, mape, regression_metrics, rmse, smape
 from causalml.metrics.visualize import qini_score
 
@@ -178,6 +178,23 @@ def test_regression_metrics_accept_single_columns(w, caplog):
             logs.append(caplog.messages)
     assert logs[0]
     assert logs[1] == logs[2] == logs[0]
+
+
+@pytest.mark.parametrize("metrics", [regression_metrics, classification_metrics])
+@pytest.mark.parametrize("group, name", [(0, "Control"), (1, "Treatment")])
+def test_metrics_skip_a_group_without_rows(metrics, group, name, caplog):
+    y = np.array([0.0, 1.0, 1.0, 0.0])
+    p = np.array([0.2, 0.7, 0.4, 0.1])
+    with caplog.at_level("INFO", logger="causalml"):
+        metrics(y, p, np.full(4, group))
+        grouped = caplog.messages
+        caplog.clear()
+        metrics(y, p)
+        overall = caplog.messages
+    assert all(f"({name})" in message for message in grouped)
+    assert [message.split()[-1] for message in grouped] == [
+        message.split()[-1] for message in overall
+    ]
 
 
 def test_gini_tied_predictions_do_not_depend_on_row_order():
