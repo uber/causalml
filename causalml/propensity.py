@@ -390,6 +390,8 @@ def compute_r_residuals(
         ValueError: if compute_w_residual=True and `p` is given with a
             shape other than (n,).
     """
+    if method not in ("predict", "predict_proba"):
+        raise ValueError("method must be either 'predict' or 'predict_proba'.")
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
     # Preserve the target shape for regressors that require a 2-D y.

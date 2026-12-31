@@ -941,3 +941,23 @@ def test_cate_scores_reject_missing_predictions(return_ci):
             w_residual_col="wr",
             **options,
         )
+
+
+@pytest.mark.parametrize("method", ["predict_prob", "invalid"])
+def test_compute_r_residuals_rejects_invalid_method(synthetic_data, method):
+    df, X = synthetic_data
+
+    with pytest.raises(
+        ValueError,
+        match="method must be either 'predict' or 'predict_proba'",
+    ):
+        compute_r_residuals(
+            X,
+            df["w"],
+            df["y"],
+            outcome_learner=LinearRegression(),
+            method=method,
+            n_folds=5,
+            random_state=RANDOM_SEED,
+            compute_w_residual=False,
+        )
