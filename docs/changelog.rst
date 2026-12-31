@@ -147,22 +147,32 @@ Bug Fixes
   propensities, evaluation-row bootstrap propensities, and weighted bootstraps (#1147,
   #1184, #1218, #1487); reset/align propensities, restore control models after
   bootstrapping, and skip empty groups when predicting with outcomes in X-learners
-  (#1129, #1183, #1297, #1507); reject simultaneous ``return_ci`` and
-  ``return_components`` in ``BaseTLearner.fit_predict`` (#1486); fingerprint
-  categorical/nullable/canonical sparse ``X`` and keep DR-learner ATE CIs invariant to
-  row order (#1359, #1366, #1481); accept single-column outcomes/treatments in
-  ``TMLELearner.estimate_ate`` (#1504); accept pandas DataFrames in PyTorch
-  ``CEVAE.predict`` (#1502); preserve pandas columns/dtypes in S-learners (#1125); keep
+  (#1129, #1183, #1297, #1507); handle single-outcome arm pairs in ``BaseSClassifier``
+  (#1549); document T-/X-learner analytic ATE interval limits (#1532); reject
+  simultaneous ``return_ci`` and ``return_components`` in ``BaseTLearner.fit_predict``
+  (#1486) and ``BaseDRLearner.fit_predict`` (#1554); reject missing treatments in
+  ``check_treatment_vector`` (#1545); fingerprint categorical/nullable/canonical sparse
+  ``X`` and keep DR-learner ATE CIs invariant to row order (#1359, #1366, #1481);
+  validate complete cross-fitting fold coverage and accept single-column
+  outcomes/treatments in ``TMLELearner.estimate_ate`` (#1497, #1504); accept pandas
+  DataFrames in PyTorch ``CEVAE.predict`` (#1502); return all outputs from TensorFlow
+  ``DragonNet.fit_predict(return_components=True)`` (#1537); guard JAX ``DragonNet``
+  checkpoint overwrites (#1555) and divergent validation loss (#1558), resolve relative
+  JAX ``CEVAE`` checkpoint paths (#1556), and validate binary/non-negative inputs in
+  JAX learners (#1559); preserve pandas columns/dtypes in S-learners (#1125); keep
   ``fit()`` state and ``bootstrap_models_`` after bootstrap CIs (#1164, #1239), keep
   S/X-learner CIs reproducible (#1041), forward ``verbose`` in ``fit_predict`` (#1446),
   handle zero total importance in ``Explainer`` (#1467), fix ``get_params`` (#1101) and
   ``ate_alpha`` (#1223), and match Series by position in bootstraps (#1236, #1254).
 * **Trees & forests:** fix ``splitter="random"`` on Windows (#1443); support sparse
-  ``X`` and ``ccp_alpha="cv"`` with ``node_pvalues`` (#1354, #1372), plot causal trees
-  without ``groups_cnt`` (#1290), accept array/Index feature names in uplift tree plots
-  (#1489), fix split-default docstrings in causal trees and forests (#1457), and index
-  bootstrap/p-value rows by position (#1220, #1369); keep honest estimates when pruning
-  uplift trees (#1378), honor ``set_params(evaluationFunction=...)``, and fix
+  ``X`` and ``ccp_alpha="cv"`` with ``node_pvalues`` (#1354, #1372), expose
+  ``CausalTreeRegressor.cost_complexity_pruning_path(X, treatment, y)`` (#1536), plot
+  causal trees without ``groups_cnt`` (#1290), plot all treatment groups in
+  ``plot_dist_tree_leaves_values`` (#1551), accept array/Index feature names in uplift
+  tree plots (#1489), fix split-default docstrings in causal trees and forests (#1457),
+  and index bootstrap/p-value rows by position (#1220, #1369); fix ``apply`` and
+  ``decision_path`` on causal and uplift forests (#1535); keep honest estimates when
+  pruning uplift trees (#1378), honor ``set_params(evaluationFunction=...)``, and fix
   ``prune``/``prune_fraction`` with NaNs or refits (#1172, #1205); accept string labels,
   honor ``set_params``, and make ``predict(with_outcomes=True)`` thread-safe without
   mutating estimator state in ``CausalRandomForestRegressor`` (#1155, #1162, #1219,
@@ -170,11 +180,13 @@ Bug Fixes
   deltas before adding output columns (#1225).
 * **Metrics, propensity & matching:** cast narrow floats to float64 before propensity
   clipping and MSM bounds (#1385, #1420); keep ``compute_r_residuals`` aligned for
-  single-column inputs (#1415), honor ``early_stopping_rounds`` (#1230), and validate
-  and apply ``clip_bounds`` (#1043, #1105, #1312); avoid integer overflow in ``pehe``,
-  ``dr_score``, ``rlearner_score``, ``ape``, ``mape``, ``smape``, and F/LR filters
-  (#1237, #1271, #1275, #1294, #1300, #1389, #1444); score single-class binary subgroups
-  and single-column inputs in ``logloss`` (#1395, #1523), skip empty groups in
+  single-column inputs (#1415), reuse iterator ``splits`` (#1531), validate ``method``
+  (#1541), honor ``early_stopping_rounds`` (#1230), and validate and apply
+  ``clip_bounds`` (#1043, #1105, #1312); reject nonbinary treatments in
+  ``rlearner_score`` when computing residuals (#1547); avoid integer overflow in
+  ``pehe``, ``dr_score``, ``rlearner_score``, ``ape``, ``mape``, ``smape``, and F/LR
+  filters (#1237, #1271, #1275, #1294, #1300, #1389, #1444); score single-class binary
+  subgroups and single-column inputs in ``logloss`` (#1395, #1523), skip empty groups in
   ``regression_metrics`` (#1507), accept single-column inputs in
   ``rmse``/``mape``/``smape``/``gini`` (#1335, #1337, #1418), fix ``gini``
   integer/boolean/tie/constant cases (#1061, #1142, #1270, #1305) and ``smape`` missing
@@ -197,16 +209,17 @@ Bug Fixes
   boundary, and ``ps_col``-based defaults (#1246, #1352, #1479, #1506).
 * **Optimization, encoders & datasets:** fix ``PolicyLearner`` per-fold cloning,
   binary/single-column inputs, ``clip_bounds``, and pandas support (#1089, #1177, #1195,
-  #1222, #1259, #1283, #1347, #1381); validate condition matches, label counts, and 1-D
-  column shapes in value optimization (#1065, #1244, #1316, #1447, #1455, #1519) and fix
-  ``CounterfactualUnitSelector`` edge cases (#1066, #1084, #1328, #1333); handle
+  #1222, #1259, #1283, #1347, #1381, #1534); validate condition matches, label counts,
+  and 1-D column shapes in value optimization (#1065, #1244, #1316, #1447, #1455, #1519)
+  and fix ``CounterfactualUnitSelector`` edge cases (#1066, #1084, #1328, #1333); handle
   nullable/string/categorical columns, ``set_params(min_obs=...)``, and non-default
   indices in ``LabelEncoder``, ``OneHotEncoder``, ``cat_transform``, and ``load_data``
   (#1062, #1093, #1123, #1304, #1306, #1344, #1345, #1391); fix
   ``SemiSynthDataGenerator`` row count and ``y_w`` column preservation (#1269, #1454),
-  ``fetch_ihdp`` replication validation (#1252), synthetic plotting/naming/holdout
-  helpers (#1346, #1419, #1450, #1464), and uplift classification data generators
-  (#1217, #1264, #1296, #1320, #1401).
+  unsigned integer overflow in ``semiSynthetic.logistic`` (#1538), ``fetch_ihdp``
+  replication validation (#1252), synthetic plotting/naming/holdout helpers (#1346,
+  #1419, #1450, #1464, #1527, #1529), and uplift classification data generators (#1217,
+  #1264, #1296, #1320, #1401).
 
 Performance
 ~~~~~~~~~~~
