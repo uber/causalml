@@ -1856,6 +1856,50 @@ def test_BaseDRLearner(generate_regression_data):
     assert auuc["cate_p"] > 0.5
 
 
+@pytest.mark.parametrize(
+    ("learner_cls", "outcome_learner", "is_classifier"),
+    [
+        (BaseDRRegressor, LinearRegression(), False),
+        (BaseDRClassifier, LogisticRegression(), True),
+    ],
+)
+def test_drlearner_fit_predict_rejects_return_ci_with_components(
+    learner_cls, outcome_learner, is_classifier
+):
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 90
+
+    X = rng.normal(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, size=n)
+
+    if is_classifier:
+        probabilities = 1 / (1 + np.exp(-X[:, 0] - treatment))
+        y = rng.binomial(1, probabilities)
+    else:
+        y = X[:, 0] + 1.5 * treatment + rng.normal(size=n)
+
+    learner = learner_cls(
+        learner=outcome_learner,
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="return_ci and return_components cannot both be True",
+    ):
+        learner.fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            p=np.full(n, 0.5),
+            return_ci=True,
+            return_components=True,
+            n_bootstraps=2,
+            seed=RANDOM_SEED,
+            verbose=False,
+        )
+
+
 def test_BaseDRLearner_estimate_ate_bootstrap(generate_regression_data):
     """Regression test for issue #857: estimate_ate with bootstrap_ci=True
     raised TypeError due to stray seed argument passed to bootstrap()."""
