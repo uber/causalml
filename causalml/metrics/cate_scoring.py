@@ -102,7 +102,8 @@ def compute_dr_pseudo_outcomes(
     Args:
         X (numpy.ndarray or pandas.DataFrame): a feature matrix
         treatment (numpy.ndarray or pandas.Series): a binary treatment indicator (0 or 1)
-        y (numpy.ndarray or pandas.Series): an outcome vector
+        y (numpy.ndarray or pandas.Series): an outcome vector of shape (n,),
+            one per row of ``X`` in the same order
         p (numpy.ndarray or pandas.Series, optional): propensity scores of shape
             (n,), one per row of ``X`` in the same order. If None, they are estimated
             in-fold via ``causalml.propensity.compute_propensity_score``
@@ -147,11 +148,12 @@ def compute_dr_pseudo_outcomes(
     p = np.asarray(p, dtype=float) if p is not None else None
 
     n = len(X)
-    if p is not None and p.shape != (n,):
-        message = f"p must have shape ({n},), but had shape {p.shape}."
-        if p.shape == (n, 1):
-            message += " Pass p.ravel() instead."
-        raise ValueError(message)
+    for name, value in (("p", p), ("y", y)):
+        if value is not None and value.shape != (n,):
+            message = f"{name} must have shape ({n},), but had shape {value.shape}."
+            if value.shape == (n, 1):
+                message += f" Pass {name}.ravel() instead."
+            raise ValueError(message)
     phi = np.empty(n, dtype=float)
 
     if groups is None:

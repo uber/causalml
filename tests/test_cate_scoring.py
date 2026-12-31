@@ -189,6 +189,29 @@ def test_dr_pseudo_outcomes_match_propensity_by_position(convert):
     )
 
 
+@pytest.mark.parametrize(
+    "y",
+    [np.arange(7.0), np.arange(9.0), pd.Series(np.arange(9.0)), np.ones((8, 1))],
+    ids=["short", "long", "long_series", "column"],
+)
+def test_dr_pseudo_outcomes_reject_invalid_outcome_shape(y):
+    class FailOnFit(LinearRegression):
+        def fit(self, X, y):
+            pytest.fail("a learner was fitted before y was validated")
+
+    with pytest.raises(ValueError, match=r"y must have shape \(8,\)") as error:
+        compute_dr_pseudo_outcomes(
+            np.arange(8.0)[:, None],
+            treatment=np.tile([0, 1], 4),
+            y=y,
+            p=np.full(8, 0.5),
+            learner=FailOnFit(),
+            n_folds=2,
+        )
+    assert f"had shape {y.shape}" in str(error.value)
+    assert ("y.ravel()" in str(error.value)) == (y.shape == (8, 1))
+
+
 def test_compute_dr_pseudo_outcomes_recovers_ate(synthetic_data):
     df, X = synthetic_data
     phi = compute_dr_pseudo_outcomes(
