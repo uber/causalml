@@ -56,7 +56,7 @@ treatment-minus-control difference in means and a T-learner's ATE estimate
         naive.append(y[treatment == 1].mean() - y[treatment == 0].mean())
         learner = BaseTRegressor(learner=GradientBoostingRegressor(random_state=i))
         ate, _, _ = learner.estimate_ate(X=X, treatment=treatment, y=y)
-        tlearn.append(float(ate))
+        tlearn.append(ate[0])
 
 .. image:: ./_static/img/intro_confounding_sim.png
     :width: 629

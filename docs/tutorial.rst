@@ -143,10 +143,10 @@ see :ref:`Installation <installation:Installation>`.)
     print("ATE (truth: %.3f):" % tau_tr.mean())
     ate_x = learners["X-learner"].estimate_ate(X=X_tr, treatment=w_tr, y=y_tr,
                                                p=p_tr, pretrain=True)
-    print("  X-learner  %.2f (%.2f, %.2f)" % ate_x)
+    print("  X-learner  %.2f (%.2f, %.2f)" % tuple(np.ravel(ate_x)))
     ate_r = learners["R-learner"].estimate_ate(X=X_tr, treatment=w_tr, y=y_tr,
                                                p=p_tr, pretrain=True)
-    print("  R-learner  %.2f (%.2f, %.2f)" % ate_r)
+    print("  R-learner  %.2f (%.2f, %.2f)" % tuple(np.ravel(ate_r)))
     cate_tr = predict_all(learners, X_tr, p_tr)
     print("  Causal RF  %.2f (point estimate)" % cate_tr["Causal RF"].mean())
     print("  DragonNet  %.2f (point estimate)" % cate_tr["DragonNet"].mean())
