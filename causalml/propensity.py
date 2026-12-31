@@ -375,7 +375,7 @@ def compute_r_residuals(
             BaseRLearner.fit(), which already has propensity scores from
             elsewhere and would otherwise pay for a redundant per-fold
             propensity fit whose output is discarded. Default True.
-        splits (list of tuple, optional): (train, test) position arrays in X.
+        splits (iterable of tuple, optional): (train, test) position arrays in X.
             Test positions must partition the rows of X. If supplied, these
             folds are used instead of drawing splits with n_folds and random_state.
 
@@ -390,6 +390,8 @@ def compute_r_residuals(
         ValueError: if compute_w_residual=True and `p` is given with a
             shape other than (n,).
     """
+    if method not in ("predict", "predict_proba"):
+        raise ValueError("method must be either 'predict' or 'predict_proba'.")
     treatment = np.asarray(treatment)
     y = np.asarray(y, dtype=float)
     # Preserve the target shape for regressors that require a 2-D y.
@@ -406,6 +408,9 @@ def compute_r_residuals(
                 n_splits=n_folds, shuffle=True, random_state=random_state
             ).split(X, treatment)
         )
+    elif compute_w_residual and p is None and not isinstance(splits, list):
+        # cross_val_predict would use up an iterator before the propensity loop.
+        splits = list(splits)
 
     if compute_w_residual and p is not None:
         p = np.asarray(p, dtype=float)

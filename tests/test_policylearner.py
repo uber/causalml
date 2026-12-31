@@ -76,6 +76,43 @@ def test_fit_rejects_column_propensity():
         )
 
 
+@pytest.mark.parametrize(
+    "treatment",
+    [[1, 2] * 3, [-1, 1] * 3, [0, 1, 2] * 2, [0, 1, 0, 1, 0, np.nan]],
+    ids=["one-two", "minus-one-one", "third-arm", "missing"],
+)
+def test_fit_rejects_invalid_treatment_before_fitting(treatment):
+    class OutcomeLearner:
+        def fit(self, X, y):
+            raise AssertionError("Outcome model fit before treatment validation.")
+
+    learner = PolicyLearner(outcome_learner=OutcomeLearner())
+    with pytest.raises(ValueError, match=r"treatment must contain only 0 or 1\."):
+        learner.fit(
+            np.arange(6).reshape(-1, 1),
+            treatment=np.asarray(treatment),
+            y=np.ones(6),
+            p=np.full(6, 0.5),
+        )
+
+
+@pytest.mark.parametrize("dtype", [bool, float, "Int64", "boolean"])
+def test_fit_binary_treatment_dtypes_match_integer_predictions(dtype):
+    X = np.arange(6).reshape(-1, 1)
+    treatment = np.array([0, 1] * 3)
+    y = np.ones(6)
+    p = np.full(6, 0.5)
+    predictions = []
+    for w in (treatment, pd.Series(treatment, dtype=dtype)):
+        learner = PolicyLearner(
+            outcome_learner=DummyRegressor(strategy="constant", constant=0),
+            random_state=RANDOM_SEED,
+        ).fit(X, treatment=w, y=y, p=p)
+        predictions.append(learner.predict(X))
+
+    np.testing.assert_array_equal(*predictions)
+
+
 @pytest.mark.parametrize("column", ["treatment", "y", "dhat"])
 def test_fit_single_column_matches_vector(column):
     X = np.arange(6).reshape(-1, 1)

@@ -315,6 +315,24 @@ def test_scatter_plot_summary_labels_every_learner(synthetic_summary):
     assert labels == list(synthetic_summary.index)
 
 
+def test_scatter_plot_summary_preserves_numpy_random_state(synthetic_summary):
+    # The label offsets came from the global generator, so plotting changed the
+    # caller's next draws and the labels moved between calls.
+    summary = pd.concat([synthetic_summary] * 6)
+    original_state = np.random.get_state()
+    positions = []
+    try:
+        for seed in range(2):
+            np.random.seed(seed)
+            state = np.random.get_state()
+            scatter_plot_summary(summary, k=1)
+            np.testing.assert_equal(np.random.get_state(), state)
+            positions.append([text.get_position() for text in plt.gca().texts])
+    finally:
+        np.random.set_state(original_state)
+    assert positions[0] == positions[1]
+
+
 def test_bar_plot_summary_holdout_matches_learners_by_label():
     # Validation values were paired with the training learners by position.
     metrics = ["Abs % Error of ATE", "MSE", "KL Divergence"]
@@ -414,6 +432,31 @@ def test_distr_plot_single_sim_colors_every_entry(kwargs, getter, n_learners):
     for learner in learners[:5]:
         del colors[learner]
     assert plot(drop_learners=learners[:5]) == colors
+
+
+@pytest.mark.parametrize("bins", [1, 5, np.int8(127), np.uint8(255)])
+def test_distr_plot_single_sim_draws_the_requested_bins(bins):
+    # bins was used as the number of bin edges, so one bin too few was drawn.
+    preds = {"generated_data": {}, "Actuals": np.arange(30), "M": np.arange(10, 60)}
+    distr_plot_single_sim(preds, kind="hist", bins=bins, histtype="bar")
+    ax = plt.gca()
+    plt.close("all")
+
+    edges = np.linspace(*ax.get_xlim(), int(bins) + 1)
+    assert len(ax.containers) == 2
+    for bars in ax.containers:
+        np.testing.assert_allclose([bar.get_x() for bar in bars], edges[:-1])
+        np.testing.assert_allclose([bar.get_width() for bar in bars], np.diff(edges))
+
+
+@pytest.mark.parametrize(
+    "bins, error", [(0, ValueError), (-1, ValueError), (2.5, TypeError)]
+)
+def test_distr_plot_single_sim_rejects_invalid_bins(bins, error):
+    preds = {"generated_data": {}, "Actuals": np.arange(30)}
+    with pytest.raises(error):
+        distr_plot_single_sim(preds, kind="hist", bins=bins, histtype="bar")
+    assert not plt.get_fignums()
 
 
 def _single_uplift(direction, delta, positive_class_proportion):

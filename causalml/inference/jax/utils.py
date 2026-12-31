@@ -1,7 +1,23 @@
-"""Loss functions for the JAX DragonNet implementation."""
+"""Loss functions for the JAX DragonNet, and an input check for the JAX learners."""
 
 import jax
 import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+
+
+def validate_binary(values, name):
+    """Checks that ``values`` has only 0 and 1.
+
+    Args:
+        values: Array of any shape.
+        name: Name for the error message.
+
+    Raises:
+        ValueError: If a value is missing, or is not 0 or 1.
+    """
+    if pd.isna(values).any() or not np.isin(values, [0, 1]).all():
+        raise ValueError(f"{name} must contain only 0 or 1.")
 
 
 @jax.jit

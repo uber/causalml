@@ -339,6 +339,14 @@ class BaseTLearner(BaseLearner):
     ):
         """Estimate the Average Treatment Effect (ATE).
 
+        The default analytic interval uses training residuals and can be too
+        narrow with flexible outcome models such as ``XGBRegressor``.
+        Pass held-out rows with ``pretrain=True`` to compute residuals on
+        those rows, or use ``bootstrap_ci=True`` for a bootstrap interval.
+        Neither approach removes regularization bias in the plug-in ATE
+        under confounding. Consider ``BaseDRLearner`` or pass a ``cv``
+        splitter to ``TMLELearner`` for out-of-fold outcome predictions.
+
         Args:
             X (np.matrix, np.array, pd.DataFrame, pl.DataFrame, or pl.LazyFrame): a feature matrix
             treatment (np.array, pd.Series, or pl.Series): a treatment vector

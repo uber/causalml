@@ -16,6 +16,7 @@ except ValueError as exc:
     handle_xgboost_error(exc)
 from scipy.stats import entropy
 from colorsys import hsv_to_rgb
+import operator
 
 from causalml.inference.meta import (
     BaseXRegressor,
@@ -177,11 +178,12 @@ def scatter_plot_summary(synthetic_summary, k, drop_learners=[], drop_cols=[]):
     ylim = ax.get_ylim()
     xlim = ax.get_xlim()
 
+    rng = np.random.RandomState(RANDOM_SEED)
     for i, txt in enumerate(plot_data.index):
         ax.annotate(
             txt,
             (
-                xs.iloc[i] - np.random.binomial(1, 0.5) * xlim[1] * 0.04,
+                xs.iloc[i] - rng.binomial(1, 0.5) * xlim[1] * 0.04,
                 ys.iloc[i] - ylim[1] * 0.03,
             ),
         )
@@ -238,6 +240,12 @@ def distr_plot_single_sim(
         linewidth (int, optional): line width for plotting
         bw_method (float, optional): parameter for kde
     """
+    if kind == "hist":
+        # A Python int also keeps bins + 1 from overflowing for small NumPy integers.
+        bins = operator.index(bins)
+        if bins < 1:
+            raise ValueError(f"bins must be positive, but was {bins}.")
+
     preds_for_plot = synthetic_preds.copy()
 
     # deleted generated data and assign actual value
@@ -280,7 +288,7 @@ def distr_plot_single_sim(
             elif kind == "hist":
                 plt.hist(
                     v,
-                    bins=np.linspace(global_lower, global_upper, bins),
+                    bins=np.linspace(global_lower, global_upper, bins + 1),
                     label=k,
                     histtype=histtype,
                     alpha=alpha,

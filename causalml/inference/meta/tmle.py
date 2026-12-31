@@ -148,7 +148,9 @@ class TMLELearner:
             learner: a model to estimate the outcome
             ate_alpha (float, optional): the confidence level alpha of the ATE estimate
             control_name (str or int, optional): the name of the control group
-            cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object
+            cv (sklearn.model_selection._BaseKFold, optional): sklearn CV object.
+                For each treatment versus control comparison, every observation
+                must appear in exactly one validation fold.
         """
         self.model_tau = learner
         self.ate_alpha = ate_alpha
@@ -221,9 +223,11 @@ class TMLELearner:
             yhat_c = np.zeros(len(y))
             yhat_t = np.zeros(len(y))
             if self.cv:
+                validation_counts = np.zeros(len(y_group), dtype=np.intp)
                 for i_fold, (i_trn, i_val) in enumerate(
                     self.cv.split(X[mask], y_group), 1
                 ):
+                    np.add.at(validation_counts, i_val, 1)
                     logger.info("Training an outcome model for CV #{}".format(i_fold))
                     self.model_tau.fit(X_group[i_trn], y_group[i_trn])
 
@@ -237,6 +241,11 @@ class TMLELearner:
                         yhat_c[other] += (pred_c - yhat_c[other]) / i_fold
                         yhat_t[other] += (pred_t - yhat_t[other]) / i_fold
 
+                if not np.all(validation_counts == 1):
+                    raise ValueError(
+                        "TMLE cross-validation must assign every row to exactly one "
+                        "validation fold."
+                    )
             else:
                 self.model_tau.fit(X_group, y_group)
 

@@ -211,7 +211,7 @@ def logistic(x):
     np.ndarray
         Logistic-transformed values: 1 / (1 + exp(-x))
     """
-    return 1 / (1 + np.exp(-x))
+    return expit(np.asarray(x, dtype=float))
 
 
 def binary_objective(x, w, y):

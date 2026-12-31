@@ -1839,6 +1839,19 @@ def test_uplift_tree_prune_fraction_survives_clone():
     assert cloned.get_params()["prune_rule"] == "bestUplift"
 
 
+@pytest.mark.parametrize("missing", [np.nan, None])
+@pytest.mark.parametrize(
+    "model_class", [UpliftTreeClassifier, UpliftRandomForestClassifier]
+)
+def test_uplift_models_reject_missing_treatment(model_class, missing):
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    treatment = (treatment != CONTROL_NAME).astype(int).astype(object)
+    treatment[0] = missing
+
+    with pytest.raises(ValueError, match="missing values"):
+        model_class(control_name=0).fit(X, treatment=treatment, y=y)
+
+
 @pytest.mark.parametrize("bad", [0.0, 1.0, 1.5, -0.5, "abc", np.nan])
 def test_uplift_tree_fit_rejects_invalid_prune_fraction(bad):
     """`fit` names the offending parameter instead of `train_test_split`'s.
@@ -2111,3 +2124,22 @@ def test_kernel_uplift_tree_summary_keeps_small_p_values():
     tree.fit(rng.normal(size=(400, 2)), treatment=treatment, y=y)
     p_value = tree.fitted_uplift_tree.summary["upliftScore"][1]
     assert 0 < p_value < 1e-20
+
+
+def test_kernel_uplift_forest_apply_and_decision_path():
+    """The forest looks up the leaves of every tree, as scikit-learn's forests do."""
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    forest = UpliftRandomForestClassifier(
+        control_name=CONTROL_NAME,
+        n_estimators=3,
+        min_samples_leaf=50,
+        random_state=RANDOM_SEED,
+    ).fit(X, treatment=treatment, y=y)
+
+    leaves = forest.apply(X)
+    indicator, n_nodes_ptr = forest.decision_path(X)
+
+    assert leaves.shape == (X.shape[0], 3)
+    for i, tree in enumerate(forest.estimators_):
+        assert_array_equal(leaves[:, i], tree.apply(X))
+    assert indicator.shape == (X.shape[0], n_nodes_ptr[-1])

@@ -14,6 +14,7 @@ from causalml.inference.meta.utils import (
     concat_treatment_col,
     filter_mask,
     n_rows,
+    predict_positive_proba,
     prepend_column,
     to_numpy,
 )
@@ -403,8 +404,8 @@ class BaseSClassifier(BaseSLearner):
             # Build separate frames for control and treatment to avoid in-place
             # mutation, which fails when learners like CatBoost set the
             # writeable flag to False on arrays passed to predict().
-            yhat_cs[group] = model.predict_proba(X_new_c)[:, 1]
-            yhat_ts[group] = model.predict_proba(X_new_t)[:, 1]
+            yhat_cs[group] = predict_positive_proba(model, X_new_c)
+            yhat_ts[group] = predict_positive_proba(model, X_new_t)
 
             if y is not None and (treatment is not None) and verbose:
                 treatment_np = to_numpy(treatment)

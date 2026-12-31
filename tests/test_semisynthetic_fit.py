@@ -9,6 +9,19 @@ from causalml.dataset.semiSynthetic import SemiSynthDataGenerator, miu_cv, miu_m
 from .const import RANDOM_SEED
 
 
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint32, np.uint64])
+def test_logistic_does_not_wrap_unsigned_integers(dtype):
+    result = semiSynthetic.logistic(np.array([0, 1, 2], dtype=dtype))
+    expected = [0.5, 0.7310585786300049, 0.8807970779778823]
+    np.testing.assert_allclose(result, expected, rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("error")
+def test_logistic_does_not_overflow_for_large_inputs():
+    result = semiSynthetic.logistic(np.array([-1000.0, 0.0, 1000.0]))
+    np.testing.assert_array_equal(result, [0, 0.5, 1])
+
+
 def _cv_trial(binary=False):
     rng = np.random.default_rng(0)
     X = rng.normal(size=(200, 2))

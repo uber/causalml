@@ -87,6 +87,35 @@ def test_cevae_jax_fit_predict_shapes():
 
 
 @pytest.mark.jax
+@pytest.mark.parametrize("values", [(1, 2), (-1, 1), (0, np.nan)])
+def test_cevae_jax_rejects_other_treatment_values(values):
+    """The Bernoulli log-likelihood needs a treatment that is coded 0 and 1."""
+    y, X, treatment, _, _, _ = simulate_hidden_confounder(n=100)
+    treatment = np.where(treatment == 1, values[1], values[0])
+
+    with pytest.raises(ValueError, match="treatment must contain only 0 or 1"):
+        CEVAEJax(num_epochs=1, hidden_dim=8).fit(X=X, treatment=treatment, y=y)
+
+
+@pytest.mark.jax
+@pytest.mark.parametrize(
+    "outcome_dist, good, bad",
+    [("bernoulli", [0, 1], [1, 2]), ("exponential", [0, 3], [-1, 3])],
+)
+def test_cevae_jax_rejects_y_that_does_not_fit_outcome_dist(outcome_dist, good, bad):
+    _, X, treatment, _, _, _ = simulate_hidden_confounder(n=100)
+    cevae = CEVAEJax(
+        outcome_dist=outcome_dist, num_epochs=1, hidden_dim=8, num_samples=2
+    )
+
+    ite = cevae.fit_predict(X=X, treatment=treatment, y=np.tile(good, 50))
+    assert np.isfinite(ite).all()
+
+    with pytest.raises(ValueError, match=f"y with outcome_dist='{outcome_dist}' must"):
+        cevae.fit(X=X, treatment=treatment, y=np.tile(bad, 50))
+
+
+@pytest.mark.jax
 def test_cevae_jax_recovers_positive_ate():
     """On simulated data with a positive treatment effect the estimated ATE
     should be positive and within a reasonable band around the truth."""
@@ -114,7 +143,8 @@ def test_cevae_jax_recovers_positive_ate():
 
 
 @pytest.mark.jax
-def test_cevae_jax_save_load(tmp_path):
+@pytest.mark.parametrize("relative", [False, True])
+def test_cevae_jax_save_load(tmp_path, monkeypatch, relative):
     """Round-trip through orbax should preserve predictions bit-for-bit."""
     np.random.seed(0)
     y, X, treatment, _, _, _ = simulate_hidden_confounder(
@@ -132,7 +162,8 @@ def test_cevae_jax_save_load(tmp_path):
     cevae.fit(X=X, treatment=treatment, y=y)
     ate_before = float(np.mean(cevae.predict(X)))
 
-    ckpt_dir = tmp_path / "cevae_ckpt"
+    monkeypatch.chdir(tmp_path)
+    ckpt_dir = "cevae_ckpt" if relative else tmp_path / "cevae_ckpt"
     cevae.save(ckpt_dir)
 
     cevae2 = CEVAEJax(

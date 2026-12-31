@@ -10,7 +10,15 @@ from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    KFold,
+    LeaveOneOut,
+    RepeatedKFold,
+    ShuffleSplit,
+    StratifiedKFold,
+    TimeSeriesSplit,
+    train_test_split,
+)
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from scipy.stats import norm
 from xgboost import XGBRegressor
@@ -50,6 +58,7 @@ from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import (
+    check_treatment_vector,
     concat_treatment_col,
     predict_positive_proba,
     prepend_column,
@@ -1011,6 +1020,61 @@ def test_TMLELearner(generate_regression_data):
     assert ape(tau.mean(), ate_p) < ERROR_THRESHOLD
 
 
+@pytest.fixture
+def tmle_constant_effect():
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(100, 2))
+    treatment = rng.integers(0, 2, size=100)
+    y = 100 + 20 * X[:, 0] + 2 * treatment
+    return dict(X=X, treatment=treatment, y=y, p=np.full(100, 0.5))
+
+
+@pytest.mark.parametrize(
+    "cv", [None, KFold(5, shuffle=True, random_state=0), LeaveOneOut()]
+)
+def test_TMLELearner_valid_coverage(cv, tmle_constant_effect):
+    learner = TMLELearner(learner=LinearRegression(), cv=cv)
+    ate, _, _ = learner.estimate_ate(**tmle_constant_effect)
+    np.testing.assert_allclose(ate, [2.0], atol=0.01)
+
+
+@pytest.mark.parametrize(
+    "cv",
+    [
+        ShuffleSplit(n_splits=5, test_size=0.2, random_state=0),
+        TimeSeriesSplit(n_splits=4),
+        RepeatedKFold(n_splits=5, n_repeats=2, random_state=0),
+    ],
+)
+def test_TMLELearner_invalid_coverage(cv, tmle_constant_effect):
+    learner = TMLELearner(learner=LinearRegression(), cv=cv)
+    with pytest.raises(ValueError, match="exactly one validation fold"):
+        learner.estimate_ate(**tmle_constant_effect)
+
+
+def test_TMLELearner_coverage_per_group():
+    class DuplicateInSecondGroup:
+        def split(self, X, y):
+            for train, val in KFold(2).split(X):
+                if len(X) == 10 and val[0] == 0:
+                    val = np.append(val, val[0])
+                yield train, val
+
+    treatment = np.repeat([0, 1, 2], [4, 4, 6])
+    X = np.arange(len(treatment)).reshape(-1, 1)
+    p = {group: np.full(len(treatment), 0.5) for group in (1, 2)}
+    learner = TMLELearner(
+        learner=DummyRegressor(strategy="constant", constant=0),
+        cv=DuplicateInSecondGroup(),
+    )
+    with patch("causalml.inference.meta.tmle.simple_tmle", return_value=(0, 1)) as tmle:
+        with pytest.raises(ValueError, match="exactly one validation fold"):
+            learner.estimate_ate(X=X, treatment=treatment, y=X[:, 0], p=p)
+        # The first comparison has valid zero predictions. Only it reaches TMLE.
+        tmle.assert_called_once()
+        np.testing.assert_array_equal(tmle.call_args.args[2], np.zeros(len(treatment)))
+
+
 @pytest.mark.parametrize(
     "cv", [None, KFold(n_splits=3, shuffle=True, random_state=RANDOM_SEED)]
 )
@@ -1577,6 +1641,22 @@ def _mixed_dtype_data(n=600, n_treatments=2, seed=RANDOM_SEED):
     return X, treatment, y
 
 
+@pytest.mark.parametrize(
+    "treatment, control_name",
+    [
+        (np.array([0, 1, np.nan]), 0),
+        (pd.Series([0, 1, pd.NA], dtype="Int64"), 0),
+        (pd.Series([False, True, pd.NA], dtype="boolean"), False),
+        (np.array(["control", "a", None], dtype=object), "control"),
+        (pd.Series(["control", "a", pd.NA], dtype="string"), "control"),
+    ],
+)
+def test_check_treatment_vector_rejects_missing_values(treatment, control_name):
+    with pytest.raises(ValueError, match="missing values"):
+        check_treatment_vector(treatment, control_name)
+    check_treatment_vector(treatment[:2], control_name)
+
+
 def test_concat_treatment_col_and_prepend_column_keep_pandas_dtypes():
     X, treatment, _ = _mixed_dtype_data()
     X_before = X.copy()
@@ -1854,6 +1934,50 @@ def test_BaseDRLearner(generate_regression_data):
         normalize=True,
     )
     assert auuc["cate_p"] > 0.5
+
+
+@pytest.mark.parametrize(
+    ("learner_cls", "outcome_learner", "is_classifier"),
+    [
+        (BaseDRRegressor, LinearRegression(), False),
+        (BaseDRClassifier, LogisticRegression(), True),
+    ],
+)
+def test_drlearner_fit_predict_rejects_return_ci_with_components(
+    learner_cls, outcome_learner, is_classifier
+):
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 90
+
+    X = rng.normal(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, size=n)
+
+    if is_classifier:
+        probabilities = 1 / (1 + np.exp(-X[:, 0] - treatment))
+        y = rng.binomial(1, probabilities)
+    else:
+        y = X[:, 0] + 1.5 * treatment + rng.normal(size=n)
+
+    learner = learner_cls(
+        learner=outcome_learner,
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="return_ci and return_components cannot both be True",
+    ):
+        learner.fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            p=np.full(n, 0.5),
+            return_ci=True,
+            return_components=True,
+            n_bootstraps=2,
+            seed=RANDOM_SEED,
+            verbose=False,
+        )
 
 
 def test_BaseDRLearner_estimate_ate_bootstrap(generate_regression_data):
@@ -2737,6 +2861,39 @@ def test_classifier_single_outcome_arm(meta_learner, outcome_learner, arm, outco
     else:
         expected = y[treatment == 1].mean() - y[treatment == 0].mean()
         assert effects.mean() == pytest.approx(expected, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    "outcome_learner",
+    [
+        DecisionTreeClassifier(max_depth=2, random_state=0),
+        LGBMClassifier(n_estimators=10, verbosity=-1, n_jobs=2, random_state=0),
+    ],
+    ids=["tree", "lightgbm"],
+)
+@pytest.mark.parametrize("outcome", [0, 1])
+def test_BaseSClassifier_single_outcome_pair(outcome_learner, outcome):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(600, 2))
+    treatment = np.tile([0, 1, 2], 200)
+    y = np.where(treatment == 2, rng.binomial(1, 0.3, size=600), outcome)
+
+    learner = BaseSClassifier(learner=outcome_learner)
+    effects, control_proba, treated_proba = learner.fit_predict(
+        X, treatment=treatment, y=y, return_components=True
+    )
+
+    np.testing.assert_allclose(control_proba[1], outcome, atol=1e-9)
+    np.testing.assert_allclose(treated_proba[1], outcome, atol=1e-9)
+    np.testing.assert_array_equal(effects[:, 0], 0)
+
+    # The other pair has both outcomes and keeps the probabilities of its model.
+    mixed_model = learner.models[2]
+    expected = (
+        mixed_model.predict_proba(prepend_column(1.0, X))[:, 1]
+        - mixed_model.predict_proba(prepend_column(0.0, X))[:, 1]
+    )
+    np.testing.assert_array_equal(effects[:, 1], expected)
 
 
 def test_BaseXClassifier_logs_probabilities_of_single_outcome_arm(monkeypatch):

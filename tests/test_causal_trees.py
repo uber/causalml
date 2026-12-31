@@ -9,7 +9,7 @@ from scipy.sparse import csr_matrix
 from scipy.stats import norm, ttest_ind
 from sklearn import config_context
 from sklearn.base import clone
-from numpy.testing import assert_array_almost_equal
+from numpy.testing import assert_array_almost_equal, assert_array_equal
 from sklearn.exceptions import NotFittedError
 from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
@@ -1602,6 +1602,28 @@ def test_causal_tree_explicit_ccp_alpha_skips_cross_validation():
     assert pinned.get_params()["ccp_alpha"] == 0.05
 
 
+def test_causal_tree_cost_complexity_pruning_path():
+    """The path takes the treatment and its alphas prune the tree step by step."""
+    X, treatment, y, _ = _make_noisy_effect_data(n=1000)
+    tree = CausalTreeRegressor(**CT_H_PARAMS)
+
+    path = tree.cost_complexity_pruning_path(X=X, treatment=treatment, y=y)
+
+    alphas = path.ccp_alphas
+    assert len(alphas) > 2
+    assert np.all(np.diff(alphas) >= 0)
+    n_leaves = [
+        clone(tree)
+        .set_params(ccp_alpha=alpha)
+        .fit(X=X, treatment=treatment, y=y)
+        .get_n_leaves()
+        for alpha in alphas
+    ]
+    assert n_leaves[0] == clone(tree).fit(X=X, treatment=treatment, y=y).get_n_leaves()
+    assert np.all(np.diff(n_leaves) <= 0)
+    assert n_leaves[-1] == 1
+
+
 def test_causal_tree_honest_objective_ignores_unsupported_leaves():
     """Leaves the held-out fold cannot estimate contribute nothing to the score.
 
@@ -1682,6 +1704,15 @@ def test_causal_tree_fold_trees_inherit_the_parent_objective():
     assert fold.honesty is False
     assert fold.ccp_alpha == 0.0
     assert fold._train_to_est_ratio_override == parent._train_to_est_ratio == 1.0
+
+
+def test_causal_tree_rejects_missing_treatment():
+    X, treatment, y = _make_heterogeneous_effect_data()
+    treatment = treatment.astype(float)
+    treatment[0] = np.nan
+
+    with pytest.raises(ValueError, match="missing values"):
+        CausalTreeRegressor(control_name=0).fit(X=X, treatment=treatment, y=y)
 
 
 @pytest.mark.parametrize("bad", [0.0, 1.0, 1.5, -0.5, "abc", np.nan])
@@ -2433,6 +2464,22 @@ def test_causal_forest_calculate_error_requires_inbag_without_bootstrap():
 
     with pytest.raises(ValueError, match="bootstrap=False"):
         forest.calculate_error(X, X[:30])
+
+
+def test_causal_forest_apply_and_decision_path():
+    """The forest looks up the leaves of every tree, as scikit-learn's forests do."""
+    X, treatment, y = _make_heterogeneous_effect_data(n=500)
+    forest = CausalRandomForestRegressor(
+        n_estimators=3, min_samples_leaf=20, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+
+    leaves = forest.apply(X)
+    indicator, n_nodes_ptr = forest.decision_path(X)
+
+    assert leaves.shape == (X.shape[0], 3)
+    for i, tree in enumerate(forest.estimators_):
+        assert_array_equal(leaves[:, i], tree.apply(X))
+    assert indicator.shape == (X.shape[0], n_nodes_ptr[-1])
 
 
 def test_causal_forest_oob_score_rejects_cross_validated_pruning():

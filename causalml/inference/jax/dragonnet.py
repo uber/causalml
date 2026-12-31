@@ -23,6 +23,7 @@ from sklearn.model_selection import train_test_split
 from causalml.inference.jax.utils import (
     dragonnet_loss_binarycross,
     make_tarreg_loss,
+    validate_binary,
 )
 from causalml.inference.meta.utils import convert_pd_to_np
 from causalml.inference._arg_order import shim_arg_order
@@ -240,6 +241,9 @@ def _run_training_loop(
 
     Returns:
         None; model and optimizer are updated in-place.
+
+    Raises:
+        FloatingPointError: If the validation loss is not finite.
     """
     best_val_loss = float("inf")
     no_improve = 0
@@ -263,6 +267,12 @@ def _run_training_loop(
             train_step_fn(model, optimizer, xb, yb)
 
         val_loss = float(val_step_fn(model, X_val, y_val))
+        if not np.isfinite(val_loss):
+            raise FloatingPointError(
+                f"DragonNet training diverged: non-finite validation loss at {phase_name} "
+                f"epoch {epoch + 1}. Check the data for missing values, scale X and y, "
+                "or use a lower learning rate."
+            )
 
         if verbose:
             print(f"[{phase_name}] epoch {epoch + 1}/{epochs}  val_loss={val_loss:.6f}")
@@ -307,6 +317,8 @@ class DragonNet:
     Note:
         Unlike the TensorFlow backend, this JAX implementation does not
         currently use ``ReduceLROnPlateau`` or ``TerminateOnNaN`` callbacks.
+        ``fit`` raises a ``FloatingPointError`` if the validation loss is not
+        finite, for example because ``y`` has large values and is not scaled.
     """
 
     def __init__(
@@ -361,8 +373,12 @@ class DragonNet:
             treatment: Binary treatment vector of shape (n,).
             y: Outcome vector of shape (n,).
             p: Ignored (kept for API compatibility with meta-learners).
+
+        Raises:
+            ValueError: If treatment has values other than 0 and 1.
         """
         X, treatment, y = convert_pd_to_np(X, treatment, y)
+        validate_binary(treatment, "treatment")
         targets = np.hstack((y.reshape(-1, 1), treatment.reshape(-1, 1))).astype(
             np.float32
         )
@@ -487,11 +503,29 @@ class DragonNet:
         """Saves model parameters to an orbax checkpoint directory.
 
         Args:
-            path: Directory path where the checkpoint will be written.
+            path: Directory path where the checkpoint will be written. An earlier
+                checkpoint there is replaced, with all files in its directory.
+
+        Raises:
+            RuntimeError: if the model is not fitted.
+            ValueError: if the directory has files but no checkpoint, because the
+                files would be deleted.
         """
         import orbax.checkpoint as ocp
 
+        if self._model is None:
+            raise RuntimeError("Call fit() before save().")
         path = os.path.abspath(str(path))
+        # force=True deletes the whole directory first, so allow it for checkpoints only.
+        if (
+            os.path.isdir(path)
+            and os.listdir(path)
+            and not os.path.exists(os.path.join(path, "_METADATA"))
+        ):
+            raise ValueError(
+                f"{path!r} has files that are not a checkpoint and would be deleted. "
+                "Please save to a new or empty directory."
+            )
         state = nnx.state(self._model)
         checkpointer = ocp.StandardCheckpointer()
         checkpointer.save(path, state, force=True)

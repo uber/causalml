@@ -4,6 +4,7 @@ import pytest
 from sklearn.compose import make_column_transformer
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.model_selection import KFold
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
@@ -94,6 +95,15 @@ def test_binary_cate_scores_reject_invalid_treatment(invalid):
         dr_score(df, X=X, p=p, **kwargs)
     with pytest.raises(ValueError, match="treatment.*0 or 1"):
         plug_in_t_score(df, X=X, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        rlearner_score(
+            df,
+            X=X,
+            outcome_learner=LinearRegression(),
+            propensity_learner=DummyClassifier(),
+            n_folds=2,
+            random_state=RANDOM_SEED,
+        )
 
 
 def test_binary_cate_scores_accept_boolean_treatment():
@@ -104,6 +114,21 @@ def test_binary_cate_scores_accept_boolean_treatment():
     scores = dr_score(df, X=X, p=np.full(len(w), 0.5), **kwargs)
     assert scores["model"] == pytest.approx(0)
     assert plug_in_t_score(df, X=X, **kwargs)["model"] == pytest.approx(0)
+    scores = rlearner_score(
+        df,
+        X=np.zeros((len(w), 1)),
+        outcome_learner=LinearRegression(),
+        propensity_learner=DummyClassifier(),
+        n_folds=2,
+        random_state=RANDOM_SEED,
+    )
+    assert scores["model"] == pytest.approx(0)
+
+
+def test_rlearner_score_ignores_treatment_with_precomputed_residuals():
+    df = pd.DataFrame({"w": [0, 1, 2], "model": 1.0, "yr": 2.0, "wr": 0.5})
+    scores = rlearner_score(df, y_residual_col="yr", w_residual_col="wr")
+    assert scores["model"] == pytest.approx(2.25)
 
 
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
@@ -754,6 +779,52 @@ def test_compute_r_residuals_skips_propensity_when_w_residual_not_needed(
     assert w_residual is None
 
 
+def test_compute_r_residuals_accepts_split_iterator():
+    fit_rows = []
+
+    class RecordingClassifier(DummyClassifier):
+        def fit(self, X, y):
+            fit_rows.append(X[:, 0].tolist())
+            return super().fit(X, y)
+
+    first, second = np.arange(4), np.arange(4, 8)
+    treatment = np.array([0, 0, 0, 1, 1, 1, 0, 1])
+    _, w_residual = compute_r_residuals(
+        np.arange(8.0)[:, None],
+        treatment=treatment,
+        y=np.arange(8.0),
+        outcome_learner=LinearRegression(),
+        propensity_learner=RecordingClassifier(),
+        n_jobs=1,
+        splits=iter([(first, second), (second, first)]),
+    )
+
+    assert fit_rows == [first.tolist(), second.tolist()]
+    # The treated share is 1/4 in the first half and 3/4 in the second.
+    np.testing.assert_allclose(w_residual, treatment - np.repeat([0.75, 0.25], 4))
+
+
+@pytest.mark.parametrize("splits", [2, KFold(2)])
+@pytest.mark.parametrize(
+    "kwargs", [{"p": np.full(8, 0.5)}, {"compute_w_residual": False}]
+)
+def test_compute_r_residuals_accepts_cv_without_a_propensity_fit(splits, kwargs):
+    X = np.arange(8.0)[:, None]
+    residuals = [
+        compute_r_residuals(
+            X,
+            treatment=np.tile([0, 1], 4),
+            y=X[:, 0] ** 2,
+            outcome_learner=LinearRegression(),
+            propensity_learner=None,
+            splits=s,
+            **kwargs,
+        )
+        for s in (splits, list(KFold(2).split(X)))
+    ]
+    np.testing.assert_equal(residuals[0], residuals[1])
+
+
 @pytest.mark.parametrize(
     "shape, valid",
     [
@@ -940,4 +1011,24 @@ def test_cate_scores_reject_missing_predictions(return_ci):
             y_residual_col="yr",
             w_residual_col="wr",
             **options,
+        )
+
+
+@pytest.mark.parametrize("method", ["predict_prob", "invalid"])
+def test_compute_r_residuals_rejects_invalid_method(synthetic_data, method):
+    df, X = synthetic_data
+
+    with pytest.raises(
+        ValueError,
+        match="method must be either 'predict' or 'predict_proba'",
+    ):
+        compute_r_residuals(
+            X,
+            df["w"],
+            df["y"],
+            outcome_learner=LinearRegression(),
+            method=method,
+            n_folds=5,
+            random_state=RANDOM_SEED,
+            compute_w_residual=False,
         )
