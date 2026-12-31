@@ -1406,6 +1406,36 @@ def test_BaseRClassifier(generate_classification_data):
     assert auuc["tau_pred"] > 0.5
 
 
+def test_BaseRClassifier_handles_imbalanced_outcomes():
+    n = 100
+    X = np.arange(n, dtype=float).reshape(-1, 1)
+    treatment = np.tile([0, 1], n // 2)
+
+    # Put all positive outcomes in one KFold validation split.
+    cv = KFold(n_splits=5, shuffle=True, random_state=42)
+    _, test_idx = next(cv.split(X))
+
+    y = np.zeros(n, dtype=int)
+    y[test_idx[:5]] = 1
+
+    model = BaseRClassifier(
+        outcome_learner=LogisticRegression(),
+        effect_learner=LinearRegression(),
+        n_fold=5,
+        random_state=42,
+    )
+
+    model.fit(
+        X=X,
+        treatment=treatment,
+        y=y,
+        p=np.full(n, 0.5),
+        verbose=False,
+    )
+
+    assert model.model_mu is not None
+
+
 def test_BaseRClassifier_with_sample_weights(generate_classification_data):
     rng = np.random.default_rng(RANDOM_SEED)
 

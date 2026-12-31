@@ -677,7 +677,7 @@ class BaseRClassifier(BaseRLearner):
 
         self.model_p = self._make_propensity_model()
 
-        self.cv = KFold(
+        self.cv = StratifiedKFold(
             n_splits=self.n_fold, shuffle=True, random_state=self.random_state
         )
         if p is None:
