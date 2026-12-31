@@ -4,6 +4,7 @@ from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 
 from causalml.propensity import (
+    _fit_calibrator,
     compute_propensity_score,
     ElasticNetPropensityModel,
     GradientBoostedPropensityModel,
@@ -278,3 +279,60 @@ def test_float32_clip_bounds_keep_scores_below_one():
         X, np.array([0, 1]), p_model=model.model, clip_bounds=bounds
     )
     np.testing.assert_array_equal(scores, bounds)
+
+
+@pytest.mark.parametrize("n_end", [1, 4])
+def test_calibrator_keeps_scores_of_few_rows_away_from_0_and_1(n_end):
+    # The rows alternate, except for n_end control rows at the start and n_end
+    # treated rows at the end. Those are two blocks with a share of 0 and 1.
+    y = np.r_[np.zeros(n_end), np.tile([1, 0], 50), np.ones(n_end)]
+    scores = np.linspace(0.4, 0.6, len(y))
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict(scores)
+
+    np.testing.assert_allclose(p[:n_end], 0.5 / (n_end + 1))
+    np.testing.assert_allclose(p[n_end:-n_end], 0.5)
+    np.testing.assert_allclose(p[-n_end:], (n_end + 0.5) / (n_end + 1))
+
+
+def test_calibrator_keeps_shares_of_many_rows():
+    y = np.repeat([0, 1, 0, 1], [9000, 1000, 1000, 9000])
+    scores = np.repeat([0.3, 0.7], 10000)
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict([0.3, 0.7])
+
+    np.testing.assert_allclose(p, [0.1, 0.9], atol=1e-4)
+
+
+def test_calibrator_keeps_the_order_of_scores():
+    # The last row alone moves from 1 to 0.75, below the 0.9 of the block before it.
+    y = np.repeat([0, 1, 0, 1], [801, 900, 100, 1])
+    scores = np.repeat([0.1, 0.5, 0.9], [801, 1000, 1])
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict([0.1, 0.5, 0.9])
+
+    assert p[0] < p[1] <= p[2]
+    np.testing.assert_allclose(p[1:], 0.9, atol=1e-3)
+
+
+def test_calibrator_accepts_scores_that_are_almost_equal():
+    # IsotonicRegression merges the last two scores, which differ by about 1e-16.
+    y = np.repeat([0, 1], 50)
+    scores = np.repeat([0.2, 1 - 2**-52, 1 - 2**-53], [50, 25, 25])
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict(scores)
+
+    np.testing.assert_allclose(p[:50], 0.5 / 51)
+    np.testing.assert_allclose(p[50:], 50.5 / 51)
+
+
+def test_calibrator_counts_all_rows_of_a_block_with_float32_scores():
+    # Three blocks: 6 control rows, 8 rows with 1 treated, 6 treated rows.
+    y = np.repeat([0, 1, 0, 1], [6, 1, 7, 6])
+    scores = np.linspace(0.1, 0.9, 20, dtype=np.float32)
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict(scores)
+
+    np.testing.assert_allclose(p[:6], 0.35 / 7)
+    np.testing.assert_allclose(p[6:14], 1.35 / 9)
+    np.testing.assert_allclose(p[14:], 6.35 / 7)
