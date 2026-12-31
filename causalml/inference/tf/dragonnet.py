@@ -285,13 +285,15 @@ class DragonNet:
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
-            return_components (bool, optional): whether to return
+            return_components (bool, optional): whether to return all model outputs instead of the treatment effect
         Returns:
             (np.array): predictions based on return_components flag
                 if return_components=False (default), each row is treatment effect
                 if return_components=True, each row is (outcome do(t=0), outcome do(t=1), propensity, epsilon)
         """
         self.fit(X, treatment, y)
+        if return_components:
+            return self.predict(X)
         return self.predict_tau(X)
 
     def save(self, h5_filepath):
