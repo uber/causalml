@@ -17,6 +17,7 @@ from causalml.inference.meta import (
     BaseTRegressor,
     BaseTClassifier,
     BaseDRRegressor,
+    BaseRLearner,
     XGBTRegressor,
     MLPTRegressor,
     XGBTClassifier,
@@ -254,3 +255,59 @@ def test_drlearner_bootstrap_matches_series_by_position():
         bootstrap(lambda values: pd.Series(values, index=index)),
         bootstrap(np.asarray),
     )
+
+
+@pytest.mark.parametrize("known_p", [True, False])
+@pytest.mark.parametrize(
+    "learner",
+    [
+        BaseDRRegressor(LinearRegression()),
+        BaseRLearner(LinearRegression(), cv_n_jobs=1),
+    ],
+    ids=["DR", "R"],
+)
+def test_bootstrap_ensemble_seed_fixes_cross_fitting(learner, known_p):
+    """random_state sets the rows of each bootstrap sample and its folds."""
+    X, w, y, p = make_dummy_data(n=200)
+
+    def ensemble_effects(random_state):
+        learner.fit_bootstrap_ensemble(
+            X,
+            treatment=w,
+            y=y,
+            p=p if known_p else None,
+            n_bootstraps=2,
+            random_state=random_state,
+        )
+        return np.hstack([model.predict(X) for model in learner.bootstrap_models_])
+
+    first = ensemble_effects(random_state=7)
+    np.testing.assert_allclose(ensemble_effects(random_state=7), first)
+    assert not np.allclose(ensemble_effects(random_state=8), first)
+
+
+def test_bootstrap_ensemble_keeps_the_folds_of_an_rlearner_seed():
+    X, w, y, p = make_dummy_data()
+    learner = BaseRLearner(LinearRegression(), random_state=3, cv_n_jobs=1)
+    learner.fit_bootstrap_ensemble(X, treatment=w, y=y, p=p, n_bootstraps=2)
+    assert [model.random_state for model in learner.bootstrap_models_] == [3, 3]
+
+
+@pytest.mark.parametrize("learner_class", [BaseTRegressor, BaseXRegressor])
+def test_bootstrap_ensemble_accepts_the_propensity_types_of_fit(learner_class):
+    X, w, y, _ = make_dummy_data()
+    p = np.random.default_rng(0).uniform(0.2, 0.8, size=len(y))
+    # The labels differ from the row positions.
+    series = pd.Series(p, index=np.arange(len(y))[::-1])
+    learner = learner_class(LinearRegression())
+
+    effects = []
+    for scores in ({1: p}, p, series):
+        learner.fit_bootstrap_ensemble(
+            X, treatment=w, y=y, p=scores, n_bootstraps=2, random_state=0
+        )
+        effects.append(
+            np.hstack([model.predict(X, p=p) for model in learner.bootstrap_models_])
+        )
+    np.testing.assert_allclose(effects[1], effects[0])
+    np.testing.assert_allclose(effects[2], effects[0])

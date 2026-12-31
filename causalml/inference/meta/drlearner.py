@@ -316,6 +316,9 @@ class BaseDRLearner(BaseLearner):
         self._fit_folds = (digest, folds[order])
         return self
 
+    def _fit_with_fold_seed(self, X, treatment, y, p, seed):
+        return self.fit(X=X, treatment=treatment, y=y, p=p, seed=seed)
+
     def _predict_outcome(self, model, X):
         return model.predict(X)
 

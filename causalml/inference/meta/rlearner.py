@@ -98,6 +98,11 @@ class BaseRLearner(BaseLearner):
             return ElasticNetPropensityModel()
         return deepcopy(self.propensity_learner)
 
+    def _fit_with_fold_seed(self, X, treatment, y, p, seed):
+        if self.random_state is None:
+            self.random_state = seed
+        return self.fit(X=X, treatment=treatment, y=y, p=p)
+
     def fit(self, X, treatment, y, p=None, sample_weight=None, verbose=True):
         """Fit the treatment effect and outcome models of the R learner.
 
