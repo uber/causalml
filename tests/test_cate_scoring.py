@@ -4,6 +4,7 @@ import pytest
 from sklearn.compose import make_column_transformer
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.model_selection import KFold
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder
@@ -752,6 +753,52 @@ def test_compute_r_residuals_skips_propensity_when_w_residual_not_needed(
     assert y_residual.shape == (len(df),)
     assert np.isfinite(y_residual).all()
     assert w_residual is None
+
+
+def test_compute_r_residuals_accepts_split_iterator():
+    fit_rows = []
+
+    class RecordingClassifier(DummyClassifier):
+        def fit(self, X, y):
+            fit_rows.append(X[:, 0].tolist())
+            return super().fit(X, y)
+
+    first, second = np.arange(4), np.arange(4, 8)
+    treatment = np.array([0, 0, 0, 1, 1, 1, 0, 1])
+    _, w_residual = compute_r_residuals(
+        np.arange(8.0)[:, None],
+        treatment=treatment,
+        y=np.arange(8.0),
+        outcome_learner=LinearRegression(),
+        propensity_learner=RecordingClassifier(),
+        n_jobs=1,
+        splits=iter([(first, second), (second, first)]),
+    )
+
+    assert fit_rows == [first.tolist(), second.tolist()]
+    # The treated share is 1/4 in the first half and 3/4 in the second.
+    np.testing.assert_allclose(w_residual, treatment - np.repeat([0.75, 0.25], 4))
+
+
+@pytest.mark.parametrize("splits", [2, KFold(2)])
+@pytest.mark.parametrize(
+    "kwargs", [{"p": np.full(8, 0.5)}, {"compute_w_residual": False}]
+)
+def test_compute_r_residuals_accepts_cv_without_a_propensity_fit(splits, kwargs):
+    X = np.arange(8.0)[:, None]
+    residuals = [
+        compute_r_residuals(
+            X,
+            treatment=np.tile([0, 1], 4),
+            y=X[:, 0] ** 2,
+            outcome_learner=LinearRegression(),
+            propensity_learner=None,
+            splits=s,
+            **kwargs,
+        )
+        for s in (splits, list(KFold(2).split(X)))
+    ]
+    np.testing.assert_equal(residuals[0], residuals[1])
 
 
 @pytest.mark.parametrize(
