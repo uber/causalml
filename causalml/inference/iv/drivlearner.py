@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 import pandas as pd
-from causalml.inference.meta.drlearner import _data_fingerprint
+from causalml.inference.meta.drlearner import _data_fingerprint, _row_order
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import (
     _bootstrap_indices,
@@ -119,9 +119,10 @@ class BaseDRIVLearner(SerializableLearner):
     the squared covariance in them, and the pseudo-outcome can be biased.
     """
 
-    # Defaults for learners saved before these options existed
+    # Defaults for learners saved before these attributes existed
     model_tau_init = None
     opt_reweighted = True
+    _fit_folds = None
 
     def _is_fitted(self):
         """DRIV learners set t_groups during fit()."""
@@ -412,6 +413,19 @@ class BaseDRIVLearner(SerializableLearner):
                 else:
                     self.models_tau[group][ifold].fit(X_filt, pseudo_outcome)
 
+        scores = (self.propensity_0, self.propensity_1) if p is None else (p_0, p_1)
+        rows = self._iv_row_order(
+            X, assignment, treatment, y, scores, self.propensity_assign
+        )
+        if rows is None:
+            self._fit_folds = None
+            return
+        digest, order = rows
+        folds = np.empty(len(y), dtype=np.uint8)
+        for fold, indices in enumerate(split_indices):
+            folds[indices] = fold
+        self._fit_folds = (digest, folds[order])
+
     def predict(self, X, treatment=None, y=None, return_components=False, verbose=True):
         """Predict treatment effects.
 
@@ -613,7 +627,8 @@ class BaseDRIVLearner(SerializableLearner):
                 can be ones they never saw. ``p`` is required in that case: the
                 propensity :meth:`fit` stored belongs to the rows it was fit on, and
                 the estimate needs the propensity of the rows passed here. The same
-                holds for ``assignment`` and ``pZ``.
+                holds for ``assignment`` and ``pZ``. The rows
+                of :meth:`fit` can come in any order, with the values used there.
         Returns:
             The LATE estimate and its confidence interval (LB, UB) for each treatment.
         """
@@ -650,15 +665,21 @@ class BaseDRIVLearner(SerializableLearner):
             pZ = self.propensity_assign
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
 
-        # predict() averages all fold models, so each of its outcome predictions
-        # is partly in-sample. On the data fit() saw, use out-of-fold ones.
-        if getattr(self, "_fit_data", None) == _data_fingerprint(X, treatment):
-            yhat_cs, yhat_ts = self._out_of_fold_outcomes(X)
-
         if p is None:
             p = (self.propensity_0, self.propensity_1)
         else:
             p = self._validate_p(p)
+
+        # predict() averages all fold models, so each of its outcome predictions
+        # is partly in-sample. On the rows fit() saw, use out-of-fold ones: match
+        # them in any order, or by features and treatment in the order of fit().
+        folds = (
+            self._match_folds(X, assignment, treatment, y, p, pZ) if pretrain else None
+        )
+        if folds is not None or getattr(self, "_fit_data", None) == _data_fingerprint(
+            X, treatment
+        ):
+            yhat_cs, yhat_ts = self._out_of_fold_outcomes(X, folds)
 
         ate, se = self._late(assignment, treatment, y, p, pZ, yhat_cs, yhat_ts)
         if np.isnan(ate).any():
@@ -755,12 +776,39 @@ class BaseDRIVLearner(SerializableLearner):
             se[i] = np.sqrt(score.var() / mask.sum()) / np.abs(dr_w.mean())
         return late, se
 
-    def _out_of_fold_outcomes(self, X):
+    def _iv_row_order(self, X, assignment, treatment, y, p, pZ):
+        """Order of the rows by all values that estimate_ate() takes, and its digest."""
+        columns = [y, assignment, convert_pd_to_np(pZ)]
+        columns.extend(side[g] for side in p for g in self.t_groups)
+        columns = {i: np.ravel(column) for i, column in enumerate(columns)}
+        # fit() does not check the lengths, so leave such rows to the fit-order check.
+        if any(values.shape != treatment.shape for values in columns.values()):
+            return None
+        rows = pd.util.hash_pandas_object(pd.DataFrame(columns), index=False)
+        return _row_order(X, treatment, rows.to_numpy(), {})
+
+    def _match_folds(self, X, assignment, treatment, y, p, pZ):
+        """Return the training fold of each evaluation row, or None for new data."""
+        if self._fit_folds is None or len(y) != len(self._fit_folds[1]):
+            return None
+        fit_digest, fit_folds = self._fit_folds
+        rows = self._iv_row_order(X, assignment, treatment, y, p, pZ)
+        if rows is None or rows[0] != fit_digest:
+            return None
+        _, order = rows
+        folds = np.empty_like(fit_folds)
+        folds[order] = fit_folds
+        return folds
+
+    def _out_of_fold_outcomes(self, X, folds=None):
         """Outcome predictions for the rows fit() saw, each from the fold models
         that fit() used for its pseudo-outcome, which were fit without its fold."""
         n = X.shape[0]
-        cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
-        split_indices = [index for _, index in cv.split(np.zeros(n))]
+        if folds is None:
+            cv = KFold(n_splits=3, shuffle=True, random_state=self._cv_seed)
+            split_indices = [index for _, index in cv.split(np.zeros(n))]
+        else:
+            split_indices = [np.flatnonzero(folds == i) for i in range(3)]
         yhat_cs = {group: np.zeros(n) for group in self.t_groups}
         yhat_ts = {group: np.zeros(n) for group in self.t_groups}
         for ifold in range(3):
@@ -788,6 +836,7 @@ class BaseDRIVLearner(SerializableLearner):
             "propensity_assign",
             "_cv_seed",
             "_fit_data",
+            "_fit_folds",
         )
         # fit() assigns new objects to these, so there is nothing to copy
         state = {name: getattr(self, name) for name in names}
