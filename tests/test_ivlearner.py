@@ -716,6 +716,45 @@ def test_drivlearner_fit_predict_forwards_arguments():
     assert learner.predict.call_args.kwargs["verbose"] is False
 
 
+def test_drivlearner_fit_predict_rejects_return_ci_with_components():
+    X, assignment, treatment, y, p = _driv_data(n=300)
+    with pytest.raises(
+        ValueError, match="return_ci and return_components cannot both be True"
+    ):
+        BaseDRIVLearner(learner=LinearRegression()).fit_predict(
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=p,
+            pZ=np.full(300, 0.5),
+            return_ci=True,
+            return_components=True,
+            n_bootstraps=2,
+        )
+
+
+def test_drivlearner_plot_shap_values_passes_plot_options_on(monkeypatch):
+    X, assignment, treatment, y, p = _driv_data(n=300)
+    learner = BaseDRIVLearner(learner=LinearRegression())
+    learner.fit(
+        X,
+        assignment=assignment,
+        treatment=treatment,
+        y=y,
+        p=p,
+        pZ=np.full(300, 0.5),
+    )
+    summary_plot = Mock()
+    monkeypatch.setattr(
+        "causalml.inference.meta.explainer.shap.summary_plot", summary_plot
+    )
+    learner.plot_shap_values(
+        X=X, tau=np.zeros((300, 1)), shap_dict={1: np.zeros(X.shape)}, max_display=1
+    )
+    assert summary_plot.call_args.kwargs["max_display"] == 1
+
+
 def test_drivlearner_estimate_ate_forwards_pZ_to_bootstrap():
     learner = BaseDRIVLearner(
         learner=LinearRegression(),
