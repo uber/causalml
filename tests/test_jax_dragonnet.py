@@ -72,3 +72,25 @@ def test_dragonnet_jax_save_load(tmp_path):
 
     ate_after = float(dragon2.predict_tau(X).mean())
     assert ate_after == pytest.approx(ate_before, rel=1e-5)
+
+
+@pytest.mark.jax
+def test_dragonnet_jax_save_keeps_other_files(tmp_path):
+    """save() may replace an earlier checkpoint, but no other files."""
+    y, X, w, _, _, _ = simulate_nuisance_and_easy_treatment(n=100)
+    dragon = DragonNet(neurons_per_layer=10, verbose=False, adam_epochs=1, epochs=1)
+    dragon.fit(X=X, treatment=w, y=y)
+
+    notes = tmp_path / "notes.txt"
+    notes.write_text("keep me")
+    with pytest.raises(ValueError, match="would be deleted"):
+        dragon.save(tmp_path)
+    assert notes.read_text() == "keep me"
+
+    ckpt_dir = tmp_path / "dragon_ckpt"
+    ckpt_dir.mkdir()
+    dragon.save(ckpt_dir)
+    dragon.save(ckpt_dir)
+    dragon2 = DragonNet(neurons_per_layer=10)
+    dragon2.load(ckpt_dir)
+    np.testing.assert_allclose(dragon2.predict_tau(X), dragon.predict_tau(X), rtol=1e-5)

@@ -487,11 +487,26 @@ class DragonNet:
         """Saves model parameters to an orbax checkpoint directory.
 
         Args:
-            path: Directory path where the checkpoint will be written.
+            path: Directory path where the checkpoint will be written. An earlier
+                checkpoint there is replaced, with all files in its directory.
+
+        Raises:
+            ValueError: if the directory has files but no checkpoint, because the
+                files would be deleted.
         """
         import orbax.checkpoint as ocp
 
         path = os.path.abspath(str(path))
+        # force=True deletes the whole directory first, so allow it for checkpoints only.
+        if (
+            os.path.isdir(path)
+            and os.listdir(path)
+            and not os.path.exists(os.path.join(path, "_METADATA"))
+        ):
+            raise ValueError(
+                f"{path!r} has files that are not a checkpoint and would be deleted. "
+                "Please save to a new or empty directory."
+            )
         state = nnx.state(self._model)
         checkpointer = ocp.StandardCheckpointer()
         checkpointer.save(path, state, force=True)
