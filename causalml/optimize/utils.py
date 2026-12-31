@@ -80,6 +80,18 @@ def _get_condition_filter(treatment, conditions):
     return condition_filter
 
 
+def _check_one_dimensional(**arrays):
+    """
+    Reject two-dimensional inputs. A (num_samples, 1) column would broadcast
+    each unit's value to the other units.
+    """
+    for name, array in arrays.items():
+        if np.ndim(array) > 1:
+            raise ValueError(
+                f"{name} must be one-dimensional, but had shape {np.shape(array)}"
+            )
+
+
 def get_actual_value(
     treatment,
     observed_outcome,
@@ -123,6 +135,9 @@ def get_actual_value(
         Array of payoffs from converting a user.
     """
 
+    _check_one_dimensional(
+        observed_outcome=observed_outcome, conversion_value=conversion_value
+    )
     cost_filter = _get_condition_filter(treatment, conditions)
 
     conversion_cost_flat = conversion_cost.flatten()

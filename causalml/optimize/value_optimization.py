@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from .utils import _get_condition_filter
+from .utils import _check_one_dimensional, _get_condition_filter
 
 
 class CounterfactualValueEstimator:
@@ -62,6 +62,7 @@ class CounterfactualValueEstimator:
         *args,
         **kwargs,
     ):
+        _check_one_dimensional(y_proba=y_proba, value=value)
         self.treatment = treatment
         self.control_name = control_name
         self.treatment_names = treatment_names
