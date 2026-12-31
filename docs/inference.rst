@@ -18,6 +18,21 @@ and ``bootstrap_size``) replaces it with a bootstrap interval. The
 :ref:`DRIV learner <methodology:Doubly Robust Instrumental Variable (DRIV) learner>`
 follows the same interface.
 
+The default analytic intervals for the T- and X-learners use training
+residuals, which can be small enough to make intervals too narrow with
+flexible outcome models such as ``XGBRegressor``. Plug-in ATE estimates can
+still suffer from regularization bias under confounding, which out-of-fold
+residuals or bootstrapping alone cannot remove.
+
+* For the T-learner, fit on one set of rows and call ``estimate_ate()`` on
+  held-out rows with ``pretrain=True``. It computes residuals on those rows.
+  This does not address the X-learner's residual problem because it reuses
+  the residual variances stored during ``fit()``.
+* For either learner, use ``bootstrap_ci=True`` to obtain a bootstrap interval.
+* Consider an orthogonal estimator such as ``BaseDRLearner`` or
+  ``TMLELearner``. Pass a ``cv`` splitter to ``TMLELearner`` to obtain
+  out-of-fold outcome predictions.
+
 By default, each bootstrap refit draws as many rows as there are in ``X``,
 with replacement. This applies to meta-learners, DRIV and causal trees.
 An explicit ``bootstrap_size`` can reduce the cost of refitting on large
