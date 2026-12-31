@@ -313,3 +313,26 @@ def test_calibrator_keeps_the_order_of_scores():
 
     assert p[0] < p[1] <= p[2]
     np.testing.assert_allclose(p[1:], 0.9, atol=1e-3)
+
+
+def test_calibrator_accepts_scores_that_are_almost_equal():
+    # IsotonicRegression merges the last two scores, which differ by about 1e-16.
+    y = np.repeat([0, 1], 50)
+    scores = np.repeat([0.2, 1 - 2**-52, 1 - 2**-53], [50, 25, 25])
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict(scores)
+
+    np.testing.assert_allclose(p[:50], 0.5 / 51)
+    np.testing.assert_allclose(p[50:], 50.5 / 51)
+
+
+def test_calibrator_counts_all_rows_of_a_block_with_float32_scores():
+    # Three blocks: 6 control rows, 8 rows with 1 treated, 6 treated rows.
+    y = np.repeat([0, 1, 0, 1], [6, 1, 7, 6])
+    scores = np.linspace(0.1, 0.9, 20, dtype=np.float32)
+
+    p = _fit_calibrator(scores, y, (1e-3, 1 - 1e-3)).predict(scores)
+
+    np.testing.assert_allclose(p[:6], 0.35 / 7)
+    np.testing.assert_allclose(p[6:14], 1.35 / 9)
+    np.testing.assert_allclose(p[14:], 6.35 / 7)

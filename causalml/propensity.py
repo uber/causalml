@@ -47,8 +47,12 @@ def _fit_calibrator(scores, y, clip_bounds):
     a block with few rows is easily 0 or 1. To avoid this, each block counts one more
     row, with the treated share of all rows.
     """
+    # With float32 scores, the shares within a block can differ in the last digit.
+    scores = np.asarray(scores, dtype=float)
     y = np.asarray(y, dtype=float)
-    share = IsotonicRegression().fit(scores, y).predict(scores)
+    # fit() merges scores that are almost equal, so the lowest or highest score can be
+    # just outside the fitted range. Without "clip", its share would be NaN.
+    share = IsotonicRegression(out_of_bounds="clip").fit(scores, y).predict(scores)
     _, block, n_rows = np.unique(share, return_inverse=True, return_counts=True)
     n_rows = n_rows[block]
     share = (n_rows * share + y.mean()) / (n_rows + 1)
