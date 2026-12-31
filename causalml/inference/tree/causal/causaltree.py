@@ -107,7 +107,7 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
                 The maximum depth of the tree. If None, then nodes are expanded until
                 all leaves are pure or until all leaves contain less than
                 min_samples_split samples.
-            min_samples_split: (int or float, default=2)
+            min_samples_split: (int or float, default=60)
                 The minimum number of samples required to split an internal node:
                 - If int, then consider `min_samples_split` as the minimum number.
                 - If float, then `min_samples_split` is a fraction and

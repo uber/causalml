@@ -222,14 +222,14 @@ class CausalRandomForestRegressor(SerializableLearner, ForestRegressor):
                     The confidence level alpha of the ATE estimate and ITE bootstrap estimates
             max_depth: (int, default=None)
                     The maximum depth of the tree.
-            min_samples_split: (int or float, default=2)
+            min_samples_split: (int or float, default=60)
                 The minimum number of samples required to split an internal node:
             min_samples_leaf: (int or float), default=100
                 The minimum number of samples required to be at a leaf node.
             min_weight_fraction_leaf: (float, default=0.0)
                 The minimum weighted fraction of the sum total of weights (of all
                 the input samples) required to be at a leaf node.
-            max_features: (int, float or {"auto", "sqrt", "log2"}, default=None)
+            max_features: (int, float or {"auto", "sqrt", "log2"}, default=1.0)
                 The number of features to consider when looking for the best split
             max_leaf_nodes: (int, default=None)
                 Grow a tree with ``max_leaf_nodes`` in best-first fashion.
