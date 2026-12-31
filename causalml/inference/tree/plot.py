@@ -29,8 +29,8 @@ def uplift_tree_string(decisionTree, x_names):
     decisionTree : object
         object of DecisionTree class
 
-    x_names : list
-        List of feature names
+    x_names : list, numpy.ndarray or pandas.Index
+        Feature names
 
     Returns
     -------
@@ -39,7 +39,7 @@ def uplift_tree_string(decisionTree, x_names):
 
     # Column Heading
     dcHeadings = {}
-    for i, szY in enumerate(x_names + ["treatment_group_key"]):
+    for i, szY in enumerate([*x_names, "treatment_group_key"]):
         szCol = "Column %d" % i
         dcHeadings[szCol] = str(szY)
 
@@ -77,8 +77,8 @@ def uplift_tree_plot(decisionTree, x_names):
     decisionTree : object
         object of DecisionTree class
 
-    x_names : list
-        List of feature names
+    x_names : list, numpy.ndarray or pandas.Index
+        Feature names
 
     Returns
     -------
@@ -87,7 +87,7 @@ def uplift_tree_plot(decisionTree, x_names):
 
     # Column Heading
     dcHeadings = {}
-    for i, szY in enumerate(x_names + ["treatment_group_key"]):
+    for i, szY in enumerate([*x_names, "treatment_group_key"]):
         szCol = "Column %d" % i
         dcHeadings[szCol] = str(szY)
 
@@ -337,7 +337,7 @@ class _MPLCTreeExporter(_MPLTreeExporter):
         filled: bool,
         impurity: bool,
         groups_count: bool,
-        treatment_groups: tuple,
+        treatment_groups: Union[tuple, None],
         node_ids: bool,
         proportion: bool,
         rounded: bool,
@@ -370,8 +370,8 @@ class _MPLCTreeExporter(_MPLTreeExporter):
                     When set to ``True``, show the impurity at each node.
              groups_count: bool, default=True
                 Add the number of treatment and control groups
-            treatment_groups: tuple, default=(0, 1)
-                    Treatment and control groups labels
+            treatment_groups: tuple, default=None
+                    Labels of the groups to count. If None, all groups, control first.
             pvalue: bool, default=False
                 When set to ``True``, show the treatment effect p-value at each node.
             node_ids: bool, default=False
@@ -403,6 +403,12 @@ class _MPLCTreeExporter(_MPLTreeExporter):
         )
         self.causal_tree = causal_tree
         self.groups_count = groups_count
+        if treatment_groups is None:
+            # Every node counts the same groups.
+            treatment_groups = sorted(
+                causal_tree._groups_cnt.get(0, {}),
+                key=lambda group: group != causal_tree.control_name,
+            )
         self.treatment_groups = treatment_groups
         self.pvalue = pvalue
 
@@ -600,7 +606,7 @@ def plot_causal_tree(
     filled: bool = False,
     impurity: bool = True,
     groups_count: bool = True,
-    treatment_groups: tuple = (0, 1),
+    treatment_groups: tuple = None,
     node_ids: bool = False,
     proportion: bool = False,
     rounded: bool = False,
@@ -635,8 +641,8 @@ def plot_causal_tree(
         groups_count: bool, default=True
                 Add the number of treatment and control groups
                 Requires the tree to be fitted with ``groups_cnt=True``.
-        treatment_groups: tuple, default=(0, 1)
-                Treatment and control groups labels
+        treatment_groups: tuple, default=None
+                Labels of the groups to count. If None, all groups, control first.
         pvalue: bool, default=False
                 When set to ``True``, show the treatment effect p-value at each node.
                 Requires the tree to be fitted with ``node_pvalues=True``.
