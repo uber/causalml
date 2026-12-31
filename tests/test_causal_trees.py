@@ -1687,6 +1687,15 @@ def test_causal_tree_fold_trees_inherit_the_parent_objective():
     assert fold._train_to_est_ratio_override == parent._train_to_est_ratio == 1.0
 
 
+def test_causal_tree_rejects_missing_treatment():
+    X, treatment, y = _make_heterogeneous_effect_data()
+    treatment = treatment.astype(float)
+    treatment[0] = np.nan
+
+    with pytest.raises(ValueError, match="missing values"):
+        CausalTreeRegressor(control_name=0).fit(X=X, treatment=treatment, y=y)
+
+
 @pytest.mark.parametrize("bad", [0.0, 1.0, 1.5, -0.5, "abc", np.nan])
 def test_causal_tree_fit_rejects_invalid_estimation_sample_size(bad):
     """`fit` names the offending parameter instead of `train_test_split`'s.

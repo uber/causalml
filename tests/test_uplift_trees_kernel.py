@@ -1839,6 +1839,19 @@ def test_uplift_tree_prune_fraction_survives_clone():
     assert cloned.get_params()["prune_rule"] == "bestUplift"
 
 
+@pytest.mark.parametrize("missing", [np.nan, None])
+@pytest.mark.parametrize(
+    "model_class", [UpliftTreeClassifier, UpliftRandomForestClassifier]
+)
+def test_uplift_models_reject_missing_treatment(model_class, missing):
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    treatment = (treatment != CONTROL_NAME).astype(int).astype(object)
+    treatment[0] = missing
+
+    with pytest.raises(ValueError, match="missing values"):
+        model_class(control_name=0).fit(X, treatment=treatment, y=y)
+
+
 @pytest.mark.parametrize("bad", [0.0, 1.0, 1.5, -0.5, "abc", np.nan])
 def test_uplift_tree_fit_rejects_invalid_prune_fraction(bad):
     """`fit` names the offending parameter instead of `train_test_split`'s.

@@ -26,6 +26,7 @@ from scipy.sparse import issparse
 from sklearn.ensemble._forest import ForestRegressor, MAX_INT
 from sklearn.utils import check_array, check_consistent_length, check_random_state
 
+from causalml.inference.meta.utils import check_treatment_vector
 from causalml.inference.serialization import SerializableLearner
 
 from .uplifttree import _KernelUpliftTreeClassifier
@@ -214,6 +215,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
             # The bootstrap picks rows by position, not by index label.
             sample_weight = np.asarray(sample_weight)
         check_consistent_length(X, treatment, y, sample_weight)
+        check_treatment_vector(treatment, self.control_name)
         self.n_features_in_ = X.shape[1]
 
         # Forest-wide class ordering; control is reserved for column 0.
