@@ -23,6 +23,7 @@ from sklearn.model_selection import train_test_split
 from causalml.inference.jax.utils import (
     dragonnet_loss_binarycross,
     make_tarreg_loss,
+    validate_binary,
 )
 from causalml.inference.meta.utils import convert_pd_to_np
 from causalml.inference._arg_order import shim_arg_order
@@ -372,8 +373,12 @@ class DragonNet:
             treatment: Binary treatment vector of shape (n,).
             y: Outcome vector of shape (n,).
             p: Ignored (kept for API compatibility with meta-learners).
+
+        Raises:
+            ValueError: If treatment has values other than 0 and 1.
         """
         X, treatment, y = convert_pd_to_np(X, treatment, y)
+        validate_binary(treatment, "treatment")
         targets = np.hstack((y.reshape(-1, 1), treatment.reshape(-1, 1))).astype(
             np.float32
         )

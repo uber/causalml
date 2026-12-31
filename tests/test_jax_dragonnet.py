@@ -33,6 +33,17 @@ def test_dragonnet_jax_fit_predict():
 
 
 @pytest.mark.jax
+@pytest.mark.parametrize("values", [(1, 2), (-1, 1), (0, np.nan)])
+def test_dragonnet_jax_rejects_other_treatment_values(values):
+    """The losses need a treatment that is coded 0 and 1."""
+    y, X, w, _, _, _ = simulate_nuisance_and_easy_treatment(n=100)
+    dragon = DragonNet(neurons_per_layer=10, verbose=False, adam_epochs=1, epochs=1)
+
+    with pytest.raises(ValueError, match="treatment must contain only 0 or 1"):
+        dragon.fit(X=X, treatment=np.where(w == 1, values[1], values[0]), y=y)
+
+
+@pytest.mark.jax
 def test_dragonnet_jax_predict_propensity():
     """Propensity scores should be in (0, 1)."""
     y, X, w, tau, b, e = simulate_nuisance_and_easy_treatment(n=500)
