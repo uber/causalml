@@ -176,8 +176,8 @@ class PolicyLearner:
             self: returns an instance of self.
 
         Raises:
-            ValueError: If input shapes or clip_bounds are invalid or all doubly
-                robust scores are zero.
+            ValueError: If input shapes or clip_bounds are invalid, treatment values
+                are missing or nonbinary, or all doubly robust scores are zero.
         """
         clip_bounds = _validate_clip_bounds(self.clip_bounds)
 
@@ -185,6 +185,8 @@ class PolicyLearner:
         X = _as_feature_matrix(X)
         # A column and a vector would broadcast to an (n, n) DR score matrix.
         treatment = column_or_1d(treatment)
+        if pd.isna(treatment).any() or not np.isin(treatment, [0, 1]).all():
+            raise ValueError("treatment must contain only 0 or 1.")
         y = column_or_1d(y)
         if p is not None:
             p = np.asarray(p, dtype=float)
