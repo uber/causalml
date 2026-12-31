@@ -860,3 +860,14 @@ Let
    \tilde{Q}_1 &= \frac{1}{1+\exp\left(-Q-h_1 \frac{1}{\hat{e}(X)}\right)}.
 
 The ATE estimate is the sample average of the differences of :math:`\tilde{Q}_1` and :math:`\tilde{Q}_0` after rescale to the original range.
+
+**Several treatment groups**
+
+Each treatment group :math:`k` is compared with the control group :math:`0`, but its effect is averaged over all rows, including those of the other groups. The effects of all groups therefore belong to the same population and can be compared. Steps 1 and 3 only use the outcomes of group :math:`k` and of the control group.
+
+The probabilities among all groups, :math:`P(W = k \mid X)` and :math:`P(W = 0 \mid X)`, take the place of :math:`\hat{e}(X)` and :math:`1-\hat{e}(X)`. They follow from the :ref:`scores relative to control <methodology:Propensity scores with multiple treatments>` :math:`e_k(X)` of all groups:
+
+.. math::
+   P(W = 0 \mid X) = \frac{1}{1 + \sum_j \frac{e_j(X)}{1 - e_j(X)}}, \qquad P(W = k \mid X) = \frac{e_k(X)}{1 - e_k(X)} P(W = 0 \mid X)
+
+They are clipped to at least 0.001, because :math:`P(W = 0 \mid X)` gets smaller with each group and its inverse is used as a weight.
