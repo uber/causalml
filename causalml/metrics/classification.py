@@ -19,8 +19,9 @@ def logloss(y, p):
 
     p = np.clip(p, EPS, 1 - EPS)
     # A treatment subgroup can contain only successes or only failures.
-    binary_predictions = p.ndim == 1 or (p.ndim == 2 and p.shape[1] == 2)
-    if binary_predictions and np.ndim(y) == 1 and np.isin(y, [0, 1]).all():
+    binary_predictions = p.ndim == 1 or (p.ndim == 2 and p.shape[1] in (1, 2))
+    single_target = np.ndim(y) == 1 or np.shape(y)[1:] == (1,)
+    if binary_predictions and single_target and np.isin(y, [0, 1]).all():
         return log_loss(y, p, labels=[0, 1])
     return log_loss(y, p)
 

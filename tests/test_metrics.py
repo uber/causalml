@@ -43,6 +43,16 @@ def test_logloss_single_binary_class(label):
     assert logloss(y, np.column_stack((1 - p, p))) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("label", [0, 1])
+def test_logloss_single_binary_class_accepts_single_columns(label):
+    y = np.full(2, label)
+    p = np.array([0.2, 0.6])
+    expected = logloss(y, p)
+    assert logloss(y[:, None], p) == pytest.approx(expected)
+    assert logloss(y, p[:, None]) == pytest.approx(expected)
+    assert logloss(y[:, None], np.column_stack((1 - p, p))) == pytest.approx(expected)
+
+
 def test_logloss_does_not_force_binary_labels_for_multiclass_predictions():
     y = np.array([0, 1])
     p = np.array([[0.7, 0.2, 0.1], [0.1, 0.7, 0.2]])
