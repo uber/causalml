@@ -387,6 +387,55 @@ def test_get_std_diffs_accepts_nullable_covariates(dtype, weighted, x_diff):
     pd.testing.assert_frame_equal(get_std_diffs(nullable, w, **kwargs), expected)
 
 
+@pytest.mark.parametrize("labels", [[30, 10, 60, 20, 50, 40], list("cafbed")])
+def test_get_std_diffs_matches_weight_series_by_label(labels):
+    """A weight Series in another order gave each row the weight of another row."""
+    from causalml.metrics.visualize import get_std_diffs
+
+    X = pd.DataFrame(
+        {"continuous": [2, 8, 3, 6, 9, 1], "binary": [1, 1, 0, 0, 1, 0]}, index=labels
+    )
+    w = np.array([1, 0, 1, 0, 1, 0])
+    weights = np.array([1.0, 4.0, 2.0, 6.0, 3.0, 5.0])
+
+    means, variances = [], []
+    for arm in (1, 0):
+        values = X.to_numpy()[w == arm]
+        arm_weights = weights[w == arm]
+        mean = np.average(values, axis=0, weights=arm_weights)
+        variance = np.average((values[:, 0] - mean[0]) ** 2, weights=arm_weights)
+        variance /= 1 - np.sum((arm_weights / arm_weights.sum()) ** 2)
+        means.append(mean)
+        variances.append([variance, mean[1] * (1 - mean[1])])
+    expected = (means[0] - means[1]) / np.sqrt(np.mean(variances, axis=0))
+
+    W = pd.Series(w, index=X.index)
+    weight = pd.Series(weights, index=X.index)
+    for series in (weight, weight.sort_index()):
+        result = get_std_diffs(X, W, series, weighted=True)
+        np.testing.assert_allclose(result[0], expected)
+
+    # Arrays and repeated labels work as before.
+    for args in ((w, weights), (W, weights), (w, weight)):
+        result = get_std_diffs(X, *args, weighted=True)
+        np.testing.assert_allclose(result[0], expected)
+    repeated = [1, 2, 1, 2, 1, 2]
+    result = get_std_diffs(
+        *(part.set_axis(repeated) for part in (X, W, weight)), weighted=True
+    )
+    np.testing.assert_allclose(result[0], expected)
+
+    # So does an index with a missing label: the weights keep their order.
+    missing = pd.Index([None, *range(5)], dtype="Int64")
+    X, W, weight = (part.set_axis(missing) for part in (X, W, weight))
+    result = get_std_diffs(X, W, weight[::-1], weighted=True)
+    by_position = np.empty(6)
+    for arm in (0, 1):
+        by_position[w == arm] = weights[w == arm][::-1]
+    reference = get_std_diffs(X, w, by_position, weighted=True)
+    np.testing.assert_allclose(result[0], reference[0])
+
+
 @pytest.mark.parametrize("plot_fn", [plot_tmlegain, plot_tmleqini])
 def test_plot_tmle_default_p_col(plot_fn, generate_regression_data, monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
