@@ -463,6 +463,37 @@ def test_match_optimizer_raises_clear_error_when_all_trials_are_empty():
         optimizer.search_best_match(df)
 
 
+@pytest.mark.parametrize("ps_col", ["pihat", "ps"])
+@pytest.mark.parametrize(
+    "covariates, smd_cols", [(None, 1), (["x"], 0), (["x", "ps_col"], 1)]
+)
+def test_match_optimizer_defaults_follow_ps_col(ps_col, covariates, smd_cols):
+    rng = np.random.RandomState(RANDOM_SEED)
+    x = rng.normal(size=400)
+    pihat = 1 / (1 + np.exp(-x))
+    df = pd.DataFrame({"is_treatment": rng.binomial(1, pihat), ps_col: pihat, "x": x})
+    if covariates is not None:
+        covariates = [ps_col if col == "ps_col" else col for col in covariates]
+    kwargs = {
+        "ps_col": ps_col,
+        "max_iter_per_param": 2,
+        "min_users_per_group": 10,
+        "verbose": False,
+    }
+
+    matched = MatchOptimizer(
+        matching_covariates=covariates, **kwargs
+    ).search_best_match(df)
+
+    expected = MatchOptimizer(
+        matching_covariates=covariates or [ps_col],
+        smd_cols=[ps_col] * smd_cols,
+        dev_cols_transformations={ps_col: np.mean},
+        **kwargs,
+    ).search_best_match(df)
+    pd.testing.assert_frame_equal(matched, expected)
+
+
 def test_match_optimizer_searches_score_cols_after_empty_last_pihat_trial(monkeypatch):
     # The additional treated rows reduce pihat's standard deviation enough
     # that the original pairs fall outside the standardized caliper.
