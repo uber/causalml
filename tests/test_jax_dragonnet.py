@@ -51,6 +51,21 @@ def test_dragonnet_jax_predict_propensity():
 
 
 @pytest.mark.jax
+@pytest.mark.parametrize("problem", ["large y", "missing y"])
+def test_dragonnet_jax_raises_if_training_diverges(problem):
+    """fit() should not return a model that predicts NaN."""
+    y, X, w, _, _, _ = simulate_nuisance_and_easy_treatment(n=500)
+    if problem == "large y":
+        y = 1000 * y
+    else:
+        y[:100] = np.nan
+    dragon = DragonNet(neurons_per_layer=50, verbose=False)
+
+    with pytest.raises(FloatingPointError, match="training diverged"):
+        dragon.fit(X=X, treatment=w, y=y)
+
+
+@pytest.mark.jax
 def test_dragonnet_jax_save_load(tmp_path):
     """Loaded model should reproduce the same predict_tau output."""
     y, X, w, tau, b, e = simulate_nuisance_and_easy_treatment(n=500)
