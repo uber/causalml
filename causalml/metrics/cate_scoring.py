@@ -642,6 +642,7 @@ def rlearner_score(
                     outcome_col, treatment_col
                 )
             )
+        _validate_binary_treatment(df[treatment_col].to_numpy())
         y_residual, w_residual = compute_r_residuals(
             X=X,
             treatment=df[treatment_col],
