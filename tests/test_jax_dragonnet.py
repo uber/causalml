@@ -44,6 +44,25 @@ def test_dragonnet_jax_rejects_other_treatment_values(values):
 
 
 @pytest.mark.jax
+def test_dragonnet_jax_fit_predict_return_components():
+    """return_components=True returns all outputs, as in the TensorFlow DragonNet."""
+    y, X, w, _, _, _ = simulate_nuisance_and_easy_treatment(n=100)
+    dragon = DragonNet(neurons_per_layer=8, verbose=False, adam_epochs=1, epochs=1)
+
+    # (outcome do(t=0), outcome do(t=1), propensity, epsilon)
+    preds = dragon.fit_predict(X=X, treatment=w, y=y, return_components=True)
+    assert preds.shape == (100, 4)
+    np.testing.assert_array_equal(preds, dragon.predict(X))
+    np.testing.assert_array_equal(preds[:, [1]] - preds[:, [0]], dragon.predict_tau(X))
+    np.testing.assert_array_equal(preds[:, 2], dragon.predict_propensity(X))
+
+    # The default is still the treatment effect.
+    ite = dragon.fit_predict(X=X, treatment=w, y=y)
+    assert ite.shape == (100, 1)
+    np.testing.assert_array_equal(ite, dragon.predict_tau(X))
+
+
+@pytest.mark.jax
 def test_dragonnet_jax_predict_propensity():
     """Propensity scores should be in (0, 1)."""
     y, X, w, tau, b, e = simulate_nuisance_and_easy_treatment(n=500)
