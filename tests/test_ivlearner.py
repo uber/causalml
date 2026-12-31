@@ -164,6 +164,112 @@ def _driv_learner(learner=LinearRegression(), **kwargs):
     )
 
 
+@pytest.mark.parametrize("kind", ["supplied", "estimated", "two treatments"])
+def test_drivlearner_pretrain_reordered_rows(kind):
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    rng = np.random.default_rng(RANDOM_SEED)
+    pZ = np.where(X[:, 0] < 0.5, 0.4123, 0.6123)
+    order = rng.permutation(len(y))
+    learner = _driv_learner(DecisionTreeRegressor(random_state=0))
+
+    if kind == "estimated":
+        X = pd.DataFrame(X)
+        assignment, treatment, y = map(pd.Series, (assignment, treatment, y))
+        p = pZ = None
+    elif kind == "two treatments":
+        treatment[(treatment == 1) & (X[:, 0] < 0.5)] = 2
+        p = tuple({1: scores / 2, 2: scores / 2} for scores in p)
+    learner.fit(
+        X, assignment=assignment, treatment=treatment, y=y, p=p, pZ=pZ, seed=RANDOM_SEED
+    )
+    if kind == "estimated":
+        p = (learner.propensity_0, learner.propensity_1)
+        pZ = learner.propensity_assign
+
+    def estimate(indices):
+        def take(values):
+            return values.iloc[indices] if hasattr(values, "iloc") else values[indices]
+
+        scores = tuple(
+            (
+                {g: take(v) for g, v in reversed(list(side.items()))}
+                if isinstance(side, dict)
+                else take(side)
+            )
+            for side in p
+        )
+        return learner.estimate_ate(
+            take(X),
+            assignment=take(assignment),
+            treatment=take(treatment),
+            y=take(y),
+            p=scores,
+            pZ=take(pZ),
+            pretrain=True,
+        )
+
+    np.testing.assert_allclose(estimate(order), estimate(np.arange(len(y))))
+
+
+def test_drivlearner_pretrain_reordered_duplicates_after_bootstrap():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    pZ = np.full(len(y), 0.5)
+    # Each pair has the same X, treatment and y and differs in an IV input.
+    X[1::2], treatment[1::2], y[1::2] = X[::2], treatment[::2], y[::2]
+    assignment[1::2] = assignment[::2]
+    p[1][1::2] = p[1][::2]
+    assignment[1::8] = 1 - assignment[::8]
+    pZ[::8] = np.where(assignment[::8] == 1, 0.4, 0.6)
+    pZ[3::8] = 0.6
+    p[0][5::8] = 0.04
+    p[1][7::8] *= 0.8
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p, pZ=pZ)
+    learner = _driv_learner(DecisionTreeRegressor(random_state=0))
+    learner.fit(**data, seed=RANDOM_SEED)
+    expected = learner.estimate_ate(**data, pretrain=True)
+    learner.estimate_ate(
+        **data, pretrain=True, bootstrap_ci=True, n_bootstraps=2, seed=RANDOM_SEED
+    )
+    order = np.arange(len(y)).reshape(-1, 2)[:, ::-1].ravel()
+    actual = learner.estimate_ate(
+        X[order],
+        assignment=assignment[order],
+        treatment=treatment[order],
+        y=y[order],
+        p=tuple(scores[order] for scores in p),
+        pZ=pZ[order],
+        pretrain=True,
+    )
+    np.testing.assert_allclose(actual, expected)
+
+    # Other propensity scores do not change the folds in the order of fit().
+    data["pZ"] = 1 - pZ
+    folds = learner._out_of_fold_outcomes(X)
+    scores = learner._validate_p(p)
+    expected, _ = learner._late(assignment, treatment, y, scores, 1 - pZ, *folds)
+    actual, _, _ = learner.estimate_ate(**data, pretrain=True)
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_drivlearner_pretrain_new_rows_use_fold_averages():
+    X, assignment, treatment, y, p = _driv_data(n=600)
+    pZ = np.full(len(y), 0.5)
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p, pZ=pZ)
+    learner = _driv_learner(DecisionTreeRegressor(random_state=0))
+    learner.fit(**data, seed=RANDOM_SEED)
+    learner._out_of_fold_outcomes = Mock(side_effect=AssertionError("new rows"))
+    learner.estimate_ate(**{**data, "X": X + 0.01}, pretrain=True)
+    learner.estimate_ate(
+        X[:-1],
+        assignment=assignment[:-1],
+        treatment=treatment[:-1],
+        y=y[:-1],
+        p=tuple(scores[:-1] for scores in p),
+        pZ=pZ[:-1],
+        pretrain=True,
+    )
+
+
 def _heterogeneous_iv_data(reverse_on_left, n=6000):
     rng = np.random.default_rng(RANDOM_SEED)
     X = rng.choice([-1.0, 1.0], size=(n, 1))
@@ -653,12 +759,18 @@ def test_drivlearner_bootstrap_ate_interval_per_treatment():
     assert ub[0] < lb[1]
 
 
-def test_drivlearner_pretrain_interval_unchanged_by_bootstrap():
+@pytest.mark.parametrize("legacy", [False, True])
+def test_drivlearner_pretrain_interval_unchanged_by_bootstrap(legacy, tmp_path):
     X, assignment, treatment, y, p = _confounded_iv_data(RANDOM_SEED, n=600)
     data = dict(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
     data["pZ"] = np.full(len(y), 0.5)
     learner = _driv_learner(DecisionTreeRegressor(random_state=0))
     before = learner.estimate_ate(**data)
+    if legacy:
+        del learner._fit_folds
+        path = tmp_path / "learner.causalml"
+        learner.save(path)
+        learner = BaseDRIVLearner.load(path)
     learner.estimate_ate(
         **data,
         pretrain=True,
