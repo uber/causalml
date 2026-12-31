@@ -102,8 +102,8 @@ def policy_risk(y, treatment, tau_hat, control_name=0):
         float, one minus the value of the policy
 
     Raises:
-        ValueError: if input lengths differ, an estimated effect is missing, or a
-            recommended arm has no matching observations
+        ValueError: if input lengths differ, an assignment or effect is missing,
+            or a recommended arm has no matching observations
     """
     y, treatment, tau_hat = (
         np.asarray(y).ravel(),
@@ -112,6 +112,8 @@ def policy_risk(y, treatment, tau_hat, control_name=0):
     )
     if not (len(y) == len(treatment) == len(tau_hat)):
         raise ValueError("y, treatment and tau_hat must have the same length")
+    if pd.isna(treatment).any():
+        raise ValueError("treatment has missing assignments")
     # NaN > 0 is False, so a missing effect would count as "do not treat".
     if pd.isna(tau_hat).any():
         raise ValueError(
