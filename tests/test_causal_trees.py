@@ -16,10 +16,7 @@ from sklearn.model_selection import train_test_split
 
 from causalml.dataset import synthetic_data
 from causalml.inference.tree import CausalTreeRegressor, CausalRandomForestRegressor
-from causalml.inference.tree.causal.causalforest import (
-    _draw_bootstrap_indices,
-    _forestci_sklearn19_compat,
-)
+from causalml.inference.tree.causal.causalforest import _draw_bootstrap_indices
 from causalml.metrics import ape
 from causalml.metrics import qini_score
 from .const import RANDOM_SEED, ERROR_THRESHOLD, N_SAMPLE
@@ -2265,6 +2262,11 @@ def test_causal_forest_sparse_fit_matches_dense(sparse_fit_data):
     ]
 
 
+def _bootstrap_counts(n_samples, seed, size):
+    draws = np.random.RandomState(seed).randint(n_samples, size=size)
+    return np.bincount(draws, minlength=n_samples)
+
+
 @pytest.mark.parametrize(
     "n_treatments, forest_params",
     [
@@ -2288,9 +2290,13 @@ def test_causal_forest_oob_score(n_treatments, forest_params):
 
     forest = CausalRandomForestRegressor(oob_score=True, **params).fit(**fit_args)
 
-    # forestci counts how often each tree drew each row
-    with _forestci_sklearn19_compat():
-        out_of_bag = fci.calc_inbag(len(X), forest) == 0
+    size = round(len(X) * forest_params.get("max_samples", 1))
+    out_of_bag = (
+        np.column_stack(
+            [_bootstrap_counts(len(X), tree.random_state, size) for tree in forest]
+        )
+        == 0
+    )
     tree_predictions = np.stack(
         [tree.predict(X, with_outcomes=True) for tree in forest.estimators_], axis=1
     )
@@ -2318,8 +2324,12 @@ def test_causal_forest_oob_score_leaves_out_rows_drawn_by_every_tree():
     with pytest.warns(UserWarning, match="no out-of-bag prediction"):
         forest.fit(X=X, treatment=treatment, y=y)
 
-    with _forestci_sklearn19_compat():
-        out_of_bag = fci.calc_inbag(len(X), forest) == 0
+    out_of_bag = (
+        np.column_stack(
+            [_bootstrap_counts(len(X), tree.random_state, len(X)) for tree in forest]
+        )
+        == 0
+    )
     always_drawn = ~out_of_bag.any(axis=1)
     assert 0 < always_drawn.sum() < len(X)
     np.testing.assert_array_equal(np.isnan(forest.oob_prediction_), always_drawn)
@@ -2404,6 +2414,56 @@ def test_causal_forest_oob_score_skips_trees_grown_without_bootstrap():
     expected = forest.estimators_[-1].predict(X)
     expected[drawn] = np.nan
     np.testing.assert_allclose(forest.oob_prediction_, expected)
+
+
+def test_causal_forest_calculate_error_with_warm_start():
+    X, treatment, y = _make_heterogeneous_effect_data(n=300)
+    forest = CausalRandomForestRegressor(
+        n_estimators=6, warm_start=True, max_samples=200, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    forest.set_params(n_estimators=12, max_samples=100).fit(
+        X=X, treatment=treatment, y=y
+    )
+    inbag = np.column_stack(
+        [
+            _bootstrap_counts(len(X), tree.random_state, size)
+            for tree, size in zip(forest, [200] * 6 + [100] * 6)
+        ]
+    ).astype(float)
+    expected = fci.random_forest_error(
+        forest, X.shape, X[:30], inbag=inbag, calibrate=False
+    )
+    np.testing.assert_allclose(
+        forest.calculate_error(X, X[:30], calibrate=False), expected
+    )
+
+
+@pytest.mark.parametrize("n_estimators", [3, 12])
+def test_causal_forest_calculate_error_requires_current_n_estimators(n_estimators):
+    X, treatment, y = _make_heterogeneous_effect_data(n=300)
+    forest = CausalRandomForestRegressor(
+        n_estimators=6, warm_start=True, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+    inbag = np.column_stack(
+        [_bootstrap_counts(len(X), tree.random_state, len(X)) for tree in forest]
+    ).astype(float)
+    forest.set_params(n_estimators=n_estimators)
+
+    for counts in (None, inbag):
+        with pytest.raises(
+            ValueError, match="must be fitted with its current n_estimators"
+        ):
+            forest.calculate_error(X, X[:30], inbag=counts, calibrate=False)
+
+
+def test_causal_forest_calculate_error_requires_inbag_without_bootstrap():
+    X, treatment, y = _make_heterogeneous_effect_data(n=300)
+    forest = CausalRandomForestRegressor(
+        n_estimators=6, bootstrap=False, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+
+    with pytest.raises(ValueError, match="bootstrap=False"):
+        forest.calculate_error(X, X[:30])
 
 
 def test_causal_forest_apply_and_decision_path():
