@@ -315,6 +315,24 @@ def test_scatter_plot_summary_labels_every_learner(synthetic_summary):
     assert labels == list(synthetic_summary.index)
 
 
+def test_scatter_plot_summary_preserves_numpy_random_state(synthetic_summary):
+    # The label offsets came from the global generator, so plotting changed the
+    # caller's next draws and the labels moved between calls.
+    summary = pd.concat([synthetic_summary] * 6)
+    original_state = np.random.get_state()
+    positions = []
+    try:
+        for seed in range(2):
+            np.random.seed(seed)
+            state = np.random.get_state()
+            scatter_plot_summary(summary, k=1)
+            np.testing.assert_equal(np.random.get_state(), state)
+            positions.append([text.get_position() for text in plt.gca().texts])
+    finally:
+        np.random.set_state(original_state)
+    assert positions[0] == positions[1]
+
+
 def test_bar_plot_summary_holdout_matches_learners_by_label():
     # Validation values were paired with the training learners by position.
     metrics = ["Abs % Error of ATE", "MSE", "KL Divergence"]
