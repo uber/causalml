@@ -177,11 +177,12 @@ def scatter_plot_summary(synthetic_summary, k, drop_learners=[], drop_cols=[]):
     ylim = ax.get_ylim()
     xlim = ax.get_xlim()
 
+    rng = np.random.RandomState(RANDOM_SEED)
     for i, txt in enumerate(plot_data.index):
         ax.annotate(
             txt,
             (
-                xs.iloc[i] - np.random.binomial(1, 0.5) * xlim[1] * 0.04,
+                xs.iloc[i] - rng.binomial(1, 0.5) * xlim[1] * 0.04,
                 ys.iloc[i] - ylim[1] * 0.03,
             ),
         )
