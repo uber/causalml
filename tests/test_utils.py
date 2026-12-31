@@ -11,6 +11,7 @@ from causalml.inference.tree.utils import (
     cat_group,
     cat_transform,
     cv_fold_index,
+    kpi_transform,
     timeit,
 )
 
@@ -89,6 +90,49 @@ def test_cat_continuous_high_granularity_uses_its_percentiles():
     # value above p45, labeled "> p90")
     assert res[99] == "> p99 (%s)" % np.percentile(x, 99)
     assert res.count(res[99]) == 1
+
+
+@pytest.mark.parametrize("granularity", ["Low", "Medium", "High"])
+@pytest.mark.parametrize(
+    "x",
+    [
+        [1.0, np.nan, 4.0, 9.0],
+        pd.Series([1, None, 4, pd.NA, 9], index=[8, 3, 8, 2, 6], dtype=object),
+        pd.Series([1, pd.NA, 4, 9], dtype="Int64"),
+    ],
+    ids=["list", "object", "nullable"],
+)
+def test_cat_continuous_excludes_missing_values(x, granularity):
+    missing = np.asarray(pd.isna(x))
+    present = x[~missing] if isinstance(x, pd.Series) else [1.0, 4.0, 9.0]
+
+    result = cat_continuous(x, granularity)
+
+    assert isinstance(result, list)
+    bins = np.asarray(result, dtype=object)
+    assert all(np.isnan(value) for value in bins[missing])
+    assert bins[~missing].tolist() == cat_continuous(present, granularity)
+
+
+@pytest.mark.parametrize("granularity", ["Low", "Medium", "High"])
+@pytest.mark.parametrize("x", [[], [np.nan, np.nan]], ids=["empty", "all-missing"])
+@pytest.mark.filterwarnings("error")
+def test_cat_continuous_without_present_values(x, granularity):
+    result = cat_continuous(x, granularity)
+
+    assert isinstance(result, list)
+    assert len(result) == len(x)
+    assert all(np.isnan(value) for value in result)
+
+
+def test_kpi_transform_preserves_missing_continuous_values():
+    df = pd.DataFrame({"a": [1, np.nan, 4, 9], "b": [9, 4, 2, 1]}, index=[8, 3, 2, 6])
+
+    result = kpi_transform(df, ["a", "b"], ["a_bin", "b_bin"])
+
+    assert result["a_bin"].isna().equals(df["a"].isna())
+    assert result["a_bin"].dropna().tolist() == cat_continuous(df["a"].dropna(), "Low")
+    assert result["b_bin"].tolist() == cat_continuous(df["b"], "Low")
 
 
 def test_cv_fold_index_does_not_touch_global_random_state():

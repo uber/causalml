@@ -153,7 +153,7 @@ def cat_continuous(x, granularity="Medium"):
     ----
 
     x : list
-        Feature values.
+        Feature values. Missing values are excluded from percentile calculations.
 
     granularity : string, optional, (default = 'Medium')
         Control the granularity of the bins, optional values are: 'High', 'Medium', 'Low'.
@@ -161,8 +161,19 @@ def cat_continuous(x, granularity="Medium"):
     Returns
     -------
     res : list
-        List of percentile bins for the feature value.
+        List of percentile bins, with np.nan for missing feature values.
     """
+    missing = np.asarray(pd.isna(x))
+    if missing.all():
+        return [np.nan] * len(x)
+    if missing.any():
+        if hasattr(x, "dtype"):
+            present = x[~missing]
+        else:
+            present = [value for value, is_missing in zip(x, missing) if not is_missing]
+        labels = iter(cat_continuous(present, granularity))
+        return [np.nan if is_missing else next(labels) for is_missing in missing]
+
     if granularity == "High":
         percentiles = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
         percentiles += [55, 60, 65, 70, 75, 80, 85, 90, 95, 99]
@@ -268,7 +279,8 @@ def kpi_transform(dfx, kpi_combo, kpi_combo_new):
     Returns
     -------
     dfx : DataFrame
-        Updated DataFrame containing the new features.
+        Updated DataFrame containing the new features. Missing continuous values
+        remain missing in the binned features.
     """
     for j in range(len(kpi_combo)):
         if type(dfx[kpi_combo[j]].values[0]) is str:
