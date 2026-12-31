@@ -457,3 +457,29 @@ def test_filter_order_3_scores_four_values_the_same_for_any_spacing(method):
     imp = _importance(df, ["level", "outlier"], method, order=3)
 
     assert imp.loc["outlier", "score"] == pytest.approx(imp.loc["level", "score"])
+
+
+@pytest.mark.parametrize("method", ["F", "LR"])
+def test_filter_preserves_treatment_indicator_column(method):
+    x = np.tile([-1, 1, -1, 1], 16)
+    w = np.tile([0, 0, 1, 1], 16)
+    y = (w * x > 0).astype(int)
+    y[::5] = 1 - y[::5]
+    data = pd.DataFrame({"x": x, "w": w, "y": y})
+
+    def score(frame, group):
+        return FilterSelect().get_importance(
+            frame,
+            ["x"],
+            "y",
+            method,
+            experiment_group_column=group,
+            control_group=0,
+            treatment_group=1,
+        )
+
+    renamed = data.rename(columns={"w": "treatment_indicator"})
+    expected = score(data, "w")
+    assert expected.score.iloc[0] > 0
+    pd.testing.assert_frame_equal(score(renamed, "treatment_indicator"), expected)
+    np.testing.assert_array_equal(renamed["treatment_indicator"], w)
