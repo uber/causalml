@@ -56,7 +56,8 @@ def mape(y, p):
     """
 
     y, p = _percentage_error_inputs(y, p)
-    filt = np.abs(y) > EPS
+    # A missing target has no known error, so keep it and let the NaN carry through.
+    filt = (np.abs(y) > EPS) | np.isnan(y)
     if not filt.any():
         raise ValueError(
             "MAPE is undefined when every target is zero or smaller than EPS "
