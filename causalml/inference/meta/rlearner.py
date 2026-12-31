@@ -20,6 +20,7 @@ except ValueError as exc:
     handle_xgboost_error(exc)
 
 from causalml.inference.meta.base import BaseLearner
+from causalml.inference.meta.drlearner import _data_fingerprint
 from causalml.inference.meta.utils import (
     check_treatment_vector,
     collect_if_lazy,
@@ -296,6 +297,8 @@ class BaseRLearner(BaseLearner):
         self.propensity_model keeps full-data models for predict(p=None).
         """
         self._set_propensity_models(X=X, treatment=treatment, y=None)
+        # Kept so that estimate_ate() does not use the scores for other rows.
+        self._propensity_data = _data_fingerprint(X, treatment)
         n = len(treatment)
         for group in self.t_groups:
             arm = (treatment == group) | (treatment == self.control_name)
@@ -441,6 +444,8 @@ class BaseRLearner(BaseLearner):
                 float (0,1); if None, propensity_learner is cross-fitted on the outcome model's folds.
                 With several treatment groups, the scores of a group must be its probability relative to control,
                 P(group) / (P(group) + P(control)), not its overall probability.
+                With pretrain=True, the bootstrap uses the scores from fit() if X and treatment are the training data,
+                and predicts the scores of other rows with the fitted propensity models.
             sample_weight (np.array, pd.Series, or pl.Series, optional): an array of sample weights indicating the
                 weight of each observation for `effect_learner`. If None, it assumes equal weight.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
@@ -518,6 +523,17 @@ class BaseRLearner(BaseLearner):
                 raise ValueError(
                     "No propensity score is available. Please provide `p` or fit the learner with p=None."
                 )
+            if (
+                p is None
+                and pretrain
+                and getattr(self, "_propensity_data", None)
+                != _data_fingerprint(X, treatment_np)
+            ):
+                # The cached scores follow the training rows, not the rows of X.
+                p = {
+                    group: _predict_propensity_score(self.propensity_model[group], X)
+                    for group in self.t_groups
+                }
 
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
