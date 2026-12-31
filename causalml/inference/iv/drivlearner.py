@@ -51,6 +51,18 @@ def _assignment_effects(y, w, z, p_1, p_0, pZ, mu_t, mu_c):
     return dr_y, dr_w
 
 
+def _treatment_scores(X, w, *X_pred):
+    """Estimated P(W=1|X) for the rows of each X_pred, from the units with one assignment status.
+
+    If all of these units took the treatment, or none did, there is no model to fit and the
+    score is 1 or 0. That is so when nobody can refuse the treatment, or get it, on their own.
+    """
+    if w.min() == w.max():
+        return [np.full(X_p.shape[0], float(w[0])) for X_p in X_pred]
+    p, model = compute_propensity_score(X=X, treatment=w, X_pred=X_pred[0])
+    return [p] + [model.predict(X_p) for X_p in X_pred[1:]]
+
+
 def _pseudo_outcome(y, w, z, p_1, p_0, pZ, mu_t, mu_c, tau_init=None):
     """Regression target and weight for the effect model.
 
@@ -216,6 +228,7 @@ class BaseDRIVLearner(SerializableLearner):
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
+                A score is 0 or 1 where the assignment status alone decides the treatment.
             pZ (np.array or pd.Series, optional): an array of assignment probability of float (0,1); if None
                 will run ElasticNetPropensityModel() to generate the assignment probability score.
             seed (int): random seed for cross-fitting
@@ -316,31 +329,15 @@ class BaseDRIVLearner(SerializableLearner):
                         mask & (assignment_treat == 1),
                         mask & (assignment_treat == 0),
                     )
-                    cur_p_1[group], p_model_1 = compute_propensity_score(
-                        X=X_treat[mask_1],
-                        treatment=(treatment_treat[mask_1] == group).astype(int),
-                        X_pred=X_tau,
-                        treatment_pred=(treatment_tau == group).astype(int),
+                    w_treat = (treatment_treat == group).astype(int)
+                    cur_p_1[group], init_p_1[group] = _treatment_scores(
+                        X_treat[mask_1], w_treat[mask_1], X_tau, X_treat
                     )
-                    if (treatment_treat[mask_0] == group).sum() == 0:
-                        cur_p_0[group] = np.zeros(X_tau.shape[0])
-                        p_model_0 = None
-                    else:
-                        cur_p_0[group], p_model_0 = compute_propensity_score(
-                            X=X_treat[mask_0],
-                            treatment=(treatment_treat[mask_0] == group).astype(int),
-                            X_pred=X_tau,
-                            treatment_pred=(treatment_tau == group).astype(int),
-                        )
+                    cur_p_0[group], init_p_0[group] = _treatment_scores(
+                        X_treat[mask_0], w_treat[mask_0], X_tau, X_treat
+                    )
                     self.propensity_1[group][tau_idx] = cur_p_1[group]
                     self.propensity_0[group][tau_idx] = cur_p_0[group]
-                    if self.model_tau_init is not None:
-                        init_p_1[group] = p_model_1.predict(X_treat)
-                        init_p_0[group] = (
-                            np.zeros(X_treat.shape[0])
-                            if p_model_0 is None
-                            else p_model_0.predict(X_treat)
-                        )
             else:
                 cur_p_1 = dict()
                 cur_p_0 = dict()
@@ -488,6 +485,7 @@ class BaseDRIVLearner(SerializableLearner):
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
+                A score is 0 or 1 where the assignment status alone decides the treatment.
             pZ (np.array or pd.Series, optional): an array of assignment probability of float (0,1); if None
                 will run ElasticNetPropensityModel() to generate the assignment probability score.
             return_ci (bool): whether to return confidence intervals
@@ -601,6 +599,7 @@ class BaseDRIVLearner(SerializableLearner):
                 unassigned (assigned) units. Each is an array of propensity scores of float (0,1) in the
                 single-treatment case; or, a dictionary of treatment groups that map to propensity vectors of float
                 (0,1). If None will run ElasticNetPropensityModel() to generate the propensity scores.
+                A score is 0 or 1 where the assignment status alone decides the treatment.
             pZ (np.array or pd.Series, optional): an array of assignment probability of float (0,1); if None
                 will run ElasticNetPropensityModel() to generate the assignment probability score.
             bootstrap_ci (bool): whether run bootstrap for confidence intervals
@@ -711,8 +710,8 @@ class BaseDRIVLearner(SerializableLearner):
     def _validate_p(self, p):
         """Checks the two propensities in p and returns each as a dict of arrays by
         treatment group."""
-        check_p_conditions(p[0], self.t_groups, allow_zero=True)
-        check_p_conditions(p[1], self.t_groups)
+        for p_z in p:
+            check_p_conditions(p_z, self.t_groups, allow_zero=True, allow_one=True)
         return tuple(
             (
                 {group: convert_pd_to_np(prop) for group, prop in p_z.items()}

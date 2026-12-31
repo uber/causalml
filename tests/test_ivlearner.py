@@ -1090,3 +1090,54 @@ def test_drivlearner_late_reports_non_finite_score(name):
         learner._late(
             assignment, treatment, y, ({1: p[0]}, {1: p_1}), pZ, {1: mu}, {1: mu}
         )
+
+
+@pytest.mark.parametrize("known_p", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("refusers", ["none", "only unassigned", "only assigned"])
+def test_drivlearner_when_the_assignment_decides_the_treatment(
+    refusers, reverse, known_p
+):
+    """All units with one assignment status can take the treatment, or none of them."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 3000
+    X = rng.normal(size=(n, 2))
+    confounder = rng.normal(size=n)
+    assignment = rng.binomial(1, 0.5, size=n)
+    rates = {"none": (0, 1), "only unassigned": (0.3, 1), "only assigned": (0, 0.7)}
+    p_0, p_1 = rates[refusers]
+    # The confounder decides who takes the treatment against the assignment.
+    treatment = (norm.cdf(confounder) > 1 - np.where(assignment == 1, p_1, p_0)).astype(
+        int
+    )
+    y = X[:, 0] + 2 * treatment + confounder + rng.normal(size=n)
+    if reverse:
+        assignment, p_0, p_1 = 1 - assignment, p_1, p_0
+
+    kwargs = dict(X=X, assignment=assignment, treatment=treatment, y=y, seed=1)
+    if known_p:
+        kwargs.update(p=(np.full(n, p_0), np.full(n, p_1)), pZ=np.full(n, 0.5))
+    learner = BaseDRIVLearner(
+        learner=LinearRegression(), preliminary_effect_learner=LinearRegression()
+    )
+    ate, lb, ub = learner.estimate_ate(**kwargs)
+    assert lb[0] < 2 < ub[0]
+    assert ub[0] - lb[0] < 0.6
+
+    te, te_lb, te_ub = learner.fit_predict(**kwargs, return_ci=True, n_bootstraps=2)
+    assert te.mean() == pytest.approx(2, abs=0.3)
+    assert np.isfinite(te_lb).all() and np.isfinite(te_ub).all()
+
+
+@pytest.mark.parametrize("score", [-0.1, 1.1, np.nan])
+def test_drivlearner_rejects_propensity_outside_the_unit_interval(score):
+    X, assignment, treatment, y, p = _driv_data(n=300)
+    with pytest.raises(AssertionError, match="valid propensity interval"):
+        BaseDRIVLearner(learner=LinearRegression()).fit(
+            X,
+            assignment=assignment,
+            treatment=treatment,
+            y=y,
+            p=(p[0], np.full(300, score)),
+            pZ=np.full(300, 0.5),
+        )
