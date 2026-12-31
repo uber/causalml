@@ -776,33 +776,30 @@ class FilterSelect:
                 "method must be one of {}, got {!r}".format(_ALL_METHODS, method)
             )
 
-        if method == "F":
+        if method in ("F", "LR"):
             data = data[
                 data[experiment_group_column].isin([control_group, treatment_group])
-            ]
-            data["treatment_indicator"] = 0
-            data.loc[
-                data[experiment_group_column] == treatment_group, "treatment_indicator"
-            ] = 1
+            ].copy()
+            indicator = "treatment_indicator"
+            while indicator in data.columns:
+                indicator += "_"
+            data[indicator] = (data[experiment_group_column] == treatment_group).astype(
+                int
+            )
+
+        if method == "F":
             all_result = self.filter_F(
                 data=data,
-                treatment_indicator="treatment_indicator",
+                treatment_indicator=indicator,
                 features=features,
                 y_name=y_name,
                 order=order,
             )
         elif method == "LR":
-            data = data[
-                data[experiment_group_column].isin([control_group, treatment_group])
-            ]
-            data["treatment_indicator"] = 0
-            data.loc[
-                data[experiment_group_column] == treatment_group, "treatment_indicator"
-            ] = 1
             all_result = self.filter_LR(
                 data=data,
                 disp=disp,
-                treatment_indicator="treatment_indicator",
+                treatment_indicator=indicator,
                 features=features,
                 y_name=y_name,
                 order=order,
