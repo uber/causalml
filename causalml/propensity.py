@@ -40,13 +40,33 @@ def _validate_clip_bounds(clip_bounds):
     return lower, upper
 
 
+def _fit_calibrator(scores, y, clip_bounds):
+    """Fit an isotonic regression from propensity scores to the share of treated rows.
+
+    Isotonic regression gives each block of scores the treated share of its rows, so
+    a block with few rows is easily 0 or 1. To avoid this, each block counts one more
+    row, with the treated share of all rows.
+    """
+    y = np.asarray(y, dtype=float)
+    share = IsotonicRegression().fit(scores, y).predict(scores)
+    _, block, n_rows = np.unique(share, return_inverse=True, return_counts=True)
+    n_rows = n_rows[block]
+    share = (n_rows * share + y.mean()) / (n_rows + 1)
+    return IsotonicRegression(
+        out_of_bounds="clip", y_min=clip_bounds[0], y_max=clip_bounds[1]
+    ).fit(scores, share)
+
+
 class PropensityModel(BaseEstimator, metaclass=ABCMeta):
     def __init__(self, clip_bounds=(1e-3, 1 - 1e-3), calibrate=True, **model_kwargs):
         """
         Args:
             clip_bounds (tuple): lower and upper bounds for clipping propensity scores. Bounds should be implemented
                     such that: 0 < lower < upper < 1, to avoid division by zero in BaseRLearner.fit_predict() step.
-            calibrate (bool): whether calibrate the propensity score
+            calibrate (bool): whether to calibrate the propensity scores with isotonic regression. A block of scores
+                    with few rows is moved towards the treated share of all rows, so that it does not reach 0 or 1.
+                    Calibration cannot repair a model that misses how the treatment was assigned. Estimates that use
+                    its scores stay biased, and their confidence intervals can be too narrow.
             model_kwargs: Keyword arguments to be passed to the underlying classification model.
         """
         self.clip_bounds = clip_bounds
@@ -95,12 +115,9 @@ class PropensityModel(BaseEstimator, metaclass=ABCMeta):
         if self.calibrate:
             # Fit a calibrator to the propensity scores with IsotonicRegression.
             # Ref: https://scikit-learn.org/stable/modules/isotonic.html
-            self.calibrator = IsotonicRegression(
-                out_of_bounds="clip",
-                y_min=self.clip_bounds[0],
-                y_max=self.clip_bounds[1],
+            self.calibrator = _fit_calibrator(
+                self.model.predict_proba(X)[:, 1], y, self.clip_bounds
             )
-            self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
         return self
 
     def predict(self, X):
@@ -241,12 +258,9 @@ class GradientBoostedPropensityModel(PropensityModel):
                 eval_set=[(X_val, y_val)],
             )
             if self.calibrate:
-                self.calibrator = IsotonicRegression(
-                    out_of_bounds="clip",
-                    y_min=self.clip_bounds[0],
-                    y_max=self.clip_bounds[1],
+                self.calibrator = _fit_calibrator(
+                    self.model.predict_proba(X)[:, 1], y, self.clip_bounds
                 )
-                self.calibrator.fit(self.model.predict_proba(X)[:, 1], y)
         else:
             super().fit(X, y)
         return self

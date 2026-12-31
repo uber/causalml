@@ -2093,6 +2093,20 @@ def test_BaseDRLearner_estimated_propensity_does_not_dominate_ate():
         assert abs(ate[0] - tau.mean()) < 0.3
 
 
+def test_BaseDRRegressor_cate_with_estimated_propensity_on_a_randomized_trial():
+    rmse = {"true p": [], "estimated p": []}
+    for seed in range(5):
+        np.random.seed(seed)
+        y, X, treatment, tau, _, e = synthetic_data(mode=2, n=1000, p=5, sigma=0.5)
+        for name, p in (("true p", e), ("estimated p", None)):
+            learner = BaseDRRegressor(LinearRegression())
+            te = learner.fit_predict(X=X, treatment=treatment, y=y, p=p, seed=seed)
+            rmse[name].append(np.sqrt(np.mean((te[:, 0] - tau) ** 2)))
+
+    # The true propensity is 0.5 for all rows, so estimating it should cost little.
+    assert np.mean(rmse["estimated p"]) < 1.3 * np.mean(rmse["true p"])
+
+
 @pytest.mark.parametrize("kind", ["categorical", "nullable", "sparse"])
 def test_BaseDRLearner_accepts_X_the_outcome_learner_accepts(kind):
     from scipy import sparse
@@ -2473,12 +2487,15 @@ def test_BaseRLearner_predict_returns_scores_of_a_classifier_propensity_learner(
 
 
 def test_BaseRLearner_predict_keeps_the_clip_bounds_of_the_propensity_model():
-    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 1.5)
-    learner.propensity_learner = ElasticNetPropensityModel(clip_bounds=(1e-5, 0.9999))
+    learner, X, treatment, y, _ = _r_learner_and_data("regressor", RANDOM_SEED, 5.0)
+    learner.propensity_learner = ElasticNetPropensityModel(
+        clip_bounds=(1e-5, 0.9999), calibrate=False
+    )
     learner.fit(X=X, treatment=treatment, y=y)
 
     _, _, p = learner.predict(X=X, return_components=True)
 
+    # Below the default bound of 1e-3
     assert p[1].min() == 1e-5
     np.testing.assert_array_equal(p[1], learner.propensity_model[1].predict(X))
 
