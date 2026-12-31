@@ -60,3 +60,18 @@ def test_CEVAE():
         cumgain["ite"].iloc[0], cumgain["ite"].iloc[-1], cumgain.shape[0]
     )
     assert cumgain["ite"].sum() > random_gain.sum()
+
+
+@pytest.mark.torch
+def test_CEVAE_predicts_for_a_dataframe():
+    np.random.seed(RANDOM_SEED)
+    y, X, treatment, _, _, _ = simulate_hidden_confounder(n=200, p=5)
+    cevae = CEVAE(outcome_dist="normal", hidden_dim=16, num_epochs=1, num_samples=10)
+    cevae.fit(X=X, treatment=treatment, y=y)
+
+    torch.manual_seed(RANDOM_SEED)
+    expected = cevae.predict(X)
+    torch.manual_seed(RANDOM_SEED)
+    ite = cevae.predict(pd.DataFrame(X))
+
+    np.testing.assert_array_equal(ite, expected)
