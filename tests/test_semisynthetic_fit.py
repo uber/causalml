@@ -76,6 +76,35 @@ def test_semi_synth_fit_estimates_the_initial_taus():
         np.testing.assert_allclose(data["tau_i"].mean(), tau, atol=0.05)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_semi_synth_fit_keeps_the_global_random_state(fails):
+    rng = np.random.default_rng(RANDOM_SEED)
+    X = pd.DataFrame(rng.uniform(size=(100, 2)), columns=["a", "b"])
+    w = pd.Series(rng.integers(0, 2, 100), name="w")
+    y = X["a"] + w + rng.normal(size=100)
+
+    draws, taus = [], []
+    for seed in (1, 2):
+        np.random.seed(seed)
+        expected = np.random.rand()
+        np.random.seed(seed)
+        generator = SemiSynthDataGenerator(
+            Q=1, B=1, M=1, maxdepths=[1], lambdas=[1.0], n_jobs=1
+        )
+        if fails:
+            with pytest.raises(ValueError):
+                generator.fit(X, w, y[:50])
+        else:
+            generator.fit(X, w, y)
+            taus.append(generator.taus)
+        draws.append(np.random.rand())
+        assert draws[-1] == expected
+    assert draws[0] != draws[1]
+    # fit() still uses its own seed, so its result does not depend on the caller's.
+    if not fails:
+        np.testing.assert_array_equal(*taus)
+
+
 def _two_segment_trial(rows, ones):
     """Return X, w and a 0/1 outcome with these counts, by arm (row) and segment."""
     w, segment = np.repeat([[0, 0, 1, 1], [0, 1, 0, 1]], np.ravel(rows), axis=1)
