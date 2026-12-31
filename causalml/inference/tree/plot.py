@@ -301,7 +301,11 @@ def plot_dist_tree_leaves_values(
     fontsize: int = 12,
 ) -> None:
     """
-    Create distplot for tree leaves values
+    Plot the distribution of leaf treatment effects for each treatment group.
+
+    With more than one treatment group, the legend names the groups. The trees of a
+    causal forest do not store the names, so their groups are numbered.
+
     Args:
         tree: (CausalTreeRegressor), Tree object
         title: (str), plot title
@@ -312,16 +316,22 @@ def plot_dist_tree_leaves_values(
 
     """
     tree_leaves_mask = get_tree_leaves_mask(tree)
-    leaves_values = tree.tree_.value
-    treatment_effects = leaves_values[:, 1] - leaves_values[:, 0]
-    treatment_effects = treatment_effects.reshape(
-        -1,
-    )[tree_leaves_mask]
+    leaves_values = tree.tree_.value[tree_leaves_mask, :, 0]
+    treatment_effects = leaves_values[:, 1:] - leaves_values[:, :1]
     fig, ax = plt.subplots(figsize=figsize)
-    sns.distplot(
-        treatment_effects,
-        ax=ax,
-    )
+    for effects in treatment_effects.T:
+        # cut=3 draws the whole density curve, not only the part between the extreme values.
+        sns.histplot(x=effects, stat="density", kde=True, kde_kws={"cut": 3}, ax=ax)
+
+    if treatment_effects.shape[1] > 1:
+        group_names = {
+            index: name for name, index in getattr(tree, "_group2index", {}).items()
+        }
+        labels = [
+            f"Group {group_names.get(index, index)}"
+            for index in range(1, leaves_values.shape[1])
+        ]
+        ax.legend(ax.containers, labels)
     plt.title(title, fontsize=fontsize)
     plt.show()
 
