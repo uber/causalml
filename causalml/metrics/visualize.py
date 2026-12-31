@@ -198,12 +198,31 @@ def get_cumlift(
     return lift
 
 
-def _validate_normalization_scale(scale, metric_name):
-    """Raise an error when a metric cannot be normalized."""
-    if np.any(np.asarray(scale) == 0):
+def _validate_normalization_scale(scale, metric_name, values, weight):
+    """Raise an error when a metric cannot be normalized.
+
+    ``scale`` is ``weight`` times an average effect computed from ``values``. Where the
+    two arms cancel out, rounding can leave a tiny number instead of 0, so ``scale`` is
+    compared with the rounding error of sums of this many values of this size.
+    """
+    magnitude = weight * np.abs(values).mean()
+    scale = np.asarray(scale, dtype=float)
+    if not (np.isfinite(magnitude) and np.isfinite(scale).all()):
+        raise ValueError(
+            f"Cannot normalize {metric_name} because the normalization scale is not "
+            "finite."
+        )
+    if np.any(scale <= 10 * len(values) * np.finfo(float).eps * magnitude):
         raise ValueError(
             f"Cannot normalize {metric_name} because the normalization scale is zero."
         )
+
+
+def _effect_values(df, outcome_col, treatment_effect_col):
+    """The column that get_cumlift() and get_qini() compute the average effect from."""
+    if treatment_effect_col in df.columns and df[treatment_effect_col].notnull().all():
+        return df[treatment_effect_col]
+    return df[outcome_col]
 
 
 def get_cumgain(
@@ -246,7 +265,8 @@ def get_cumgain(
 
     if normalize:
         scale = np.abs(gain.iloc[-1, :])
-        _validate_normalization_scale(scale, "cumulative gain")
+        values = _effect_values(df, outcome_col, treatment_effect_col)
+        _validate_normalization_scale(scale, "cumulative gain", values, len(df))
         gain = gain.div(scale, axis=1)
 
     return gain
@@ -341,7 +361,9 @@ def get_qini(
 
     if normalize:
         scale = np.abs(qini.iloc[-1, :])
-        _validate_normalization_scale(scale, "Qini")
+        values = _effect_values(df, outcome_col, treatment_effect_col)
+        n_treated = df[treatment_col].sum()
+        _validate_normalization_scale(scale, "Qini", values, n_treated)
         qini = qini.div(scale, axis=1)
 
     return qini
@@ -527,7 +549,7 @@ def get_tmlegain(
     if normalize:
         # One scale for every column, so the LB/UB bands stay around their curve.
         scale = np.abs(ate_all[0])
-        _validate_normalization_scale(scale, "TMLE gain")
+        _validate_normalization_scale(scale, "TMLE gain", df[outcome_col], 1)
         lift = lift / scale
 
     return lift
@@ -643,7 +665,7 @@ def get_tmleqini(
     if normalize:
         # One scale for every column, so the LB/UB bands stay around their curve.
         scale = np.abs(ate_all[0] * n_treated)
-        _validate_normalization_scale(scale, "TMLE Qini")
+        _validate_normalization_scale(scale, "TMLE Qini", df[outcome_col], n_treated)
         qini = qini / scale
 
     return qini
