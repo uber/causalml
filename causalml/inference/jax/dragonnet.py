@@ -491,12 +491,16 @@ class DragonNet:
             treatment: Binary treatment vector of shape (n,).
             y: Outcome vector of shape (n,).
             p: Ignored (API compatibility).
-            return_components: Ignored for now; always returns ITEs.
+            return_components: Whether to return all model outputs instead of the
+                treatment effect.
 
         Returns:
-            np.ndarray of shape (n, 1) with treatment effect estimates.
+            np.ndarray of shape (n, 1) with treatment effect estimates, or of shape
+            (n, 4) with y0, y1, propensity and epsilon if return_components=True.
         """
         self.fit(X, treatment, y)
+        if return_components:
+            return self.predict(X)
         return self.predict_tau(X)
 
     def save(self, path):
