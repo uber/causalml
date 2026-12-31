@@ -491,11 +491,14 @@ class DragonNet:
                 checkpoint there is replaced, with all files in its directory.
 
         Raises:
+            RuntimeError: if the model is not fitted.
             ValueError: if the directory has files but no checkpoint, because the
                 files would be deleted.
         """
         import orbax.checkpoint as ocp
 
+        if self._model is None:
+            raise RuntimeError("Call fit() before save().")
         path = os.path.abspath(str(path))
         # force=True deletes the whole directory first, so allow it for checkpoints only.
         if (

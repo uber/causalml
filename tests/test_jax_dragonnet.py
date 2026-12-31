@@ -91,6 +91,8 @@ def test_dragonnet_jax_save_keeps_other_files(tmp_path):
     ckpt_dir.mkdir()
     dragon.save(ckpt_dir)
     dragon.save(ckpt_dir)
+    with pytest.raises(RuntimeError, match="Call fit"):
+        DragonNet().save(ckpt_dir)
     dragon2 = DragonNet(neurons_per_layer=10)
     dragon2.load(ckpt_dir)
     np.testing.assert_allclose(dragon2.predict_tau(X), dragon.predict_tau(X), rtol=1e-5)
