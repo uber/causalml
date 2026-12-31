@@ -669,7 +669,7 @@ def get_synthetic_auuc(
     treatment_effect_col="tau",
     plot=True,
 ):
-    """Get auuc values for cumulative gains of model estimates in quantiles.
+    """Compute the area under each cumulative gain curve over the share of the population.
 
     For details, reference get_cumgain() and plot_gain()
     Args:
@@ -703,9 +703,9 @@ def get_synthetic_auuc(
     )
     auuc_df = pd.DataFrame(cumlift.columns)
     auuc_df.columns = ["Learner"]
+    population_share = cumlift.index.values / cumlift.index[-1]
     auuc_df["cum_gain_auuc"] = [
-        auc(cumlift.index.values / 100, cumlift[learner].values)
-        for learner in cumlift.columns
+        auc(population_share, cumlift[learner].values) for learner in cumlift.columns
     ]
     auuc_df = auuc_df.sort_values("cum_gain_auuc", ascending=False)
 

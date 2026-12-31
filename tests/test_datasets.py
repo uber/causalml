@@ -24,6 +24,7 @@ from causalml.dataset import get_synthetic_preds_holdout, get_synthetic_summary_
 from causalml.dataset import bar_plot_summary_holdout, scatter_plot_summary
 from causalml.dataset import distr_plot_single_sim
 from causalml.inference.meta import LRSRegressor, XGBTRegressor
+from causalml.metrics import auuc_score
 from causalml.propensity import ElasticNetPropensityModel
 
 from .const import RANDOM_SEED
@@ -119,6 +120,31 @@ def test_get_synthetic_auuc():
 
     auuc_df = get_synthetic_auuc(preds_dict, plot=False)
     print(auuc_df)
+
+
+@pytest.mark.parametrize("n", [40, 400])
+def test_get_synthetic_auuc_constant_effect(n):
+    tau = 0.08
+    data = {"y": np.zeros(n), "w": np.arange(n) % 2, "tau": np.full(n, tau)}
+    result = get_synthetic_auuc(
+        {"generated_data": data, "model": np.arange(n)}, plot=False
+    )
+
+    # Constant tau gives a straight gain line from 0 to tau * n.
+    assert result["cum_gain_auuc"].iloc[0] == pytest.approx(tau * n / 2)
+
+
+def test_get_synthetic_auuc_matches_unnormalized_score():
+    n = 40
+    data = {"y": np.zeros(n), "w": np.arange(n) % 2, "tau": np.linspace(0.01, 0.03, n)}
+    scores = np.arange(n)
+    result = get_synthetic_auuc({"generated_data": data, "model": scores}, plot=False)
+    expected = auuc_score(pd.DataFrame(dict(data, model=scores)), normalize=False)
+
+    # Allow for the difference between trapezoidal integration and averaging.
+    assert result["cum_gain_auuc"].iloc[0] == pytest.approx(
+        expected["model"], abs=0.005
+    )
 
 
 def _synthetic_auuc_and_lines(learner, columns):
