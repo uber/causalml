@@ -9,9 +9,9 @@ from numpy import float32 as DTYPE
 from pathos.pools import ProcessPool as PPool
 from scipy.sparse import issparse
 from scipy.stats import norm, ttest_ind
-from sklearn.base import RegressorMixin
+from sklearn.base import RegressorMixin, clone
 from sklearn.model_selection import StratifiedKFold, train_test_split
-from sklearn.utils import check_array
+from sklearn.utils import Bunch, check_array
 from sklearn.utils.validation import check_is_fitted
 
 from causalml.inference.meta.utils import (
@@ -428,6 +428,33 @@ class CausalTreeRegressor(SerializableLearner, RegressorMixin, BaseCausalDecisio
             return te, te_lower, te_upper
         else:
             return te
+
+    def cost_complexity_pruning_path(
+        self,
+        X: np.ndarray,
+        treatment: np.ndarray,
+        y: np.ndarray,
+        sample_weight: Union[np.ndarray, None] = None,
+    ) -> Bunch:
+        """Compute the pruning path during Minimal Cost-Complexity Pruning.
+
+        The tree is fit with ``ccp_alpha=0.0`` and its effective alphas are the
+        candidate values for ``ccp_alpha``.
+
+        Args:
+            X (np.ndarray): feature matrix
+            treatment (np.ndarray): treatment vector, includes control group
+            y (np.ndarray): outcome vector
+            sample_weight (np.ndarray, optional): sample weights
+
+        Returns:
+            (sklearn.utils.Bunch): ``ccp_alphas``, the effective alphas of the
+                subtrees during pruning, and ``impurities``, the total leaf impurity
+                of each subtree.
+        """
+        est = clone(self).set_params(ccp_alpha=0.0)
+        est.fit(X=X, treatment=treatment, y=y, sample_weight=sample_weight)
+        return Bunch(**ccp_pruning_path(est.tree_))
 
     def estimate_ate(
         self,

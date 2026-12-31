@@ -1605,6 +1605,28 @@ def test_causal_tree_explicit_ccp_alpha_skips_cross_validation():
     assert pinned.get_params()["ccp_alpha"] == 0.05
 
 
+def test_causal_tree_cost_complexity_pruning_path():
+    """The path takes the treatment and its alphas prune the tree step by step."""
+    X, treatment, y, _ = _make_noisy_effect_data(n=1000)
+    tree = CausalTreeRegressor(**CT_H_PARAMS)
+
+    path = tree.cost_complexity_pruning_path(X=X, treatment=treatment, y=y)
+
+    alphas = path.ccp_alphas
+    assert len(alphas) > 2
+    assert np.all(np.diff(alphas) >= 0)
+    n_leaves = [
+        clone(tree)
+        .set_params(ccp_alpha=alpha)
+        .fit(X=X, treatment=treatment, y=y)
+        .get_n_leaves()
+        for alpha in alphas
+    ]
+    assert n_leaves[0] == clone(tree).fit(X=X, treatment=treatment, y=y).get_n_leaves()
+    assert np.all(np.diff(n_leaves) <= 0)
+    assert n_leaves[-1] == 1
+
+
 def test_causal_tree_honest_objective_ignores_unsupported_leaves():
     """Leaves the held-out fold cannot estimate contribute nothing to the score.
 
