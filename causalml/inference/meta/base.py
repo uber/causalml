@@ -32,7 +32,7 @@ def _fit_bootstrap_clone(learner_template, X, treatment, y, p, seed, bootstrap_s
         X: feature matrix
         treatment: treatment vector
         y: outcome vector
-        p: propensity scores or None
+        p: propensity scores (an array, a Series or a dict) or None
         seed (int): random seed for this bootstrap iteration
         bootstrap_size (int or None): draws per bootstrap, defaulting to the row count.
     Returns:
@@ -44,13 +44,18 @@ def _fit_bootstrap_clone(learner_template, X, treatment, y, p, seed, bootstrap_s
     X_b = filter_index(X, idxs)
     treatment_b = filter_index(treatment, idxs)
     y_b = filter_index(y, idxs)
-    p_b = (
-        {group: filter_index(_p, idxs) for group, _p in p.items()}
-        if p is not None
-        else None
-    )
+    if isinstance(p, dict):
+        p_b = {group: filter_index(_p, idxs) for group, _p in p.items()}
+    else:
+        p_b = filter_index(p, idxs)
     learner_b = clone(learner_template)  # safe=True works now via get_params/set_params
-    learner_b.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b)
+    learner_b._fit_with_fold_seed(
+        X=X_b,
+        treatment=treatment_b,
+        y=y_b,
+        p=p_b,
+        seed=rng.randint(np.iinfo(np.int32).max),
+    )
     return learner_b
 
 
@@ -172,6 +177,13 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
         self.fit(X=X_b, treatment=treatment_b, y=y_b, p=p_b, **fit_kwargs)
         return self.predict(X=X, p=p)
 
+    def _fit_with_fold_seed(self, X, treatment, y, p, seed):
+        """Call fit() with a seed for the cross-fitting folds.
+
+        Learners that draw such folds override this. The others do not need the seed.
+        """
+        return self.fit(X=X, treatment=treatment, y=y, p=p)
+
     def fit_bootstrap_ensemble(
         self,
         X,
@@ -199,11 +211,14 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             X (np.matrix or np.array or pd.Dataframe): a feature matrix
             treatment (np.array or pd.Series): a treatment vector
             y (np.array or pd.Series): an outcome vector
-            p: propensity scores, passed through to fit() if provided
+            p (np.ndarray, pd.Series, pl.Series, or dict, optional): propensity scores, resampled with
+                the rows and passed to fit()
             n_bootstraps (int, optional): number of bootstrap iterations. Default: 200.
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
                 of rows in X. Intervals are not rescaled for other sizes.
             random_state (int, RandomState instance, or None, optional): random seed for reproducibility.
+                It sets the rows that are drawn and the cross-fitting folds. An R-learner with
+                its own random_state keeps the folds of that one.
             n_jobs (int, optional): number of parallel jobs. -1 uses all cores. Default: 1.
         """
         # clone(self) is now a proper sklearn clone — unfitted and cheap.
