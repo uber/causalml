@@ -33,11 +33,22 @@ from causalml.propensity import _validate_clip_bounds, compute_propensity_score
 logger = logging.getLogger("causalml")
 
 
+def _canonical_csr(X):
+    """The CSR matrix of X with sorted indices and no duplicate or explicit zero entries,
+    so that equal matrices are stored in the same way. X itself does not change."""
+    X = sparse.csr_matrix(X)
+    if not X.has_canonical_format or not X.data.all():
+        X = X.copy()
+        X.sum_duplicates()
+        X.eliminate_zeros()
+    return X
+
+
 def _feature_hashes(X):
     """Hash each feature row independently, ignoring the DataFrame index."""
     if sparse.issparse(X):
         # Combine (column, value) pairs within each CSR row without densifying X.
-        X = sparse.csr_matrix(X)
+        X = _canonical_csr(X)
         entries = pd.DataFrame({"column": X.indices, "value": X.data})
         hashes = pd.util.hash_pandas_object(entries, index=False).to_numpy()
         nonempty = np.diff(X.indptr) > 0
@@ -65,7 +76,7 @@ def _data_fingerprint(X, treatment):
     """Digest of the feature values, treatment and row order of a data set."""
     digest = hashlib.sha256()
     if sparse.issparse(X):
-        X = sparse.csr_matrix(X)
+        X = _canonical_csr(X)
         for part in (np.asarray(X.shape), X.data, X.indices, X.indptr):
             digest.update(np.ascontiguousarray(part).tobytes())
     else:

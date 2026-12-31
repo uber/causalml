@@ -1965,6 +1965,54 @@ def test_BaseDRLearner_accepts_X_the_outcome_learner_accepts(kind):
     np.testing.assert_allclose(reordered, (ate, lb, ub))
 
 
+@pytest.mark.parametrize("storage", ["explicit zero", "duplicates", "unsorted"])
+@pytest.mark.parametrize("known_p", [False, True])
+def test_BaseDRLearner_recognizes_equal_sparse_X(storage, known_p):
+    """The same matrix can be stored in several ways, which must not look like new data."""
+    from scipy import sparse
+
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 600
+    X = sparse.random(n, 5, density=0.6, format="csr", random_state=RANDOM_SEED)
+    if storage == "explicit zero":
+        entries = X.tocoo()
+        row, col = np.argwhere(X.toarray() == 0)[0]
+        X_same = sparse.coo_matrix(
+            (
+                np.r_[entries.data, 0.0],
+                (np.r_[entries.row, row], np.r_[entries.col, col]),
+            ),
+            shape=X.shape,
+        ).tocsr()
+    elif storage == "duplicates":
+        X_same = sparse.csr_matrix(
+            (np.repeat(X.data / 2, 2), np.repeat(X.indices, 2), 2 * X.indptr),
+            shape=X.shape,
+        )
+    else:
+        reverse = np.concatenate(
+            [np.arange(a, b)[::-1] for a, b in zip(X.indptr, X.indptr[1:])]
+        )
+        X_same = sparse.csr_matrix(
+            (X.data[reverse], X.indices[reverse], X.indptr), shape=X.shape
+        )
+    stored = X_same.data.copy(), X_same.indices.copy(), X_same.indptr.copy()
+    np.testing.assert_array_equal(X_same.toarray(), X.toarray())
+
+    treatment = rng.integers(0, 2, n)
+    y = rng.normal(size=n) + treatment
+    p = np.full(n, 0.5) if known_p else None
+    learner = BaseDRRegressor(LinearRegression())
+    learner.fit(X=X, treatment=treatment, y=y, p=p, seed=RANDOM_SEED)
+    expected = learner.estimate_ate(X=X, treatment=treatment, y=y, p=p, pretrain=True)
+    actual = learner.estimate_ate(
+        X=X_same, treatment=treatment, y=y, p=p, pretrain=True
+    )
+    np.testing.assert_allclose(actual, expected)
+    for before, after in zip(stored, (X_same.data, X_same.indices, X_same.indptr)):
+        np.testing.assert_array_equal(before, after)
+
+
 def test_BaseDRLearner_clips_user_supplied_propensity():
     X, treatment, y, e = _confounded_data(RANDOM_SEED, n=2000)
     p = e.copy()
