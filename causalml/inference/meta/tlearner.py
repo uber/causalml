@@ -23,6 +23,8 @@ except ValueError as exc:
 
 from causalml.inference.meta.base import BaseLearner, LearnerKwargsMixin
 from causalml.inference.meta.utils import (
+    _get_residual_folds,
+    _oof_residual_variance,
     check_treatment_vector,
     collect_if_lazy,
     filter_mask,
@@ -336,15 +338,18 @@ class BaseTLearner(BaseLearner):
         n_bootstraps=1000,
         bootstrap_size=None,
         pretrain=False,
+        *,
+        residual_folds=None,
     ):
         """Estimate the Average Treatment Effect (ATE).
 
         The default analytic interval uses training residuals and can be too
         narrow with flexible outcome models such as ``XGBRegressor``.
         Pass held-out rows with ``pretrain=True`` to compute residuals on
-        those rows, or use ``bootstrap_ci=True`` for a bootstrap interval.
-        Neither approach removes regularization bias in the plug-in ATE
-        under confounding. Consider ``BaseDRLearner`` or pass a ``cv``
+        those rows, use ``residual_folds`` for out-of-fold residuals, or use
+        ``bootstrap_ci=True`` for a bootstrap interval. The plug-in ATE is
+        non-orthogonal, so regularization bias under confounding can still
+        cause undercoverage. Consider ``BaseDRLearner`` or pass a ``cv``
         splitter to ``TMLELearner`` for out-of-fold outcome predictions.
 
         Args:
@@ -356,9 +361,23 @@ class BaseTLearner(BaseLearner):
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
                 of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
+            residual_folds (int, optional): number of folds (at least 2) for
+                out-of-fold residual variances in the analytic interval.
+                Uses shuffled K-fold splits with seed 0 within each arm,
+                treating rows as independent as in the default interval.
+                The outcome models are refitted on the rows passed here, at
+                a cost of about one extra fit per fold per outcome model.
+                scikit-learn's ``FrozenEstimator`` is never refitted, so its
+                residuals are not out-of-fold.
+                Regressor learners only, with outcome models that work with
+                scikit-learn's ``cross_val_predict``. The point estimate is unchanged,
+                and this option is incompatible with ``bootstrap_ci=True``.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.
         """
+        folds = _get_residual_folds(
+            residual_folds, bootstrap_ci, isinstance(self, BaseTClassifier)
+        )
         X = collect_if_lazy(X)
         treatment_np = to_numpy(treatment)
         y_np = to_numpy(y)
@@ -376,6 +395,11 @@ class BaseTLearner(BaseLearner):
         ate_lb = np.zeros(self.t_groups.shape[0])
         ate_ub = np.zeros(self.t_groups.shape[0])
 
+        if folds is not None:
+            var_c = _oof_residual_variance(
+                self.model_c, X, y_np, treatment_np == self.control_name, folds
+            )
+
         for i, group in enumerate(self.t_groups):
             _ate = te[:, i].mean()
 
@@ -388,10 +412,18 @@ class BaseTLearner(BaseLearner):
             yhat_c = yhat_cs[group][mask]
             yhat_t = yhat_ts[group][mask]
 
+            if folds is None:
+                var_c = (y_filt[w == 0] - yhat_c[w == 0]).var()
+                var_t = (y_filt[w == 1] - yhat_t[w == 1]).var()
+            else:
+                var_t = _oof_residual_variance(
+                    self.models_t[group], X, y_np, treatment_np == group, folds
+                )
+
             se = np.sqrt(
                 (
-                    (y_filt[w == 0] - yhat_c[w == 0]).var() / (1 - prob_treatment)
-                    + (y_filt[w == 1] - yhat_t[w == 1]).var() / prob_treatment
+                    var_c / (1 - prob_treatment)
+                    + var_t / prob_treatment
                     + (yhat_t - yhat_c).var()
                 )
                 / y_filt.shape[0]

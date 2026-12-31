@@ -7,6 +7,8 @@ from scipy.stats import norm
 
 from causalml.inference.meta.base import BaseLearner
 from causalml.inference.meta.utils import (
+    _get_residual_folds,
+    _oof_residual_variance,
     check_treatment_vector,
     collect_if_lazy,
     filter_mask,
@@ -364,15 +366,18 @@ class BaseXLearner(BaseLearner):
         n_bootstraps=1000,
         bootstrap_size=None,
         pretrain=False,
+        *,
+        residual_folds=None,
     ):
         """Estimate the Average Treatment Effect (ATE).
 
         The default analytic interval can be too narrow with flexible
-        outcome models such as ``XGBRegressor``. Passing held-out rows
-        with ``pretrain=True`` does not address this issue because the
-        interval reuses the training residual variances stored by ``fit()``.
-        Use ``bootstrap_ci=True`` for a bootstrap interval, which does not
-        remove regularization bias in the plug-in ATE under confounding.
+        outcome models such as ``XGBRegressor`` because it reuses the training
+        residual variances stored by ``fit()``, even with ``pretrain=True``.
+        Use ``residual_folds`` for out-of-fold residuals on the supplied rows,
+        or ``bootstrap_ci=True`` for a bootstrap interval. The plug-in ATE is
+        non-orthogonal, so regularization bias under confounding can still
+        cause undercoverage.
         Consider ``BaseDRLearner`` or pass a ``cv`` splitter to
         ``TMLELearner`` for out-of-fold outcome predictions.
 
@@ -390,9 +395,23 @@ class BaseXLearner(BaseLearner):
             bootstrap_size (int, optional): draws per bootstrap. None uses the number
                 of rows in X. Intervals are not rescaled for other sizes.
             pretrain (bool): whether a model has been fit, default False.
+            residual_folds (int, optional): number of folds (at least 2) for
+                out-of-fold residual variances in the analytic interval.
+                Uses shuffled K-fold splits with seed 0 within each arm,
+                treating rows as independent as in the default interval.
+                The outcome models are refitted on the rows passed here, at
+                a cost of about one extra fit per fold per outcome model.
+                scikit-learn's ``FrozenEstimator`` is never refitted, so its
+                residuals are not out-of-fold.
+                Regressor learners only, with outcome models that work with
+                scikit-learn's ``cross_val_predict``. The point estimate is unchanged,
+                and this option is incompatible with ``bootstrap_ci=True``.
         Returns:
             The mean and confidence interval (LB, UB) of the ATE estimate.
         """
+        folds = _get_residual_folds(
+            residual_folds, bootstrap_ci, isinstance(self, BaseXClassifier)
+        )
         X = collect_if_lazy(X)
 
         if pretrain:
@@ -425,6 +444,12 @@ class BaseXLearner(BaseLearner):
         ate_lb = np.zeros(self.t_groups.shape[0])
         ate_ub = np.zeros(self.t_groups.shape[0])
 
+        if folds is not None:
+            y_np = to_numpy(y)
+            var_c = _oof_residual_variance(
+                self.model_mu_c, X, y_np, treatment_np == self.control_name, folds
+            )
+
         for i, group in enumerate(self.t_groups):
             _ate = te[:, i].mean()
 
@@ -437,10 +462,18 @@ class BaseXLearner(BaseLearner):
             dhat_t = dhat_ts[group][mask]
             p_filt = p[group][mask]
 
+            if folds is None:
+                var_c = self.vars_c[group]
+                var_t = self.vars_t[group]
+            else:
+                var_t = _oof_residual_variance(
+                    self.models_mu_t[group], X, y_np, treatment_np == group, folds
+                )
+
             se = np.sqrt(
                 (
-                    self.vars_t[group] / prob_treatment
-                    + self.vars_c[group] / (1 - prob_treatment)
+                    var_t / prob_treatment
+                    + var_c / (1 - prob_treatment)
                     + (p_filt * dhat_c + (1 - p_filt) * dhat_t).var()
                 )
                 / w.shape[0]

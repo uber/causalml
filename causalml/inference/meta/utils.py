@@ -1,7 +1,10 @@
+from copy import deepcopy
+
 import pandas as pd
 import numpy as np
 
 from packaging import version
+from sklearn.model_selection import KFold, cross_val_predict
 
 try:
     from xgboost import __version__ as xgboost_version
@@ -289,6 +292,29 @@ def predict_positive_proba(model, X):
     if classes is not None and len(classes) == 1:
         return np.full(len(proba), classes[0] == 1, dtype=float)
     return proba[:, 1]
+
+
+def _get_residual_folds(residual_folds, bootstrap_ci, classifier):
+    """Validate and construct the optional within-arm splitter."""
+    if residual_folds is None:
+        return None
+    if bootstrap_ci:
+        raise ValueError("residual_folds cannot be used with bootstrap_ci=True.")
+    if classifier:
+        raise ValueError("residual_folds is only supported for regressor learners.")
+    return KFold(residual_folds, shuffle=True, random_state=0)
+
+
+def _oof_residual_variance(model, X, y, mask, folds):
+    """Compute the out-of-fold outcome residual variance within one arm."""
+    y_arm = y[mask]
+    if len(y_arm) == 0:  # With pretrain=True, the rows can lack a fitted group.
+        return np.float64(np.nan)
+    # Cloning can advance an estimator's mutable random state via get_params.
+    prediction = cross_val_predict(
+        deepcopy(model), filter_mask(X, mask), y_arm, cv=folds
+    )
+    return (y_arm - prediction).var()
 
 
 # ---------------------------------------------------------------------------
