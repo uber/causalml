@@ -503,6 +503,8 @@ class BaseDRIVLearner(SerializableLearner):
                 If return_ci, returns CATE [n_samples, n_treatment], LB [n_samples, n_treatment],
                 UB [n_samples, n_treatment]
         """
+        if return_ci and return_components:
+            raise ValueError("return_ci and return_components cannot both be True.")
         X, assignment, treatment, y = convert_pd_to_np(X, assignment, treatment, y)
         self.fit(
             X,
@@ -1018,7 +1020,7 @@ class BaseDRIVLearner(SerializableLearner):
             override_checks=override_checks,
             classes=self._classes,
         )
-        explainer.plot_shap_values(shap_dict=shap_dict)
+        explainer.plot_shap_values(shap_dict=shap_dict, **kwargs)
 
     def plot_shap_dependence(
         self,

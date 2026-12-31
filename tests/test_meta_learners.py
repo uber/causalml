@@ -4352,3 +4352,25 @@ def test_meta_learners_reject_column_vector_propensity(make_learner):
         make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e.reshape(-1, 1))
     # The same scores as a 1-D array still work.
     make_learner().estimate_ate(X=X, treatment=treatment, y=y, p=e)
+
+
+@pytest.mark.parametrize("learner_class", [BaseSRegressor, BaseXRegressor])
+def test_fit_predict_rejects_return_ci_with_components(learner_class):
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 90
+    X = rng.normal(size=(n, 3))
+    treatment = rng.binomial(1, 0.5, size=n)
+    y = X[:, 0] + 1.5 * treatment + rng.normal(size=n)
+
+    with pytest.raises(
+        ValueError, match="return_ci and return_components cannot both be True"
+    ):
+        learner_class(LinearRegression()).fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            p=np.full(n, 0.5),
+            return_ci=True,
+            return_components=True,
+            n_bootstraps=2,
+        )
