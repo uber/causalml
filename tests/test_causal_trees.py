@@ -9,7 +9,7 @@ from scipy.sparse import csr_matrix
 from scipy.stats import norm, ttest_ind
 from sklearn import config_context
 from sklearn.base import clone
-from numpy.testing import assert_array_almost_equal
+from numpy.testing import assert_array_almost_equal, assert_array_equal
 from sklearn.exceptions import NotFittedError
 from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
@@ -2373,6 +2373,22 @@ def test_causal_forest_oob_score_skips_trees_grown_without_bootstrap():
     expected = forest.estimators_[-1].predict(X)
     expected[drawn] = np.nan
     np.testing.assert_allclose(forest.oob_prediction_, expected)
+
+
+def test_causal_forest_apply_and_decision_path():
+    """The forest looks up the leaves of every tree, as scikit-learn's forests do."""
+    X, treatment, y = _make_heterogeneous_effect_data(n=500)
+    forest = CausalRandomForestRegressor(
+        n_estimators=3, min_samples_leaf=20, random_state=RANDOM_SEED
+    ).fit(X=X, treatment=treatment, y=y)
+
+    leaves = forest.apply(X)
+    indicator, n_nodes_ptr = forest.decision_path(X)
+
+    assert leaves.shape == (X.shape[0], 3)
+    for i, tree in enumerate(forest.estimators_):
+        assert_array_equal(leaves[:, i], tree.apply(X))
+    assert indicator.shape == (X.shape[0], n_nodes_ptr[-1])
 
 
 def test_causal_forest_oob_score_rejects_cross_validated_pruning():
