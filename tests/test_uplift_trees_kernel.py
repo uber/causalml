@@ -2019,6 +2019,59 @@ def test_uplift_tree_plot_escapes_names():
     assert dot.count("R&amp;D &lt;b&gt;:") == 5
 
 
+@pytest.mark.parametrize("sparse_format", ["csr", "csc"])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"honesty": True},
+        {"honesty": True, "honesty_prune_leaves": True},
+        {"prune_fraction": 0.3},
+    ],
+)
+def test_uplift_tree_sparse_matches_dense(params, sparse_format):
+    from scipy.sparse import csr_matrix
+
+    X, treatment, y = _make_binary_feature_data(n_samples=2000)
+    X_sparse = csr_matrix(X).asformat(sparse_format)
+    model = UpliftTreeClassifier(
+        control_name=CONTROL_NAME, random_state=RANDOM_SEED, **params
+    )
+    dense = clone(model).fit(X, treatment=treatment, y=y)
+    assert dense.tree_.node_count > 1
+    sparse = clone(model).fit(X_sparse, treatment=treatment, y=y)
+
+    assert_array_almost_equal(sparse.predict(X_sparse), dense.predict(X))
+    assert_array_equal(sparse._node_group_counts, dense._node_group_counts)
+
+    for method in ("fill", "prune"):
+        new_data = dict(treatment=treatment[:500], y=y[:500])
+        getattr(dense, method)(X[:500], **new_data)
+        getattr(sparse, method)(X_sparse[:500], **new_data)
+        assert sparse.tree_.node_count == dense.tree_.node_count
+        assert_array_almost_equal(sparse.predict(X_sparse), dense.predict(X))
+
+
+@pytest.mark.parametrize("sparse_format", ["csr", "csc"])
+@pytest.mark.parametrize("honesty", [False, True])
+def test_uplift_forest_sparse_matches_dense(honesty, sparse_format):
+    from scipy.sparse import csr_matrix
+
+    X, treatment, y = _make_binary_feature_data(n_samples=2000)
+    X_sparse = csr_matrix(X).asformat(sparse_format)
+    model = UpliftRandomForestClassifier(
+        control_name=CONTROL_NAME,
+        n_estimators=3,
+        honesty=honesty,
+        random_state=RANDOM_SEED,
+    )
+    dense = clone(model).fit(X, treatment=treatment, y=y)
+    assert all(tree.tree_.node_count > 1 for tree in dense.estimators_)
+    sparse = clone(model).fit(X_sparse, treatment=treatment, y=y)
+
+    assert_array_almost_equal(sparse.predict(X_sparse), dense.predict(X))
+
+
 @pytest.mark.parametrize("field", ["treatment", "y", "sample_weight"])
 def test_uplift_forest_checks_lengths_before_sampling(field):
     X, treatment, y = _make_binary_feature_data(n_samples=1000)

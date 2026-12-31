@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
 from numpy import float32 as DTYPE
+from scipy.sparse import issparse
 from sklearn.ensemble._forest import ForestRegressor, MAX_INT
 from sklearn.utils import check_array, check_consistent_length, check_random_state
 
@@ -72,9 +73,9 @@ def _parallel_build_tree(tree, X, treatment, y, control_name, sample_weight):
     """
     if tree.honesty or tree.criterion == "IDDP":
         # Not shuffled: the split would reuse the seed and repeat the permutation.
-        idx = np.arange(len(X))
+        idx = np.arange(X.shape[0])
     else:
-        idx = check_random_state(tree.random_state).choice(len(X), len(X))
+        idx = check_random_state(tree.random_state).choice(X.shape[0], X.shape[0])
     t_sub = treatment[idx]
     groups = set(t_sub)
     if control_name not in groups or len(groups) < 2:
@@ -195,7 +196,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         """Fit the forest.
 
         Args:
-            X (np.ndarray): feature matrix
+            X (np.ndarray or scipy.sparse matrix): feature matrix
             treatment (np.ndarray): treatment vector, includes the control group
             y (np.ndarray): binary outcome vector
             sample_weight (np.ndarray): optional sample weights
@@ -205,7 +206,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         # NaNs are handled natively by the kernel trees (see
         # ``_KernelUpliftTreeClassifier``); keep them through forest validation.
         X = check_array(
-            X, accept_sparse=False, dtype=DTYPE, ensure_all_finite="allow-nan"
+            X, accept_sparse="csr", dtype=DTYPE, ensure_all_finite="allow-nan"
         )
         treatment = np.asarray(treatment)
         y = np.asarray(y)
@@ -248,7 +249,7 @@ class _KernelUpliftRandomForestClassifier(SerializableLearner, ForestRegressor):
         """Predict per-treatment uplift.
 
         Args:
-            X (np.ndarray): feature matrix
+            X (np.ndarray or scipy.sparse matrix): feature matrix
             full_output (bool): if True return the full frame (per-group
                 probabilities, recommended treatment, deltas, ``max_delta``);
                 otherwise return only the delta columns as an array.
@@ -383,7 +384,7 @@ class UpliftRandomForestClassifier(_KernelUpliftRandomForestClassifier):
         # The legacy forest clamps max_features to the feature count; the kernel
         # tree validates 0 < max_features <= n_features strictly. Clamp for the
         # tree build, then restore so get_params / clone report the original.
-        n_features = np.asarray(X).shape[1]
+        n_features = (X if issparse(X) else np.asarray(X)).shape[1]
         orig_max_features = self.max_features
         if (
             isinstance(self.max_features, (int, np.integer))

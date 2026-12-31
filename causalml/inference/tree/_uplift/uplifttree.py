@@ -16,6 +16,7 @@ from typing import Union
 
 import numpy as np
 from numpy import float32 as DTYPE
+from scipy.sparse import issparse
 from scipy.stats import norm
 from sklearn.model_selection import train_test_split
 from sklearn.utils import check_array
@@ -27,6 +28,14 @@ from causalml.inference.serialization import SerializableLearner
 from ._tree import BaseUpliftDecisionTree
 from .._tree._tree import Tree, build_pruned_tree_from_mask
 from ..utils import _check_fraction
+
+
+def _as_lookup_input(X):
+    """``X`` as the kernel needs it to look up the nodes of a row: dense or CSR."""
+    if issparse(X):
+        # The tree is grown on CSC.
+        return X.tocsr().astype(DTYPE, copy=False)
+    return np.ascontiguousarray(X, dtype=DTYPE)
 
 
 class _UpliftTreeNode:
@@ -129,7 +138,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         """Fit the uplift tree.
 
         Args:
-            X (np.ndarray): feature matrix
+            X (np.ndarray or scipy.sparse matrix): feature matrix
             treatment (np.ndarray): treatment vector, includes the control group
             y (np.ndarray): binary outcome vector (coerced to {0, 1})
             sample_weight (np.ndarray): optional sample weights
@@ -300,14 +309,14 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
 
         :meth:`_honest_reestimate` would store 0.0 for that group, so the parent
         becomes a leaf instead. As in the re-estimation, rows with zero weight do not
-        count and ``X_est`` must be dense. A group without any estimation rows is
-        ignored, because no node could provide its rate. Only the presence of the
-        groups is read, not the outcomes, so the tree stays honest.
+        count. A group without any estimation rows is ignored, because no node could
+        provide its rate. Only the presence of the groups is read, not the outcomes,
+        so the tree stays honest.
         """
         tree = self.tree_
         if tree.node_count == 1:  # no split to undo
             return
-        leaf_ids = tree.apply(np.ascontiguousarray(X_est, dtype=DTYPE))
+        leaf_ids = tree.apply(_as_lookup_input(X_est))
         in_group = ~np.isnan(y_est)
         if sample_weight is not None:
             in_group &= np.asarray(sample_weight)[:, None] > 0
@@ -349,8 +358,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         tree, so the assignment mutates the leaf estimates the predictions read.
         Internal nodes are included because :meth:`prune` can turn them into leaves.
         """
-        X_est = np.ascontiguousarray(X_est, dtype=DTYPE)
-        leaf_ids = self.tree_.apply(X_est)
+        leaf_ids = self.tree_.apply(_as_lookup_input(X_est))
         value = self.tree_.value  # (node_count, n_groups, 1), writable view
         n_nodes = self.tree_.node_count
         left, right = self.tree_.children_left, self.tree_.children_right
@@ -382,7 +390,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         tally each group by its non-NaN column in ``y_2dim`` -- the same routing
         the honest re-estimation uses. Returns an ``(n_nodes, n_groups)`` array.
         """
-        dpath = self.tree_.decision_path(np.ascontiguousarray(X_enc, dtype=DTYPE))
+        dpath = self.tree_.decision_path(_as_lookup_input(X_enc))
         counts = np.zeros((self.tree_.node_count, self.n_outputs_), dtype=np.int64)
         for g in range(self.n_outputs_):
             mask = ~np.isnan(y_2dim[:, g])
@@ -485,7 +493,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         match bit-for-bit here.)
 
         Args:
-            X (np.ndarray): validation feature matrix.
+            X (np.ndarray or scipy.sparse matrix): validation feature matrix.
             treatment (np.ndarray): validation treatment vector (incl. control).
             y (np.ndarray): validation binary outcome vector.
             minGain (float): a split is kept only if it raises the summed child
@@ -527,7 +535,7 @@ class _KernelUpliftTreeClassifier(SerializableLearner, BaseUpliftDecisionTree):
         best_t = np.where(diffs[rows, best_t - 1] > 0, best_t, 0)  # 0 == control
 
         # Validation per-node, per-group counts and positive-outcome rates.
-        dpath = tree.decision_path(X)  # sparse (n_val, n_nodes)
+        dpath = tree.decision_path(_as_lookup_input(X))  # sparse (n_val, n_nodes)
         n_val = np.zeros((n_nodes, n_groups))
         p_val = np.zeros((n_nodes, n_groups))
         for g in range(n_groups):
