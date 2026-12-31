@@ -314,13 +314,14 @@ def check_treatment_vector(treatment, control_name=None):
         ), "Control group level {} not found in treatment vector.".format(control_name)
 
 
-def check_p_conditions(p, t_groups, allow_zero=False):
+def check_p_conditions(p, t_groups, allow_zero=False, allow_one=False):
     """Validate propensity scores.
 
     Args:
         p (np.ndarray, pd.Series, pl.Series, or dict): propensity scores.
         t_groups (np.ndarray): unique non-control treatment group labels.
         allow_zero (bool): whether to allow zero propensity scores.
+        allow_one (bool): whether to allow propensity scores of one.
     """
     eps = np.finfo(float).eps
 
@@ -343,8 +344,13 @@ def check_p_conditions(p, t_groups, allow_zero=False):
         lower_bound_valid = (
             ((p_np == 0) | (p_np > eps)).all() if allow_zero else (p_np > eps).all()
         )
+        upper_bound_valid = (
+            ((p_np == 1) | (p_np < 1 - eps)).all()
+            if allow_one
+            else (p_np < 1 - eps).all()
+        )
         assert (
-            lower_bound_valid and (p_np < 1 - eps).all()
+            lower_bound_valid and upper_bound_valid
         ), "The values of p should lie within the valid propensity interval."
 
     if isinstance(p, _allowed_tuple):
