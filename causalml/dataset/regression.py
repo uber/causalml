@@ -193,7 +193,7 @@ def simulate_unrelated_treatment_control(n=1000, p=5, sigma=1.0, adj=0.0):
 def simulate_hidden_confounder(n=10000, p=5, sigma=1.0, adj=0.0):
     """Synthetic dataset with a hidden confounder biasing treatment.
 
-    From Louizos et al. (2018) "Causal Effect Inference with Deep Latent-Variable Models"
+    From Louizos et al. (2017) "Causal Effect Inference with Deep Latent-Variable Models"
 
     The outcome model uses ``2 * w - 2`` where eq. 11 of the paper has ``2 * t - 1``. With the
     paper's term, the treatment effect is nearly constant across the hidden confounder.
