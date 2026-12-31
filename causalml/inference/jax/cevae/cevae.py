@@ -27,6 +27,7 @@ from causalml.inference.meta.utils import convert_pd_to_np
 from causalml.inference._arg_order import shim_arg_order
 from causalml.inference.jax.cevae.losses import cevae_loss
 from causalml.inference.jax.cevae.modeling import Guide, Model, PreWhitener
+from causalml.inference.jax.utils import validate_binary
 
 logger = logging.getLogger(__name__)
 
@@ -158,11 +159,23 @@ class CEVAE:
             treatment: Binary treatment vector of shape ``(n,)``.
             y: Outcome vector of shape ``(n,)``.
             p: Ignored (kept for API compatibility with meta-learners).
+
+        Raises:
+            ValueError: If treatment has values other than 0 and 1, or if y does not
+                fit ``outcome_dist``: ``"bernoulli"`` needs 0 and 1, and
+                ``"exponential"`` needs values that are not negative.
         """
         X, treatment, y = convert_pd_to_np(X, treatment, y)
+        validate_binary(treatment, "treatment")
         X = X.astype(np.float32)
         treatment = treatment.astype(np.float32).reshape(-1)
         y = y.astype(np.float32).reshape(-1)
+        if self.outcome_dist == "bernoulli":
+            validate_binary(y, "y with outcome_dist='bernoulli'")
+        elif self.outcome_dist == "exponential" and (y < 0).any():
+            raise ValueError(
+                "y with outcome_dist='exponential' must not have negative values."
+            )
 
         n, feature_dim = X.shape
         self._feature_dim = feature_dim
