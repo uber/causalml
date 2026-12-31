@@ -297,13 +297,15 @@ def predict_positive_proba(model, X):
 
 
 def check_treatment_vector(treatment, control_name=None):
-    """Assert that *treatment* has at least two unique levels.
+    """Check that *treatment* has no missing values and at least two unique levels.
 
     Args:
         treatment (np.array, pd.Series, or pl.Series): a treatment vector.
         control_name (str or int, optional): name of the control group.
     """
     t = to_numpy(treatment)
+    if pd.isna(t).any():
+        raise ValueError("Treatment vector has missing values.")
     n_unique_treatments = np.unique(t).shape[0]
     assert n_unique_treatments > 1, "Treatment vector must have at least two levels."
     if control_name is not None:

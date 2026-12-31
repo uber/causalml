@@ -58,6 +58,7 @@ from causalml.inference.meta import BaseDRClassifier
 from causalml.inference.meta import XGBDRRegressor
 from causalml.inference.meta.explainer import Explainer
 from causalml.inference.meta.utils import (
+    check_treatment_vector,
     concat_treatment_col,
     predict_positive_proba,
     prepend_column,
@@ -1638,6 +1639,22 @@ def _mixed_dtype_data(n=600, n_treatments=2, seed=RANDOM_SEED):
         + rng.normal(scale=0.5, size=n)
     )
     return X, treatment, y
+
+
+@pytest.mark.parametrize(
+    "treatment, control_name",
+    [
+        (np.array([0, 1, np.nan]), 0),
+        (pd.Series([0, 1, pd.NA], dtype="Int64"), 0),
+        (pd.Series([False, True, pd.NA], dtype="boolean"), False),
+        (np.array(["control", "a", None], dtype=object), "control"),
+        (pd.Series(["control", "a", pd.NA], dtype="string"), "control"),
+    ],
+)
+def test_check_treatment_vector_rejects_missing_values(treatment, control_name):
+    with pytest.raises(ValueError, match="missing values"):
+        check_treatment_vector(treatment, control_name)
+    check_treatment_vector(treatment[:2], control_name)
 
 
 def test_concat_treatment_col_and_prepend_column_keep_pandas_dtypes():
