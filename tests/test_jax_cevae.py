@@ -114,7 +114,8 @@ def test_cevae_jax_recovers_positive_ate():
 
 
 @pytest.mark.jax
-def test_cevae_jax_save_load(tmp_path):
+@pytest.mark.parametrize("relative", [False, True])
+def test_cevae_jax_save_load(tmp_path, monkeypatch, relative):
     """Round-trip through orbax should preserve predictions bit-for-bit."""
     np.random.seed(0)
     y, X, treatment, _, _, _ = simulate_hidden_confounder(
@@ -132,7 +133,8 @@ def test_cevae_jax_save_load(tmp_path):
     cevae.fit(X=X, treatment=treatment, y=y)
     ate_before = float(np.mean(cevae.predict(X)))
 
-    ckpt_dir = tmp_path / "cevae_ckpt"
+    monkeypatch.chdir(tmp_path)
+    ckpt_dir = "cevae_ckpt" if relative else tmp_path / "cevae_ckpt"
     cevae.save(ckpt_dir)
 
     cevae2 = CEVAEJax(

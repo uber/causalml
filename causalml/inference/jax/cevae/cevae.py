@@ -16,6 +16,7 @@ References:
 from __future__ import annotations
 
 import logging
+import os
 
 import numpy as np
 import jax
@@ -29,6 +30,12 @@ from causalml.inference.jax.cevae.losses import cevae_loss
 from causalml.inference.jax.cevae.modeling import Guide, Model, PreWhitener
 
 logger = logging.getLogger(__name__)
+
+
+def _checkpoint_path(path):
+    """Make a local path absolute, as orbax requires. Keep URLs such as gs://bucket/model."""
+    path = str(path)
+    return path if "://" in path else os.path.abspath(path)
 
 
 class _CEVAENet(nnx.Module):
@@ -319,12 +326,16 @@ class CEVAE:
     # ------------------------------------------------------------------
 
     def save(self, path):
-        """Saves parameters to an orbax checkpoint directory."""
+        """Saves parameters to an orbax checkpoint directory.
+
+        Args:
+            path: Directory where the checkpoint will be written. It must not exist yet.
+        """
         import orbax.checkpoint as ocp
 
         if self._net is None:
             raise RuntimeError("Call fit() before save().")
-        path = str(path)
+        path = _checkpoint_path(path)
         state = nnx.state(self._net)
         checkpointer = ocp.StandardCheckpointer()
         checkpointer.save(path, state)
@@ -339,7 +350,7 @@ class CEVAE:
         """
         import orbax.checkpoint as ocp
 
-        path = str(path)
+        path = _checkpoint_path(path)
         self._feature_dim = feature_dim
         self._net = self._build_net(feature_dim)
         state = nnx.state(self._net)
