@@ -2739,6 +2739,39 @@ def test_classifier_single_outcome_arm(meta_learner, outcome_learner, arm, outco
         assert effects.mean() == pytest.approx(expected, abs=0.05)
 
 
+@pytest.mark.parametrize(
+    "outcome_learner",
+    [
+        DecisionTreeClassifier(max_depth=2, random_state=0),
+        LGBMClassifier(n_estimators=10, verbosity=-1, n_jobs=2, random_state=0),
+    ],
+    ids=["tree", "lightgbm"],
+)
+@pytest.mark.parametrize("outcome", [0, 1])
+def test_BaseSClassifier_single_outcome_pair(outcome_learner, outcome):
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(600, 2))
+    treatment = np.tile([0, 1, 2], 200)
+    y = np.where(treatment == 2, rng.binomial(1, 0.3, size=600), outcome)
+
+    learner = BaseSClassifier(learner=outcome_learner)
+    effects, control_proba, treated_proba = learner.fit_predict(
+        X, treatment=treatment, y=y, return_components=True
+    )
+
+    np.testing.assert_allclose(control_proba[1], outcome, atol=1e-9)
+    np.testing.assert_allclose(treated_proba[1], outcome, atol=1e-9)
+    np.testing.assert_array_equal(effects[:, 0], 0)
+
+    # The other pair has both outcomes and keeps the probabilities of its model.
+    mixed_model = learner.models[2]
+    expected = (
+        mixed_model.predict_proba(prepend_column(1.0, X))[:, 1]
+        - mixed_model.predict_proba(prepend_column(0.0, X))[:, 1]
+    )
+    np.testing.assert_array_equal(effects[:, 1], expected)
+
+
 def test_BaseXClassifier_logs_probabilities_of_single_outcome_arm(monkeypatch):
     logged = {}
     monkeypatch.setattr(
