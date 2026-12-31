@@ -288,6 +288,33 @@ def test_BaseTLearner(generate_regression_data):
     assert ape(tau.mean(), ate_p) < ERROR_THRESHOLD
 
 
+@pytest.mark.parametrize(
+    ("learner_cls", "estimator"),
+    [
+        (BaseTRegressor, LinearRegression()),
+        (BaseTClassifier, LogisticRegression()),
+    ],
+)
+def test_tlearner_fit_predict_rejects_return_ci_with_components(learner_cls, estimator):
+    model = learner_cls(learner=estimator)
+
+    X = np.array([[0.0], [1.0], [2.0], [3.0]])
+    treatment = np.array([0, 1, 0, 1])
+    y = np.array([0, 1, 0, 1])
+
+    with pytest.raises(
+        ValueError,
+        match="return_ci and return_components cannot both be True",
+    ):
+        model.fit_predict(
+            X=X,
+            treatment=treatment,
+            y=y,
+            return_ci=True,
+            return_components=True,
+        )
+
+
 def test_BaseTRegressor(generate_regression_data):
     y, X, treatment, tau, b, e = generate_regression_data()
 
