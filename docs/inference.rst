@@ -20,14 +20,23 @@ follows the same interface.
 
 The default analytic intervals for the T- and X-learners use training
 residuals, which can be small enough to make intervals too narrow with
-flexible outcome models such as ``XGBRegressor``. Plug-in ATE estimates can
-still suffer from regularization bias under confounding, which out-of-fold
-residuals or bootstrapping alone cannot remove.
+flexible outcome models such as ``XGBRegressor``. The plug-in ATE estimates
+are non-orthogonal, so regularization bias under confounding can still cause
+undercoverage with out-of-fold residuals or bootstrapping.
 
 * For the T-learner, fit on one set of rows and call ``estimate_ate()`` on
   held-out rows with ``pretrain=True``. It computes residuals on those rows.
-  This does not address the X-learner's residual problem because it reuses
-  the residual variances stored during ``fit()``.
+  The default X-learner interval reuses the residual variances stored during
+  ``fit()``.
+* For T- and X-regressors, pass ``residual_folds=k`` (an integer of at least
+  two) to use out-of-fold residual variances in the analytic interval. This
+  adds about ``k`` fits per outcome model on the supplied rows, including with
+  ``pretrain=True``, and leaves the point estimate unchanged. The folds are
+  shuffled with seed 0 within each arm, treating rows as independent as in
+  the default interval. Use this option with ``bootstrap_ci=False`` and outcome
+  models that work with scikit-learn's ``cross_val_predict``. A model
+  or pipeline step wrapped in scikit-learn's ``FrozenEstimator`` is never
+  refitted, so its residuals are not out-of-fold.
 * For either learner, use ``bootstrap_ci=True`` to obtain a bootstrap interval.
 * Consider an orthogonal estimator such as ``BaseDRLearner`` or
   ``TMLELearner``. Pass a ``cv`` splitter to ``TMLELearner`` to obtain
