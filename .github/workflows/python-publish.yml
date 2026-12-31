@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]  # macos-13 removed (deprecated)
+        os: [ubuntu-latest, windows-latest, macos-latest]  # macos-14 retired Nov 2026
 
     steps:
       - uses: actions/checkout@v6
