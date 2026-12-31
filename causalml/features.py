@@ -1,3 +1,4 @@
+from enum import Enum
 import logging
 import numpy as np
 import pandas as pd
@@ -7,25 +8,16 @@ from sklearn import base
 logger = logging.getLogger("causalml")
 
 
-NAN_INT = -98765  # A random integer to impute missing values with
+class _MissingCategory(Enum):
+    # Enum members retain their identity when a fitted encoder is pickled.
+    MISSING = 1
 
 
-def _fillna_nan_int(x):
-    """Replace missing values in a column with NAN_INT.
-
-    Categories may not include NAN_INT. String, boolean, and some nullable
-    integer columns cannot represent it, so cast to object before filling.
-    """
-    if isinstance(x.dtype, pd.CategoricalDtype) or (
-        x.hasnans
-        and (
-            pd.api.types.is_string_dtype(x.dtype)
-            or pd.api.types.is_bool_dtype(x.dtype)
-            or pd.api.types.is_integer_dtype(x.dtype)
-        )
-    ):
-        return x.astype(object).where(x.notna(), NAN_INT)
-    return x.fillna(NAN_INT)
+def _fill_missing_category(x):
+    """Keep missing values distinct from every numeric or string category."""
+    if isinstance(x.dtype, pd.CategoricalDtype) or x.hasnans:
+        return x.astype(object).where(x.notna(), _MissingCategory.MISSING)
+    return x
 
 
 class LabelEncoder(base.BaseEstimator):
@@ -63,8 +55,7 @@ class LabelEncoder(base.BaseEstimator):
             max_label (int): maximum label
         """
 
-        # NaN cannot be used as a key for dict. So replace it with a random integer.
-        label_count = _fillna_nan_int(x).value_counts()
+        label_count = _fill_missing_category(x).value_counts()
         n_uniq = label_count.shape[0]
 
         label_count = label_count[label_count >= self.min_obs]
@@ -93,7 +84,7 @@ class LabelEncoder(base.BaseEstimator):
         Returns:
             x (pandas.Series): a column with labels.
         """
-        return _fillna_nan_int(x).map(self.label_encoders[i]).fillna(0)
+        return _fill_missing_category(x).map(self.label_encoders[i]).fillna(0)
 
     def _validate_columns(self, X):
         if not hasattr(self, "feature_names_in_"):
@@ -159,7 +150,7 @@ class LabelEncoder(base.BaseEstimator):
             ) = self._get_label_encoder_and_max(X[col])
 
             X[col] = (
-                _fillna_nan_int(X[col])
+                _fill_missing_category(X[col])
                 .map(self.label_encoders[i])
                 .fillna(0)
                 .astype(float)

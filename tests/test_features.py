@@ -327,6 +327,21 @@ def test_OneHotEncoder_set_params_min_obs(method, old, new):
     np.testing.assert_array_equal(result.toarray(), expected)
 
 
+@pytest.mark.parametrize("encoder_class", [LabelEncoder, OneHotEncoder])
+def test_missing_category_distinct_from_negative_code(encoder_class):
+    df = pd.DataFrame({"code": [1, 1, 1, -98765, None]})
+    encoder = encoder_class(min_obs=1)
+    result = encoder.fit_transform(df)
+    transformed = encoder.fit(df).transform(df)
+    if encoder_class is OneHotEncoder:
+        result, transformed = result.toarray(), transformed.toarray()
+        assert result.shape == (5, 2)
+    else:
+        result, transformed = result.values, transformed.values
+    assert np.unique(result, axis=0).shape[0] == 3
+    np.testing.assert_array_equal(transformed, result)
+
+
 @pytest.mark.parametrize("include_category", [False, True])
 def test_load_data_nullable_numeric_features(include_category):
     df = pd.DataFrame(
