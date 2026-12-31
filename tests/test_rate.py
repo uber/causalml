@@ -118,6 +118,21 @@ def test_get_toc_of_a_constant_model_is_exactly_zero(data, normalize):
     assert (toc["const"] == 0).all()
 
 
+@pytest.mark.parametrize("normalize", [False, True])
+def test_get_toc_of_a_constant_effect_is_exactly_zero(normalize):
+    df = pd.DataFrame({"tau": 0.1, "model": range(7), "const": 0.5})
+    toc = get_toc(df, normalize=normalize)
+
+    assert (toc == 0).all(axis=None)
+
+
+def test_get_toc_normalize_keeps_small_differences_between_effects():
+    df = pd.DataFrame({"tau": [0.1 + 1e-9, 0.1, 0.1, 0.1], "model": [4, 3, 2, 1]})
+    toc = get_toc(df, normalize=True)
+
+    assert np.allclose(toc["model"], [0, 1, 1 / 3, 1 / 9, 0])
+
+
 def test_get_toc_normalize_keeps_small_effects_and_partial_ties():
     df = pd.DataFrame({"tau": [3e-12, 1e-12, 0.0, 0.0], "model": [2, 2, 1, 1]})
     toc = get_toc(df, normalize=True)
