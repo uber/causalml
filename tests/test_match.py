@@ -896,6 +896,43 @@ def test_nearest_neighbor_match_with_integer_scores(
     assert matched["score"].dtype == df["score"].dtype
 
 
+@pytest.mark.parametrize("dtype", ["bool", "boolean", "Sparse[bool]"])
+@pytest.mark.parametrize("treatment_to_control", [True, False])
+@pytest.mark.parametrize(
+    "caliper, pairs", [(0, [[0, 3], [1, 2]]), (3, [[0, 3], [1, 2], [4, 5]])]
+)
+def test_nearest_neighbor_match_with_boolean_scores(
+    dtype, treatment_to_control, caliper, pairs
+):
+    df = pd.DataFrame(
+        {
+            "treatment": [1, 1, 0, 0, 1, 0],
+            "score": pd.Series([True, False, False, True, True, False], dtype=dtype),
+        }
+    )
+    if not treatment_to_control:
+        df["treatment"] = 1 - df["treatment"]
+
+    matcher = NearestNeighborMatch(
+        caliper=caliper, shuffle=False, treatment_to_control=treatment_to_control
+    )
+    matched = matcher.match(df, treatment_col="treatment", score_cols=["score"])
+
+    assert matcher.matched_indexes_.values.tolist() == pairs
+    expected = [source for source, _ in pairs] + [target for _, target in pairs]
+    pd.testing.assert_frame_equal(matched, df.loc[expected])
+
+
+def test_nearest_neighbor_match_skips_missing_boolean_scores():
+    scores = pd.array([True, None, False, None, True], dtype="boolean")
+    df = pd.DataFrame({"treatment": [1, 1, 0, 0, 0], "score": scores})
+
+    matcher = NearestNeighborMatch(caliper=0, shuffle=False)
+    matched = matcher.match(df, treatment_col="treatment", score_cols=["score"])
+
+    pd.testing.assert_frame_equal(matched, df.loc[[0, 4]])
+
+
 def test_nearest_neighbor_match_tells_large_integer_scores_apart():
     # The three scores are equal as floats, but only the last control is a match.
     df = pd.DataFrame({"treatment": [1, 0, 0], "score": [2**60 + 1, 2**60, 2**60 + 1]})

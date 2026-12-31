@@ -284,7 +284,11 @@ class NearestNeighborMatch:
             # unpack score_cols for the single-variable matching case
             score_col = score_cols[0]
             score_dtype = match_to[score_col].dtype
-            if (
+            if pd.api.types.is_bool_dtype(score_dtype):
+                # Booleans cannot be subtracted, so match them as 0 and 1.
+                match_from = match_from.astype("int64")
+                match_to = match_to.astype("int64")
+            elif (
                 pd.api.types.is_signed_integer_dtype(score_dtype)
                 and not isinstance(score_dtype, pd.SparseDtype)
                 and score_dtype.itemsize < 8
