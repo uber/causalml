@@ -16,6 +16,7 @@ except ValueError as exc:
     handle_xgboost_error(exc)
 from scipy.stats import entropy
 from colorsys import hsv_to_rgb
+import operator
 
 from causalml.inference.meta import (
     BaseXRegressor,
@@ -239,6 +240,12 @@ def distr_plot_single_sim(
         linewidth (int, optional): line width for plotting
         bw_method (float, optional): parameter for kde
     """
+    if kind == "hist":
+        # A Python int also keeps bins + 1 from overflowing for small NumPy integers.
+        bins = operator.index(bins)
+        if bins < 1:
+            raise ValueError(f"bins must be positive, but was {bins}.")
+
     preds_for_plot = synthetic_preds.copy()
 
     # deleted generated data and assign actual value
@@ -281,7 +288,7 @@ def distr_plot_single_sim(
             elif kind == "hist":
                 plt.hist(
                     v,
-                    bins=np.linspace(global_lower, global_upper, bins),
+                    bins=np.linspace(global_lower, global_upper, bins + 1),
                     label=k,
                     histtype=histtype,
                     alpha=alpha,

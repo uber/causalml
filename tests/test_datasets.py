@@ -434,6 +434,31 @@ def test_distr_plot_single_sim_colors_every_entry(kwargs, getter, n_learners):
     assert plot(drop_learners=learners[:5]) == colors
 
 
+@pytest.mark.parametrize("bins", [1, 5, np.int8(127), np.uint8(255)])
+def test_distr_plot_single_sim_draws_the_requested_bins(bins):
+    # bins was used as the number of bin edges, so one bin too few was drawn.
+    preds = {"generated_data": {}, "Actuals": np.arange(30), "M": np.arange(10, 60)}
+    distr_plot_single_sim(preds, kind="hist", bins=bins, histtype="bar")
+    ax = plt.gca()
+    plt.close("all")
+
+    edges = np.linspace(*ax.get_xlim(), int(bins) + 1)
+    assert len(ax.containers) == 2
+    for bars in ax.containers:
+        np.testing.assert_allclose([bar.get_x() for bar in bars], edges[:-1])
+        np.testing.assert_allclose([bar.get_width() for bar in bars], np.diff(edges))
+
+
+@pytest.mark.parametrize(
+    "bins, error", [(0, ValueError), (-1, ValueError), (2.5, TypeError)]
+)
+def test_distr_plot_single_sim_rejects_invalid_bins(bins, error):
+    preds = {"generated_data": {}, "Actuals": np.arange(30)}
+    with pytest.raises(error):
+        distr_plot_single_sim(preds, kind="hist", bins=bins, histtype="bar")
+    assert not plt.get_fignums()
+
+
 def _single_uplift(direction, delta, positive_class_proportion):
     return _uplift({direction: delta}, positive_class_proportion)
 
