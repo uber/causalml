@@ -2111,3 +2111,22 @@ def test_kernel_uplift_tree_summary_keeps_small_p_values():
     tree.fit(rng.normal(size=(400, 2)), treatment=treatment, y=y)
     p_value = tree.fitted_uplift_tree.summary["upliftScore"][1]
     assert 0 < p_value < 1e-20
+
+
+def test_kernel_uplift_forest_apply_and_decision_path():
+    """The forest looks up the leaves of every tree, as scikit-learn's forests do."""
+    X, treatment, y = _make_binary_feature_data(n_samples=1000)
+    forest = UpliftRandomForestClassifier(
+        control_name=CONTROL_NAME,
+        n_estimators=3,
+        min_samples_leaf=50,
+        random_state=RANDOM_SEED,
+    ).fit(X, treatment=treatment, y=y)
+
+    leaves = forest.apply(X)
+    indicator, n_nodes_ptr = forest.decision_path(X)
+
+    assert leaves.shape == (X.shape[0], 3)
+    for i, tree in enumerate(forest.estimators_):
+        assert_array_equal(leaves[:, i], tree.apply(X))
+    assert indicator.shape == (X.shape[0], n_nodes_ptr[-1])
