@@ -1783,6 +1783,24 @@ def test_honest_uplift_tree_p_values_use_the_estimation_rows(estimation_sample_s
     assert_p_values(X[:900], treatment[:900], y[:900])
 
 
+def test_uplift_forest_trees_can_be_filled():
+    """`fill()` works for a tree of a forest, as for a single tree."""
+    X, treatment, y = _prune_data()
+    new = np.random.RandomState(RANDOM_SEED).rand(len(y)) < 0.5
+    forest = UpliftRandomForestClassifier(
+        control_name="control", n_estimators=2, random_state=RANDOM_SEED
+    ).fit(X=X[~new], treatment=treatment[~new], y=y[~new])
+    tree = forest.uplift_forest[0]
+
+    tree.fill(X=X[new], treatment=treatment[new], y=y[new])
+
+    rates = pd.Series(y[new]).groupby(treatment[new]).mean()
+    uplift = (rates.drop("control") - rates["control"]).max()
+    root = tree.fitted_uplift_tree
+    assert root.trueBranch is not None
+    assert root.summary["upliftScore"][0] == pytest.approx(uplift, abs=1e-4)
+
+
 def test_uplift_tree_prune_fraction_refit():
     """A second fit works and gives the same tree as a new estimator."""
     datasets = [
