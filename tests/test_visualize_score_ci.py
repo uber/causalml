@@ -307,3 +307,19 @@ def test_degenerate_resample_reports_no_p_value():
 
     assert out["se"].iloc[0] == 0
     assert np.isnan(out["p_value"].iloc[0])
+
+
+@pytest.mark.parametrize("value", [0.0, 0.3])
+def test_constant_model_reports_no_p_value(value):
+    # A constant score ranks nothing, but rounding makes the draws differ slightly.
+    rng = np.random.RandomState(RANDOM_SEED)
+    w = rng.randint(0, 2, 300)
+    y = rng.normal(size=300) + w
+    df = pd.DataFrame(
+        {"y": y, "w": w, "constant": value, "model": rng.normal(size=300)}
+    )
+
+    p_value = qini_score(df, return_ci=True, n_bootstrap=20, random_state=0)["p_value"]
+
+    assert np.isnan(p_value["constant"])
+    assert 0 < p_value["model"] <= 1

@@ -100,7 +100,8 @@ def _bootstrap_score_ci(
 
     Returns:
         (pandas.DataFrame): score, se, ci_lower, ci_upper and, when meaningful,
-            p_value, indexed by model
+            p_value (NaN for a model that gives every row the same score),
+            indexed by model
     """
     n = len(df)
     m = n // 2
@@ -113,6 +114,7 @@ def _bootstrap_score_ci(
         for model in point.index:
             boot_scores[model].append(resampled[model])
 
+    n_unique = df.nunique(dropna=False)
     z_crit = stats.norm.ppf(1 - alpha / 2)
     results = []
     for model in point.index:
@@ -131,7 +133,9 @@ def _bootstrap_score_ci(
             # on the same value — the honest answer is NaN. Dividing by a zero or NaN
             # standard error would report p = 0.0 next to NaN interval bounds, which
             # reads as certainty produced by the absence of a measurement.
-            if np.isfinite(se) and se > 0:
+            # A model that gives every row the same score ranks nothing. Its draws
+            # differ only by rounding error, so its standard error is just above zero.
+            if np.isfinite(se) and se > 0 and n_unique.get(model) != 1:
                 z_stat = estimate / se
                 row["p_value"] = 2 * stats.norm.sf(abs(z_stat))
             else:
