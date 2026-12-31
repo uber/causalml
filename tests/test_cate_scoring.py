@@ -95,6 +95,15 @@ def test_binary_cate_scores_reject_invalid_treatment(invalid):
         dr_score(df, X=X, p=p, **kwargs)
     with pytest.raises(ValueError, match="treatment.*0 or 1"):
         plug_in_t_score(df, X=X, **kwargs)
+    with pytest.raises(ValueError, match="treatment.*0 or 1"):
+        rlearner_score(
+            df,
+            X=X,
+            outcome_learner=LinearRegression(),
+            propensity_learner=DummyClassifier(),
+            n_folds=2,
+            random_state=RANDOM_SEED,
+        )
 
 
 def test_binary_cate_scores_accept_boolean_treatment():
@@ -105,6 +114,21 @@ def test_binary_cate_scores_accept_boolean_treatment():
     scores = dr_score(df, X=X, p=np.full(len(w), 0.5), **kwargs)
     assert scores["model"] == pytest.approx(0)
     assert plug_in_t_score(df, X=X, **kwargs)["model"] == pytest.approx(0)
+    scores = rlearner_score(
+        df,
+        X=np.zeros((len(w), 1)),
+        outcome_learner=LinearRegression(),
+        propensity_learner=DummyClassifier(),
+        n_folds=2,
+        random_state=RANDOM_SEED,
+    )
+    assert scores["model"] == pytest.approx(0)
+
+
+def test_rlearner_score_ignores_treatment_with_precomputed_residuals():
+    df = pd.DataFrame({"w": [0, 1, 2], "model": 1.0, "yr": 2.0, "wr": 0.5})
+    scores = rlearner_score(df, y_residual_col="yr", w_residual_col="wr")
+    assert scores["model"] == pytest.approx(2.25)
 
 
 def test_dr_score_keeps_repeated_users_out_of_training_folds():
