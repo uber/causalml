@@ -419,6 +419,35 @@ def test_drivlearner_propensity_series_match_rows_by_position(as_dict):
         np.testing.assert_allclose(result, expected)
 
 
+@pytest.mark.parametrize("kind", ["polars", "array and dict", "dict and array"])
+def test_drivlearner_accepts_propensity_types(kind):
+    X, assignment, treatment, y, p = _heterogeneous_iv_data(reverse_on_left=True, n=900)
+    data = dict(X=X, assignment=assignment, treatment=treatment, y=y)
+    data["pZ"] = np.where(X[:, 0] < 0, 0.4, 0.5)
+    if kind == "polars":
+        pl = pytest.importorskip("polars", reason="polars is not installed")
+        other = tuple(pl.Series(p_z) for p_z in p)
+    else:
+        other = (p[0], {1: p[1]}) if kind == "array and dict" else ({1: p[0]}, p[1])
+
+    def estimate(p):
+        learner = _driv_learner()
+        tau = learner.fit_predict(**data, p=p, seed=RANDOM_SEED)
+        ate = learner.estimate_ate(**data, p=p, pretrain=True)
+        bootstrapped = _driv_learner().bootstrap(**data, p=p, seed=RANDOM_SEED)
+        return tau, np.ravel(ate), bootstrapped
+
+    for actual, expected in zip(estimate(other), estimate(p)):
+        np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize("p", [([0.1] * 900, [0.5] * 900), (0.1, 0.5)])
+def test_drivlearner_rejects_unsupported_propensity_types(p):
+    X, assignment, treatment, y, _ = _heterogeneous_iv_data(reverse_on_left=True, n=900)
+    with pytest.raises(AssertionError, match="p must be an np.ndarray"):
+        _driv_learner().fit(X=X, assignment=assignment, treatment=treatment, y=y, p=p)
+
+
 def test_xgbdrivregressor_forwards_effect_model_options():
     preliminary = LinearRegression()
     learner = XGBDRIVRegressor(
