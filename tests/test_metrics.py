@@ -6,7 +6,29 @@ import pytest
 from numpy import isclose
 from causalml.metrics.classification import classification_metrics, logloss
 from causalml.metrics.regression import ape, gini, mape, regression_metrics, rmse, smape
-from causalml.metrics.visualize import qini_score
+from causalml.metrics.visualize import get_cumlift, get_qini, qini_score
+
+
+@pytest.mark.parametrize("metric", [get_cumlift, get_qini])
+@pytest.mark.parametrize("oracle", [False, True])
+def test_multi_model_curves_match_individual_rankings(metric, oracle):
+    df = pd.DataFrame(
+        {"a": [1, 1, 0, 0], "b": [0, 1, 1, 0], "treated": [1, 0, 1, 0]},
+        index=[3, 3, 1, 1],
+    )
+    if oracle:
+        df["effect"] = [1, -1, 2, 0]
+    else:
+        df["outcome"] = [1, 0, 0, 1]
+    original = df.copy()
+    kwargs = dict(
+        outcome_col="outcome", treatment_col="treated", treatment_effect_col="effect"
+    )
+    curves = metric(df, **kwargs)
+    for model, other in [("a", "b"), ("b", "a")]:
+        single = metric(df.drop(columns=other), **kwargs)
+        pd.testing.assert_frame_equal(curves[[model]], single)
+    pd.testing.assert_frame_equal(df, original)
 
 
 def test_qini_score():

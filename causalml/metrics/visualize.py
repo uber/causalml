@@ -155,8 +155,6 @@ def get_cumlift(
         treatment_effect_col=treatment_effect_col,
     )
 
-    df = df.copy()
-
     model_names = [
         x
         for x in df.columns
@@ -164,8 +162,13 @@ def get_cumlift(
     ]
 
     lift = []
-    for i, col in enumerate(model_names):
-        sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
+    value_cols = [treatment_effect_col] if use_oracle else [treatment_col, outcome_col]
+    for col in model_names:
+        sorted_df = (
+            df[[col, *value_cols]]
+            .sort_values(col, ascending=False)
+            .reset_index(drop=True)
+        )
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
 
@@ -317,8 +320,6 @@ def get_qini(
         treatment_effect_col=treatment_effect_col,
     )
 
-    df = df.copy()
-
     model_names = [
         x
         for x in df.columns
@@ -326,8 +327,13 @@ def get_qini(
     ]
 
     qini = []
-    for i, col in enumerate(model_names):
-        sorted_df = df.sort_values(col, ascending=False).reset_index(drop=True)
+    value_cols = [treatment_col, treatment_effect_col if use_oracle else outcome_col]
+    for col in model_names:
+        sorted_df = (
+            df[[col, *value_cols]]
+            .sort_values(col, ascending=False)
+            .reset_index(drop=True)
+        )
         sorted_df.index = sorted_df.index + 1
         scores = sorted_df[col].values
         w = sorted_df[treatment_col].values
