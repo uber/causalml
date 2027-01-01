@@ -459,6 +459,53 @@ def test_filter_order_3_scores_four_values_the_same_for_any_spacing(method):
     assert imp.loc["outlier", "score"] == pytest.approx(imp.loc["level", "score"])
 
 
+@pytest.mark.parametrize("method", ["KL", "ED", "Chi"])
+@pytest.mark.parametrize("column", [CONVERSION, "treatment_group_key"])
+def test_filter_d_leaves_out_rows_without_an_outcome_or_a_group(method, column):
+    """Such rows are in no arm of a bin, so they must not count towards its weight."""
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 4000
+    w = rng.randint(0, 2, n)
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "x": x,
+            "noise": rng.normal(size=n),
+            "treatment_group_key": np.where(w == 1, "treatment", "control"),
+            CONVERSION: (rng.uniform(size=n) < 0.2 + w * (0.2 + 0.2 * (x > 0))) * 1.0,
+        }
+    )
+    missing = rng.uniform(size=n) < 0.3
+    df[column] = df[column].mask(missing)
+    original = df.copy()
+
+    def scores(data):
+        return (
+            FilterSelect()
+            .filter_D(data, ["x", "noise"], CONVERSION, method=method)
+            .set_index("feature")["score"]
+        )
+
+    actual = scores(df)
+
+    assert actual["x"] > actual["noise"] > 0
+    pd.testing.assert_series_equal(actual, scores(df[~missing]))
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_filter_d_requires_outcomes_in_the_control_group():
+    df = pd.DataFrame(
+        {
+            "x": np.arange(20, dtype=float),
+            "treatment_group_key": ["control", "treatment"] * 10,
+            CONVERSION: [np.nan, 0, np.nan, 1] * 5,
+        }
+    )
+
+    with pytest.raises(ValueError, match="Control group 'control' not found"):
+        FilterSelect().filter_D(df, ["x"], CONVERSION)
+
+
 @pytest.mark.parametrize("method", ["F", "LR"])
 def test_filter_preserves_treatment_indicator_column(method):
     x = np.tile([-1, 1, -1, 1], 16)

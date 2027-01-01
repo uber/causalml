@@ -657,7 +657,8 @@ class FilterSelect:
         Rank features based on the chosen divergence measure.
 
         Args:
-            data (pd.Dataframe): DataFrame containing outcome, features, and experiment group
+            data (pd.Dataframe): DataFrame containing outcome, features, and experiment group.
+                Rows with a missing outcome or a missing experiment group are left out
             features (list of string): list of feature names, that are columns in the data DataFrame
             y_name (string): name of the outcome variable
             method (string, optional, default = 'KL'): taking one of the following values {'F', 'LR', 'KL', 'ED', 'Chi'}
@@ -687,9 +688,14 @@ class FilterSelect:
                 "the F and LR methods.".format(_DIVERGENCE_METHODS, method)
             )
 
+        # The bins count outcomes by group, so these rows are in no arm of a bin.
+        # Keeping them would lower the weight of the bins but not the score of the
+        # parent, and the gain could even become negative.
+        data = data.dropna(subset=[experiment_group_column, y_name])
+
         _check_binary_outcome(data[y_name], y_name)
 
-        treatment_groups = data[experiment_group_column].dropna()
+        treatment_groups = data[experiment_group_column]
 
         if not treatment_groups.eq(control_group).any():
             raise ValueError(
