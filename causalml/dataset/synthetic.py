@@ -1,3 +1,5 @@
+import inspect
+
 from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
@@ -42,6 +44,38 @@ def _validate_estimator_names(estimators):
             raise ValueError(f"Estimator name {name!r} is reserved for synthetic data.")
 
 
+def _call_with_optional_propensity(method, *, p, fallback_kwargs=None, **kwargs):
+    """Call an estimator method with propensity scores when supported.
+
+    Fall back only when the method's signature does not accept ``p``.
+    TypeErrors raised inside an estimator are allowed to propagate.
+    """
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        parameters = None
+
+    fallback_kwargs = fallback_kwargs if fallback_kwargs is not None else kwargs
+
+    if parameters is not None:
+        p_parameter = parameters.get("p")
+        accepts_p = (
+            p_parameter is not None
+            and p_parameter.kind != inspect.Parameter.POSITIONAL_ONLY
+        ) or any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        )
+
+        if accepts_p:
+            return method(p=p, **kwargs)
+
+        return method(**fallback_kwargs)
+
+        # If the signature cannot be inspected, pass p and propagate errors.
+        return method(p=p, **kwargs)
+
+
 def get_synthetic_preds(synthetic_data_func, n=1000, estimators={}):
     """Generate predictions for synthetic data using specified function (single simulation)
 
@@ -74,12 +108,13 @@ def get_synthetic_preds(synthetic_data_func, n=1000, estimators={}):
 
     if estimators:
         for name, learner in estimators.items():
-            try:
-                preds_dict[name] = learner.fit_predict(
-                    X=X, treatment=w, y=y, p=p_hat
-                ).flatten()
-            except TypeError:
-                preds_dict[name] = learner.fit_predict(X=X, treatment=w, y=y).flatten()
+            preds_dict[name] = _call_with_optional_propensity(
+                learner.fit_predict,
+                p=p_hat,
+                X=X,
+                treatment=w,
+                y=y,
+            ).flatten()
     else:
         for base_learner, label_l in zip(
             [BaseSRegressor, BaseTRegressor, BaseXRegressor, BaseRRegressor],
@@ -93,14 +128,13 @@ def get_synthetic_preds(synthetic_data_func, n=1000, estimators={}):
 
                 learner = base_learner(model())
                 model_name = "{} Learner ({})".format(label_l, label_m)
-                try:
-                    preds_dict[model_name] = learner.fit_predict(
-                        X=X, treatment=w, y=y, p=p_hat
-                    ).flatten()
-                except TypeError:
-                    preds_dict[model_name] = learner.fit_predict(
-                        X=X, treatment=w, y=y
-                    ).flatten()
+                preds_dict[model_name] = _call_with_optional_propensity(
+                    learner.fit_predict,
+                    p=p_hat,
+                    X=X,
+                    treatment=w,
+                    y=y,
+                ).flatten()
 
         learner = CausalTreeRegressor(random_state=RANDOM_SEED)
         preds_dict["Causal Tree"] = learner.fit_predict(X=X, treatment=w, y=y).flatten()
@@ -404,18 +438,24 @@ def get_synthetic_preds_holdout(
 
     if estimators:
         for name, learner in estimators.items():
-            try:
-                learner.fit(X=X_train, treatment=w_train, y=y_train, p=p_hat_train)
-            except TypeError:
-                learner.fit(X=X_train, treatment=w_train, y=y_train)
-            try:
-                preds_dict_train[name] = learner.predict(
-                    X=X_train, p=p_hat_train
-                ).flatten()
-                preds_dict_valid[name] = learner.predict(X=X_val, p=p_hat_val).flatten()
-            except TypeError:
-                preds_dict_train[name] = learner.predict(X=X_train).flatten()
-                preds_dict_valid[name] = learner.predict(X=X_val).flatten()
+            _call_with_optional_propensity(
+                learner.fit,
+                p=p_hat_train,
+                X=X_train,
+                treatment=w_train,
+                y=y_train,
+            )
+            preds_dict_train[name] = _call_with_optional_propensity(
+                learner.predict,
+                p=p_hat_train,
+                X=X_train,
+            ).flatten()
+
+            preds_dict_valid[name] = _call_with_optional_propensity(
+                learner.predict,
+                p=p_hat_val,
+                X=X_val,
+            ).flatten()
 
         return preds_dict_train, preds_dict_valid
 
@@ -432,22 +472,29 @@ def get_synthetic_preds_holdout(
                 learner = base_learner(model())
                 # fit the model on training data only
                 learner.fit(X=X_train, treatment=w_train, y=y_train)
-                try:
-                    preds_dict_train["{} Learner ({})".format(label_l, label_m)] = (
-                        learner.predict(X=X_train, p=p_hat_train).flatten()
-                    )
-                    preds_dict_valid["{} Learner ({})".format(label_l, label_m)] = (
-                        learner.predict(X=X_val, p=p_hat_val).flatten()
-                    )
-                except TypeError:
-                    preds_dict_train["{} Learner ({})".format(label_l, label_m)] = (
-                        learner.predict(
-                            X=X_train, treatment=w_train, y=y_train
-                        ).flatten()
-                    )
-                    preds_dict_valid["{} Learner ({})".format(label_l, label_m)] = (
-                        learner.predict(X=X_val, treatment=w_val, y=y_val).flatten()
-                    )
+                model_name = "{} Learner ({})".format(label_l, label_m)
+
+                preds_dict_train[model_name] = _call_with_optional_propensity(
+                    learner.predict,
+                    p=p_hat_train,
+                    fallback_kwargs={
+                        "X": X_train,
+                        "treatment": w_train,
+                        "y": y_train,
+                    },
+                    X=X_train,
+                ).flatten()
+
+                preds_dict_valid[model_name] = _call_with_optional_propensity(
+                    learner.predict,
+                    p=p_hat_val,
+                    fallback_kwargs={
+                        "X": X_val,
+                        "treatment": w_val,
+                        "y": y_val,
+                    },
+                    X=X_val,
+                ).flatten()
             else:
                 learner = base_learner(model())
                 learner.fit(X=X_train, p=p_hat_train, treatment=w_train, y=y_train)
