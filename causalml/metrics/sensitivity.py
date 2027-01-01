@@ -381,6 +381,9 @@ class SensitivityPlaceboTreatment(Sensitivity):
     def sensitivity_estimate(self):
         """Estimate the ATE and its confidence interval with a permuted treatment vector.
 
+        For binary treatment, the randomized assignment has a constant
+        propensity equal to the fraction assigned to the non-control group.
+
         Returns:
             (tuple): the ATE, its lower bound and its upper bound
         """
@@ -389,6 +392,12 @@ class SensitivityPlaceboTreatment(Sensitivity):
         treatment = self.df[self.treatment_col].values
         treatment_new = np.random.permutation(treatment)
         y = self.df[self.outcome_col].values
+
+        control_name = getattr(self.learner, "control_name", 0)
+        if len(np.unique(treatment_new)) == 2 and control_name in treatment_new:
+            # Permutation preserves group sizes but breaks the original
+            # association between treatment and covariates.
+            p = np.full(len(treatment_new), np.mean(treatment_new != control_name))
 
         ate_new, ate_new_lower, ate_new_upper = self.get_ate_ci(
             X=X, p=p, treatment=treatment_new, y=y
