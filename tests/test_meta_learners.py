@@ -1449,22 +1449,16 @@ def test_BaseRClassifier_uses_same_folds_for_propensity_and_outcome(monkeypatch)
     def capture_propensity_folds(self, X, treatment, cv=None, folds=None):
         captured["propensity_folds"] = folds
         self.propensity = {
-            group: np.full(len(treatment), 0.5)
-            for group in self.t_groups
+            group: np.full(len(treatment), 0.5) for group in self.t_groups
         }
 
     original_cross_val_predict = rlearner.cross_val_predict
 
     def capture_outcome_folds(estimator, X, y, cv, **kwargs):
-        outcome_splits = [
-            (train.copy(), test.copy())
-            for train, test in cv
-        ]
+        outcome_splits = [(train.copy(), test.copy()) for train, test in cv]
         captured.setdefault("outcome_splits", []).append(outcome_splits)
 
-        return original_cross_val_predict(
-            estimator, X, y, cv=outcome_splits, **kwargs
-        )
+        return original_cross_val_predict(estimator, X, y, cv=outcome_splits, **kwargs)
 
     monkeypatch.setattr(
         BaseRClassifier,
@@ -1488,9 +1482,7 @@ def test_BaseRClassifier_uses_same_folds_for_propensity_and_outcome(monkeypatch)
     model.fit(X=X, treatment=treatment, y=y, verbose=False)
 
     for i, group in enumerate(model.t_groups):
-        rows = np.flatnonzero(
-            (treatment == group) | (treatment == model.control_name)
-        )
+        rows = np.flatnonzero((treatment == group) | (treatment == model.control_name))
 
         propensity_splits = captured["propensity_folds"][group]
         outcome_splits = captured["outcome_splits"][i]
@@ -1527,6 +1519,7 @@ def test_rclassifier_cv_falls_back_to_treatment_stratification():
             [5, 5],
         )
 
+
 def test_rclassifier_cv_falls_back_to_kfold():
     treatment = np.array([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
     y = np.array([0, 0, 1, 1, 0, 0, 0, 1, 1, 1])
@@ -1556,6 +1549,7 @@ def test_rclassifier_cv_falls_back_to_kfold():
 
         assert np.unique(treatment[train_idx]).size == 2
         assert np.unique(y[train_idx]).size == 2
+
 
 def test_BaseRClassifier_with_sample_weights(generate_classification_data):
     rng = np.random.default_rng(RANDOM_SEED)

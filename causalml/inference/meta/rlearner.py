@@ -630,9 +630,7 @@ def _make_rclassifier_cv_splits(treatment, y, n_fold, random_state):
 
     # First try joint treatment/outcome stratification.
     joint_keys = list(zip(treatment.tolist(), y.tolist()))
-    key_to_label = {
-        key: index for index, key in enumerate(dict.fromkeys(joint_keys))
-    }
+    key_to_label = {key: index for index, key in enumerate(dict.fromkeys(joint_keys))}
     joint_labels = np.asarray([key_to_label[key] for key in joint_keys])
     joint_counts = np.bincount(joint_labels)
 
