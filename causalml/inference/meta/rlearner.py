@@ -598,6 +598,93 @@ class BaseRRegressor(BaseRLearner):
         )
 
 
+def _make_rclassifier_cv_splits(treatment, y, n_fold, random_state):
+    """Create safe cross-fitting splits for a treatment-control subset."""
+    treatment = np.asarray(treatment)
+    y = np.asarray(y)
+
+    if len(treatment) != len(y):
+        raise ValueError("treatment and y must have the same length.")
+
+    if n_fold < 2 or n_fold > len(y):
+        raise ValueError(
+            "n_fold must be at least 2 and no greater than the number of rows."
+        )
+
+    if np.unique(treatment).size != 2:
+        raise ValueError(
+            "Each treatment-control subset must contain both treatment groups."
+        )
+
+    if np.unique(y).size != 2:
+        raise ValueError(
+            "Each treatment-control subset must contain both outcome classes."
+        )
+
+    def valid_training_folds(splits):
+        return all(
+            np.unique(treatment[train_idx]).size == 2
+            and np.unique(y[train_idx]).size == 2
+            for train_idx, _ in splits
+        )
+
+    # First try joint treatment/outcome stratification.
+    joint_keys = list(zip(treatment.tolist(), y.tolist()))
+    key_to_label = {
+        key: index for index, key in enumerate(dict.fromkeys(joint_keys))
+    }
+    joint_labels = np.asarray([key_to_label[key] for key in joint_keys])
+    joint_counts = np.bincount(joint_labels)
+
+    splits = None
+
+    if joint_counts.min() >= n_fold:
+        splitter = StratifiedKFold(
+            n_splits=n_fold,
+            shuffle=True,
+            random_state=random_state,
+        )
+        candidate = list(splitter.split(np.zeros(len(y)), joint_labels))
+
+        if valid_training_folds(candidate):
+            splits = candidate
+
+    # Next try treatment-only stratification.
+    treatment_counts = np.unique(treatment, return_counts=True)[1]
+
+    if splits is None and treatment_counts.min() >= n_fold:
+        splitter = StratifiedKFold(
+            n_splits=n_fold,
+            shuffle=True,
+            random_state=random_state,
+        )
+        candidate = list(splitter.split(np.zeros(len(y)), treatment))
+
+        if valid_training_folds(candidate):
+            splits = candidate
+
+    # Finally try ordinary KFold.
+    if splits is None:
+        splitter = KFold(
+            n_splits=n_fold,
+            shuffle=True,
+            random_state=random_state,
+        )
+        candidate = list(splitter.split(np.zeros(len(y))))
+
+        if valid_training_folds(candidate):
+            splits = candidate
+
+    if splits is None:
+        raise ValueError(
+            "Unable to create cross-validation folds whose training "
+            "partitions contain both treatment groups and both outcome "
+            "classes. Reduce n_fold or provide more observations."
+        )
+
+    return splits
+
+
 class BaseRClassifier(BaseRLearner):
     """A parent class for R-learner classifier classes."""
 
@@ -677,14 +764,42 @@ class BaseRClassifier(BaseRLearner):
 
         self.model_p = self._make_propensity_model()
 
-        self.cv = StratifiedKFold(
-            n_splits=self.n_fold, shuffle=True, random_state=self.random_state
-        )
+        # Build one set of folds per treatment-control pair.
+        # Reuse these exact folds for propensity and outcome cross-fitting.
+        splits, folds = {}, {}
+
+        for group in self.t_groups:
+            rows = np.flatnonzero(
+                (treatment_np == group) | (treatment_np == self.control_name)
+            )
+
+            treatment_filt = (treatment_np[rows] == group).astype(int)
+            y_filt = y_np[rows]
+
+            # Local indices within this treatment-control subset.
+            splits[group] = _make_rclassifier_cv_splits(
+                treatment=treatment_filt,
+                y=y_filt,
+                n_fold=self.n_fold,
+                random_state=self.random_state,
+            )
+
+            # Convert to global indices for _set_crossfit_propensity().
+            folds[group] = [
+                (rows[train_idx], rows[test_idx])
+                for train_idx, test_idx in splits[group]
+            ]
+
         if p is None:
-            self._set_crossfit_propensity(X=X, treatment=treatment_np, cv=self.cv)
+            self._set_crossfit_propensity(
+                X=X,
+                treatment=treatment_np,
+                folds=folds,
+            )
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
+
             # Propensity models and scores from an earlier fit belong to other data.
             self.propensity_model = None
             self.propensity = {}
@@ -715,7 +830,7 @@ class BaseRClassifier(BaseRLearner):
                 self.model_mu,
                 X_filt,
                 y_filt,
-                cv=self.cv,
+                cv=splits[group],
                 method="predict_proba",
                 n_jobs=self.cv_n_jobs,
             )[:, 1]
