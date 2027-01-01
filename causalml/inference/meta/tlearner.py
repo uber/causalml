@@ -150,6 +150,7 @@ class BaseTLearner(BaseLearner):
                 filter_mask(X, treatment_mask), y_np[treatment_mask]
             )
 
+        self.bootstrap_models_ = None
         if store_bootstraps:
             self.fit_bootstrap_ensemble(
                 X=X,
@@ -162,9 +163,22 @@ class BaseTLearner(BaseLearner):
                 ),
                 n_jobs=n_jobs,
             )
-        else:
-            self.bootstrap_models_ = None
+            try:
+                for learner_b in self.bootstrap_models_:
+                    self._check_bootstrap_groups(self.t_groups, learner_b.t_groups)
+            except ValueError:
+                self.bootstrap_models_ = None
+                raise
         return self
+
+    @staticmethod
+    def _check_bootstrap_groups(expected, actual):
+        # A missing arm can otherwise broadcast a single column into multiple arms.
+        if not np.array_equal(expected, actual):
+            raise ValueError(
+                "Bootstrap sample does not contain all expected treatment groups. "
+                "Increase bootstrap_size or use a different confidence interval method."
+            )
 
     def _compute_bootstrap_ci(self, X):
         """Compute bootstrap CI using stored ensemble.
@@ -182,6 +196,7 @@ class BaseTLearner(BaseLearner):
             (n_rows(X), self.t_groups.shape[0], len(self.bootstrap_models_))
         )
         for b, learner_b in enumerate(self.bootstrap_models_):
+            self._check_bootstrap_groups(self.t_groups, learner_b.t_groups)
             te_bootstraps[:, :, b] = learner_b.predict(X)
         te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
         te_upper = np.percentile(te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2)
@@ -306,23 +321,28 @@ class BaseTLearner(BaseLearner):
 
             logger.info("Bootstrap Confidence Intervals")
             rng = check_random_state(self.random_state)
-            for i in tqdm(range(n_bootstraps)):
-                te_b = self.bootstrap(
-                    X, treatment_np, y_np, size=bootstrap_size, rng=rng
+            try:
+                for i in tqdm(range(n_bootstraps)):
+                    te_b = self.bootstrap(
+                        X, treatment_np, y_np, size=bootstrap_size, rng=rng
+                    )
+                    self._check_bootstrap_groups(t_groups_global, self.t_groups)
+                    te_bootstraps[:, :, i] = te_b
+
+                te_lower = np.percentile(
+                    te_bootstraps, (self.ate_alpha / 2) * 100, axis=2
                 )
-                te_bootstraps[:, :, i] = te_b
-
-            te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
-            te_upper = np.percentile(
-                te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
-            )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.model_c = deepcopy(model_c_global)
-            self.models_c = {group: self.model_c for group in self.t_groups}
-            self.models_t = deepcopy(models_t_global)
+                te_upper = np.percentile(
+                    te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
+                )
+            finally:
+                # set member variables back to global (currently last bootstrapped outcome)
+                self.t_groups = t_groups_global
+                self._classes = _classes_global
+                self.model_c = deepcopy(model_c_global)
+                self.models_c = {group: self.model_c for group in self.t_groups}
+                self.models_t = deepcopy(models_t_global)
+                self.bootstrap_models_ = None
 
             return (te, te_lower, te_upper)
 
@@ -417,26 +437,28 @@ class BaseTLearner(BaseLearner):
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
 
             rng = check_random_state(self.random_state)
-            for n in tqdm(range(n_bootstraps)):
-                ate_b = self.bootstrap(
-                    X, treatment_np, y_np, size=bootstrap_size, rng=rng
+            try:
+                for n in tqdm(range(n_bootstraps)):
+                    ate_b = self.bootstrap(
+                        X, treatment_np, y_np, size=bootstrap_size, rng=rng
+                    )
+                    self._check_bootstrap_groups(t_groups_global, self.t_groups)
+                    ate_bootstraps[:, n] = ate_b.mean(axis=0)
+
+                ate_lower = np.percentile(
+                    ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
                 )
-                ate_bootstraps[:, n] = ate_b.mean(axis=0)
-
-            ate_lower = np.percentile(
-                ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
-            )
-            ate_upper = np.percentile(
-                ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
-            )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.model_c = deepcopy(model_c_global)
-            self.models_c = {group: self.model_c for group in self.t_groups}
-            self.models_t = deepcopy(models_t_global)
-            self.bootstrap_models_ = bootstrap_models_global
+                ate_upper = np.percentile(
+                    ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
+                )
+            finally:
+                # set member variables back to global (currently last bootstrapped outcome)
+                self.t_groups = t_groups_global
+                self._classes = _classes_global
+                self.model_c = deepcopy(model_c_global)
+                self.models_c = {group: self.model_c for group in self.t_groups}
+                self.models_t = deepcopy(models_t_global)
+                self.bootstrap_models_ = bootstrap_models_global
 
             return ate, ate_lower, ate_upper
 
