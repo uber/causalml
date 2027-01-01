@@ -16,7 +16,7 @@ from causalml.inference.meta.utils import (
     n_rows,
     predict_positive_proba,
     prepend_column,
-    to_numpy,
+    to_vector,
 )
 from causalml.metrics import regression_metrics, classification_metrics
 
@@ -94,7 +94,7 @@ class BaseSLearner(BaseLearner):
         """
         X = collect_if_lazy(X)
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
+        treatment_np = to_vector(treatment)
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
         self._classes = {group: i for i, group in enumerate(self.t_groups)}
@@ -107,9 +107,9 @@ class BaseSLearner(BaseLearner):
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = filter_mask(treatment, mask)
             X_filt = filter_mask(X, mask)
-            y_filt = filter_mask(y, mask)
+            y_filt = to_vector(filter_mask(y, mask))
 
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (to_vector(treatment_filt) == group).astype(int)
             X_new = concat_treatment_col(w, X_filt)
             self.models[group].fit(X_new, y_filt)
         return self
@@ -147,11 +147,11 @@ class BaseSLearner(BaseLearner):
             yhat_ts[group] = model.predict(X_new_t)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
                 w = (treatment_filt_np == group).astype(int)
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
 
                 yhat = np.zeros_like(y_filt, dtype=float)
                 yhat[w == 0] = yhat_cs[group][mask][w == 0]
@@ -207,8 +207,8 @@ class BaseSLearner(BaseLearner):
         if not return_ci:
             return te
         else:
-            treatment_np = to_numpy(treatment)
-            y_np = to_numpy(y)
+            treatment_np = to_vector(treatment)
+            y_np = to_vector(y)
 
             t_groups_global = self.t_groups
             _classes_global = self._classes
@@ -270,8 +270,8 @@ class BaseSLearner(BaseLearner):
                 X, treatment, y, return_components=True
             )
 
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         ate = np.zeros(self.t_groups.shape[0])
         ate_lb = np.zeros(self.t_groups.shape[0])
@@ -408,11 +408,11 @@ class BaseSClassifier(BaseSLearner):
             yhat_ts[group] = predict_positive_proba(model, X_new_t)
 
             if y is not None and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
                 w = (treatment_filt_np == group).astype(int)
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
 
                 yhat = np.zeros_like(y_filt, dtype=float)
                 yhat[w == 0] = yhat_cs[group][mask][w == 0]

@@ -16,6 +16,7 @@ from causalml.inference.meta.utils import (
     filter_mask,
     filter_index,
     to_numpy,
+    to_vector,
 )
 from causalml.propensity import compute_propensity_score
 
@@ -258,7 +259,7 @@ class BaseLearner(SerializableLearner, BaseEstimator, metaclass=ABCMeta):
             y (np.array, pd.Series, or pl.Series): an outcome vector
         """
         logger.info("Generating propensity score")
-        treatment_np = to_numpy(treatment)
+        treatment_np = to_vector(treatment)
         p = dict()
         p_model = dict()
         for group in self.t_groups:

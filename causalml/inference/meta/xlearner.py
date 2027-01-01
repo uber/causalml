@@ -12,7 +12,7 @@ from causalml.inference.meta.utils import (
     filter_mask,
     n_rows,
     predict_positive_proba,
-    to_numpy,
+    to_vector,
 )
 from causalml.metrics import regression_metrics, classification_metrics
 
@@ -97,12 +97,12 @@ class BaseXLearner(BaseLearner):
                 "`treatment_effect_learner` must be specified."
             )
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
+        treatment_np = to_vector(treatment)
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
 
         if p is None:
-            self._set_propensity_models(X=X, treatment=treatment_np, y=to_numpy(y))
+            self._set_propensity_models(X=X, treatment=treatment_np, y=to_vector(y))
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
@@ -148,7 +148,7 @@ class BaseXLearner(BaseLearner):
         # model_mu_c is trained on control only (identical across groups) — fit once.
         control_mask = treatment_np == self.control_name
         X_control = filter_mask(X, control_mask)
-        y_control = to_numpy(filter_mask(y, control_mask))
+        y_control = to_vector(filter_mask(y, control_mask))
         self.model_mu_c = deepcopy(_control_outcome_learner)
         self.model_mu_c.fit(X_control, y_control)
         self.models_mu_c = {group: self.model_mu_c for group in self.t_groups}
@@ -161,11 +161,11 @@ class BaseXLearner(BaseLearner):
             treatment_filt = filter_mask(treatment, mask)
             X_filt = filter_mask(X, mask)
             y_filt = filter_mask(y, mask)
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (to_vector(treatment_filt) == group).astype(int)
 
             X_filt_c = filter_mask(X_filt, w == 0)
             X_filt_t = filter_mask(X_filt, w == 1)
-            y_filt_np = to_numpy(y_filt)
+            y_filt_np = to_vector(y_filt)
 
             # Train treatment outcome model
             self.models_mu_t[group].fit(
@@ -235,11 +235,11 @@ class BaseXLearner(BaseLearner):
             te[:, i] = np.ravel(_te)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
                 X_filt = filter_mask(X, mask)
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
@@ -309,8 +309,8 @@ class BaseXLearner(BaseLearner):
         if not return_ci:
             return te
         else:
-            treatment_np = to_numpy(treatment)
-            y_np = to_numpy(y)
+            treatment_np = to_vector(treatment)
+            y_np = to_vector(y)
 
             t_groups_global = self.t_groups
             _classes_global = self._classes
@@ -414,7 +414,7 @@ class BaseXLearner(BaseLearner):
                 X, treatment, y, p, return_components=True
             )
 
-        treatment_np = to_numpy(treatment)
+        treatment_np = to_vector(treatment)
 
         if p is None:
             p = self.propensity
@@ -456,7 +456,7 @@ class BaseXLearner(BaseLearner):
         if not bootstrap_ci:
             return ate, ate_lb, ate_ub
         else:
-            y_np = to_numpy(y)
+            y_np = to_vector(y)
             t_groups_global = self.t_groups
             _classes_global = self._classes
             model_mu_c_global = self.model_mu_c
@@ -615,12 +615,12 @@ class BaseXClassifier(BaseXLearner):
         )
 
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
+        treatment_np = to_vector(treatment)
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
 
         if p is None:
-            self._set_propensity_models(X=X, treatment=treatment_np, y=to_numpy(y))
+            self._set_propensity_models(X=X, treatment=treatment_np, y=to_vector(y))
             p = self.propensity
         else:
             p = self._format_p(p, self.t_groups)
@@ -644,7 +644,7 @@ class BaseXClassifier(BaseXLearner):
         # model_mu_c is trained on control only (identical across groups) — fit once.
         control_mask = treatment_np == self.control_name
         X_control = filter_mask(X, control_mask)
-        y_control = to_numpy(filter_mask(y, control_mask))
+        y_control = to_vector(filter_mask(y, control_mask))
         self.model_mu_c = deepcopy(_control_outcome_learner)
         self.model_mu_c.fit(X_control, y_control)
         self.models_mu_c = {group: self.model_mu_c for group in self.t_groups}
@@ -658,11 +658,11 @@ class BaseXClassifier(BaseXLearner):
             treatment_filt = filter_mask(treatment, mask)
             X_filt = filter_mask(X, mask)
             y_filt = filter_mask(y, mask)
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (to_vector(treatment_filt) == group).astype(int)
 
             X_filt_c = filter_mask(X_filt, w == 0)
             X_filt_t = filter_mask(X_filt, w == 1)
-            y_filt_np = to_numpy(y_filt)
+            y_filt_np = to_vector(y_filt)
 
             # Train treatment outcome model
             self.models_mu_t[group].fit(
@@ -738,11 +738,11 @@ class BaseXClassifier(BaseXLearner):
             te[:, i] = np.ravel(_te)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
                 X_filt = filter_mask(X, mask)
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
