@@ -459,3 +459,56 @@ def test_dataframe_with_irregular_column_labels_matches_array(columns):
     ]
 
     np.testing.assert_array_equal(*predictions)
+
+
+@pytest.mark.parametrize("seed", [None, RANDOM_SEED, "rng"])
+def test_fit_nuisance_models_share_folds(seed):
+    random_state = np.random.RandomState(RANDOM_SEED) if seed == "rng" else seed
+    rng = np.random.default_rng(RANDOM_SEED)
+    n = 100
+    X = np.arange(n, dtype=float).reshape(-1, 1)
+    treatment = rng.permutation(np.repeat([0, 1], n // 2))
+    y = rng.normal(size=n)
+    seen = {"outcome": {}, "propensity": {}}
+
+    class OutcomeRecorder:
+        def fit(self, X_w, y_train):
+            self.rows_ = tuple(int(v) for v in X_w[:, 0])
+            self.mean_ = float(np.mean(y_train))
+            return self
+
+        def predict(self, X_w):
+            for row in X_w[:, 0]:
+                seen["outcome"][int(row)] = self.rows_
+            # Return treatment-dependent values so tau_pred is non-zero.
+            return self.mean_ + X_w[:, 1]
+
+    class PropensityRecorder:
+        def fit(self, X_train, w_train):
+            self.rows_ = tuple(int(v) for v in X_train[:, 0])
+            self.rate_ = float(np.mean(w_train))
+            return self
+
+        def predict_proba(self, X_test):
+            for row in X_test[:, 0]:
+                seen["propensity"][int(row)] = self.rows_
+            return np.column_stack(
+                (
+                    np.full(len(X_test), 1.0 - self.rate_),
+                    np.full(len(X_test), self.rate_),
+                )
+            )
+
+    learner = PolicyLearner(
+        outcome_learner=OutcomeRecorder(),
+        treatment_learner=PropensityRecorder(),
+        n_fold=5,
+        random_state=random_state,
+    )
+    learner.fit(X, treatment=treatment, y=y)
+
+    assert len(seen["outcome"]) == n
+    assert len(seen["propensity"]) == n
+    for row in range(n):
+        assert row not in seen["outcome"][row]
+        assert seen["outcome"][row] == seen["propensity"][row]
