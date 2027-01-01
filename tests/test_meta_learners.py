@@ -1249,6 +1249,57 @@ def test_TMLELearner_accepts_single_columns(make_column, as_column, segmented):
     np.testing.assert_allclose(learner.estimate_ate(X, **data, **kwargs), expected)
 
 
+SINGLE_COLUMN_LEARNERS = {
+    "S": lambda: BaseSRegressor(LinearRegression()),
+    "T": lambda: BaseTRegressor(LinearRegression()),
+    "X": lambda: BaseXRegressor(LinearRegression()),
+    "R": lambda: BaseRRegressor(LinearRegression(), random_state=RANDOM_SEED),
+    "DR": lambda: BaseDRRegressor(LinearRegression()),
+    "S classifier": lambda: BaseSClassifier(LogisticRegression()),
+    "T classifier": lambda: BaseTClassifier(LogisticRegression()),
+    "X classifier": lambda: BaseXClassifier(
+        outcome_learner=LogisticRegression(), effect_learner=LinearRegression()
+    ),
+    "R classifier": lambda: BaseRClassifier(
+        outcome_learner=LogisticRegression(),
+        effect_learner=LinearRegression(),
+        random_state=RANDOM_SEED,
+    ),
+    "DR classifier": lambda: BaseDRClassifier(
+        control_outcome_learner=LogisticRegression(),
+        treatment_outcome_learner=LogisticRegression(),
+        treatment_effect_learner=LinearRegression(),
+    ),
+}
+
+
+@pytest.mark.parametrize("as_column", ["y", "treatment"])
+@pytest.mark.parametrize("make_column", [np.vstack, pd.DataFrame])
+@pytest.mark.parametrize("name", SINGLE_COLUMN_LEARNERS)
+def test_meta_learners_accept_single_columns(name, make_column, as_column):
+    rng = np.random.RandomState(RANDOM_SEED)
+    n = 300
+    X = rng.normal(size=(n, 2))
+    treatment = rng.binomial(1, 0.5, n)
+    y = X[:, 0] + treatment * (1 + X[:, 1]) + rng.normal(size=n)
+    if name.endswith("classifier"):
+        y = (y > 0).astype(int)
+    data = {"y": y, "treatment": treatment, "p": np.full(n, 0.5)}
+    seed = {"seed": RANDOM_SEED} if name.startswith("DR") else {}
+
+    def estimates():
+        learner = SINGLE_COLUMN_LEARNERS[name]()
+        cate = learner.fit_predict(X, **data, **seed)
+        return cate, learner.estimate_ate(X, **data, **seed)
+
+    expected_cate, expected_ate = estimates()
+    data[as_column] = make_column(data[as_column])
+    assert data[as_column].shape == (n, 1)
+    cate, ate = estimates()
+    np.testing.assert_allclose(cate, expected_cate)
+    np.testing.assert_allclose(ate, expected_ate)
+
+
 def test_BaseSClassifier(generate_classification_data):
     np.random.seed(RANDOM_SEED)
 

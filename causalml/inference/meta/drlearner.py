@@ -26,6 +26,7 @@ from causalml.inference.meta.utils import (
     n_rows,
     predict_positive_proba,
     to_numpy,
+    to_vector,
 )
 from causalml.metrics import regression_metrics, classification_metrics
 from causalml.propensity import _validate_clip_bounds, compute_propensity_score
@@ -166,8 +167,8 @@ class BaseDRLearner(BaseLearner):
             )
         _validate_clip_bounds(self.p_clip_bounds)
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
@@ -414,10 +415,10 @@ class BaseDRLearner(BaseLearner):
             ].mean(axis=0)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
@@ -491,8 +492,8 @@ class BaseDRLearner(BaseLearner):
         if not return_ci:
             return te
         else:
-            treatment_np = to_numpy(treatment)
-            y_np = to_numpy(y)
+            treatment_np = to_vector(treatment)
+            y_np = to_vector(y)
 
             t_groups_global = self.t_groups
             _classes_global = self._classes
@@ -597,8 +598,8 @@ class BaseDRLearner(BaseLearner):
                 X, treatment, y, p, return_components=True, seed=seed
             )
 
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
         # Cached propensities are positional, even when we can recover the
         # original outcome folds for a permutation of the training rows.
         if p is None:
@@ -821,10 +822,10 @@ class BaseDRClassifier(BaseDRLearner):
             ].mean(axis=0)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)

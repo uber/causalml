@@ -27,6 +27,7 @@ from causalml.inference.meta.utils import (
     filter_mask,
     n_rows,
     to_numpy,
+    to_vector,
     get_xgboost_objective_metric,
     get_weighted_variance,
 )
@@ -133,8 +134,8 @@ class BaseRLearner(BaseLearner):
                 "must be specified."
             )
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         if sample_weight is not None:
             assert len(sample_weight) == len(
@@ -188,7 +189,7 @@ class BaseRLearner(BaseLearner):
         for group in self.t_groups:
             mask = (treatment_np == group) | (treatment_np == self.control_name)
             treatment_filt = filter_mask(treatment, mask)
-            treatment_filt_np = to_numpy(treatment_filt)
+            treatment_filt_np = to_vector(treatment_filt)
             X_filt = filter_mask(X, mask)
             y_filt = y_np[mask]
             p_filt = p[group][mask]
@@ -372,8 +373,8 @@ class BaseRLearner(BaseLearner):
         if not return_ci:
             return te
         else:
-            treatment_np = to_numpy(treatment)
-            y_np = to_numpy(y)
+            treatment_np = to_vector(treatment)
+            y_np = to_vector(y)
 
             t_groups_global = self.t_groups
             _classes_global = self._classes
@@ -457,8 +458,8 @@ class BaseRLearner(BaseLearner):
             The mean and confidence interval (LB, UB) of the ATE estimate.
         """
         X = collect_if_lazy(X)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         if pretrain:
             if treatment is None:
@@ -663,8 +664,8 @@ class BaseRClassifier(BaseRLearner):
         """
         X = collect_if_lazy(X)
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         if sample_weight is not None:
             assert len(sample_weight) == len(
@@ -705,7 +706,7 @@ class BaseRClassifier(BaseRLearner):
             X_filt = filter_mask(X, mask)
             y_filt = y_np[mask]
             p_filt = p[group][mask]
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (to_vector(treatment_filt) == group).astype(int)
 
             if verbose:
                 logger.info(
@@ -887,8 +888,8 @@ class XGBRRegressor(BaseRRegressor):
         """
         X = collect_if_lazy(X)
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         # initialize equal sample weight if it's not provided, for simplicity purpose
         sample_weight = (
@@ -952,7 +953,7 @@ class XGBRRegressor(BaseRRegressor):
                 treatment_np == self.control_name
             )
             treatment_filt = filter_mask(treatment, treatment_mask)
-            w = (to_numpy(treatment_filt) == group).astype(int)
+            w = (to_vector(treatment_filt) == group).astype(int)
 
             X_filt = filter_mask(X, treatment_mask)
             y_filt = y_np[treatment_mask]

@@ -28,7 +28,7 @@ from causalml.inference.meta.utils import (
     filter_mask,
     n_rows,
     predict_positive_proba,
-    to_numpy,
+    to_vector,
 )
 from causalml.metrics import regression_metrics, classification_metrics
 
@@ -115,8 +115,8 @@ class BaseTLearner(BaseLearner):
                 "must be specified."
             )
         check_treatment_vector(treatment, self.control_name)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         self.t_groups = np.unique(treatment_np[treatment_np != self.control_name])
         self.t_groups.sort()
@@ -227,10 +227,10 @@ class BaseTLearner(BaseLearner):
             yhat_ts[group] = self.models_t[group].predict(X)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)
@@ -285,8 +285,8 @@ class BaseTLearner(BaseLearner):
         if return_ci and return_components:
             raise ValueError("return_ci and return_components cannot both be True.")
         X = collect_if_lazy(X)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         self.fit(X, treatment_np, y_np)
         te = self.predict(
@@ -360,8 +360,8 @@ class BaseTLearner(BaseLearner):
             The mean and confidence interval (LB, UB) of the ATE estimate.
         """
         X = collect_if_lazy(X)
-        treatment_np = to_numpy(treatment)
-        y_np = to_numpy(y)
+        treatment_np = to_vector(treatment)
+        y_np = to_vector(y)
 
         if pretrain:
             te, yhat_cs, yhat_ts = self.predict(
@@ -541,10 +541,10 @@ class BaseTClassifier(BaseTLearner):
             yhat_ts[group] = predict_positive_proba(self.models_t[group], X)
 
             if (y is not None) and (treatment is not None) and verbose:
-                treatment_np = to_numpy(treatment)
+                treatment_np = to_vector(treatment)
                 mask = (treatment_np == group) | (treatment_np == self.control_name)
                 treatment_filt_np = treatment_np[mask]
-                y_filt = to_numpy(filter_mask(y, mask))
+                y_filt = to_vector(filter_mask(y, mask))
                 w = (treatment_filt_np == group).astype(int)
 
                 yhat = np.zeros_like(y_filt, dtype=float)

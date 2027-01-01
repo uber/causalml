@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 
 from packaging import version
+from sklearn.utils.validation import column_or_1d
 
 try:
     from xgboost import __version__ as xgboost_version
@@ -276,6 +277,25 @@ def to_numpy(obj):
         return obj.to_numpy()
 
     return np.asarray(obj)
+
+
+def to_vector(obj):
+    """Convert a treatment or outcome vector to a 1-D NumPy array.
+
+    A single column, such as ``df[["y"]]`` or an array of shape ``(n, 1)``, is
+    flattened because it would broadcast against a vector to an ``(n, n)`` matrix.
+
+    Args:
+        obj: a vector or a single column in any type supported by :func:`to_numpy`.
+             ``None`` is passed through.
+
+    Returns:
+        numpy.ndarray or None.
+
+    Raises:
+        ValueError: if *obj* has more than one column.
+    """
+    return None if obj is None else column_or_1d(to_numpy(obj))
 
 
 def predict_positive_proba(model, X):
