@@ -8,6 +8,8 @@ import pandas as pd
 import pytest
 from matplotlib.colors import to_hex
 
+import causalml.dataset.synthetic as synthetic_module
+
 from causalml.dataset import (
     simulate_nuisance_and_easy_treatment,
     simulate_hidden_confounder,
@@ -564,3 +566,138 @@ def test_uplift_preserves_numpy_random_state(generate):
         np.testing.assert_array_equal(np.random.random_sample(5), expected)
     finally:
         np.random.set_state(state)
+
+
+def _small_synthetic_data(n):
+    rng = np.random.RandomState(42)
+
+    X = rng.normal(size=(n, 3))
+    treatment = np.tile([0, 1], n // 2)
+    y = X[:, 0] + treatment + rng.normal(size=n)
+    tau = np.ones(n)
+    b = X[:, 0]
+    e = np.full(n, 0.5)
+
+    return y, X, treatment, tau, b, e
+
+
+class _FixedPropensityModel:
+    def fit_predict(self, X, treatment):
+        return np.full(len(treatment), 0.5)
+
+    def predict(self, X):
+        return np.full(len(X), 0.5)
+
+
+class _BrokenFitPredictEstimator:
+    def fit_predict(self, X, treatment, y, p=None):
+        if p is not None:
+            raise TypeError("internal TypeError in fit_predict")
+
+        return np.zeros(len(y))
+
+
+class _BrokenFitEstimator:
+    def fit(self, X, treatment, y, p=None):
+        if p is not None:
+            raise TypeError("internal TypeError in fit")
+
+        return self
+
+    def predict(self, X, p=None):
+        return np.zeros((len(X), 1))
+
+
+class _BrokenPredictEstimator:
+    def fit(self, X, treatment, y, p=None):
+        return self
+
+    def predict(self, X, p=None):
+        if p is not None:
+            raise TypeError("internal TypeError in predict")
+
+        return np.zeros((len(X), 1))
+
+
+class _NoPropensityEstimator:
+    def fit(self, X, treatment, y):
+        return self
+
+    def predict(self, X):
+        return np.zeros((len(X), 1))
+
+
+class _NoPropensityFitPredictEstimator:
+    def fit_predict(self, X, treatment, y):
+        return np.zeros(len(y))
+
+
+def test_get_synthetic_preds_propagates_internal_typeerror(monkeypatch):
+    monkeypatch.setattr(
+        synthetic_module,
+        "ElasticNetPropensityModel",
+        _FixedPropensityModel,
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="internal TypeError in fit_predict",
+    ):
+        synthetic_module.get_synthetic_preds(
+            _small_synthetic_data,
+            n=40,
+            estimators={"Broken": _BrokenFitPredictEstimator()},
+        )
+
+
+def test_get_synthetic_preds_holdout_propagates_fit_typeerror(monkeypatch):
+    monkeypatch.setattr(
+        synthetic_module,
+        "ElasticNetPropensityModel",
+        _FixedPropensityModel,
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="internal TypeError in fit",
+    ):
+        synthetic_module.get_synthetic_preds_holdout(
+            _small_synthetic_data,
+            n=40,
+            estimators={"Broken": _BrokenFitEstimator()},
+        )
+
+
+def test_get_synthetic_preds_holdout_propagates_predict_typeerror(monkeypatch):
+    monkeypatch.setattr(
+        synthetic_module,
+        "ElasticNetPropensityModel",
+        _FixedPropensityModel,
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="internal TypeError in predict",
+    ):
+        synthetic_module.get_synthetic_preds_holdout(
+            _small_synthetic_data,
+            n=40,
+            estimators={"Broken": _BrokenPredictEstimator()},
+        )
+
+
+def test_get_synthetic_preds_supports_estimators_without_p(monkeypatch):
+    monkeypatch.setattr(
+        synthetic_module,
+        "ElasticNetPropensityModel",
+        _FixedPropensityModel,
+    )
+
+    result = synthetic_module.get_synthetic_preds(
+        _small_synthetic_data,
+        n=40,
+        estimators={"NoPropensity": _NoPropensityFitPredictEstimator()},
+    )
+
+    assert "NoPropensity" in result
+    assert result["NoPropensity"].shape == (40,)
