@@ -1470,6 +1470,151 @@ def test_BaseRClassifier(generate_classification_data):
     assert auuc["tau_pred"] > 0.5
 
 
+def test_BaseRClassifier_handles_imbalanced_outcomes():
+    n = 100
+    X = np.arange(n, dtype=float).reshape(-1, 1)
+    treatment = np.tile([0, 1], n // 2)
+
+    # Put all positive outcomes in one KFold validation split.
+    cv = KFold(n_splits=5, shuffle=True, random_state=42)
+    _, test_idx = next(cv.split(X))
+
+    y = np.zeros(n, dtype=int)
+    y[test_idx[:5]] = 1
+
+    model = BaseRClassifier(
+        outcome_learner=LogisticRegression(),
+        effect_learner=LinearRegression(),
+        n_fold=5,
+        random_state=42,
+    )
+
+    model.fit(
+        X=X,
+        treatment=treatment,
+        y=y,
+        p=np.full(n, 0.5),
+        verbose=False,
+    )
+
+    assert model.model_mu is not None
+
+
+def test_BaseRClassifier_uses_same_folds_for_propensity_and_outcome(monkeypatch):
+    n = 100
+    rng = np.random.RandomState(42)
+
+    X = rng.normal(size=(n, 2))
+    treatment = np.tile([0, 1], n // 2)
+    y = np.tile([0, 0, 1, 1], n // 4)
+
+    captured = {}
+
+    def capture_propensity_folds(self, X, treatment, cv=None, folds=None):
+        captured["propensity_folds"] = folds
+        self.propensity = {
+            group: np.full(len(treatment), 0.5) for group in self.t_groups
+        }
+
+    original_cross_val_predict = rlearner.cross_val_predict
+
+    def capture_outcome_folds(estimator, X, y, cv, **kwargs):
+        outcome_splits = [(train.copy(), test.copy()) for train, test in cv]
+        captured.setdefault("outcome_splits", []).append(outcome_splits)
+
+        return original_cross_val_predict(estimator, X, y, cv=outcome_splits, **kwargs)
+
+    monkeypatch.setattr(
+        BaseRClassifier,
+        "_set_crossfit_propensity",
+        capture_propensity_folds,
+    )
+    monkeypatch.setattr(
+        rlearner,
+        "cross_val_predict",
+        capture_outcome_folds,
+    )
+
+    model = BaseRClassifier(
+        outcome_learner=LogisticRegression(),
+        effect_learner=LinearRegression(),
+        n_fold=5,
+        random_state=42,
+    )
+    model.cv_n_jobs = 1
+
+    model.fit(X=X, treatment=treatment, y=y, verbose=False)
+
+    for i, group in enumerate(model.t_groups):
+        rows = np.flatnonzero((treatment == group) | (treatment == model.control_name))
+
+        propensity_splits = captured["propensity_folds"][group]
+        outcome_splits = captured["outcome_splits"][i]
+
+        assert len(propensity_splits) == len(outcome_splits)
+
+        for (prop_train, prop_test), (out_train, out_test) in zip(
+            propensity_splits, outcome_splits
+        ):
+            np.testing.assert_array_equal(prop_train, rows[out_train])
+            np.testing.assert_array_equal(prop_test, rows[out_test])
+
+
+def test_rclassifier_cv_falls_back_to_treatment_stratification():
+    treatment = np.repeat([0, 1], 25)
+    y = np.zeros(50, dtype=int)
+    y[[0, 1, 2, 25, 26, 27]] = 1
+
+    splits = rlearner._make_rclassifier_cv_splits(
+        treatment=treatment,
+        y=y,
+        n_fold=5,
+        random_state=42,
+    )
+
+    assert len(splits) == 5
+
+    for train_idx, test_idx in splits:
+        assert np.unique(treatment[train_idx]).size == 2
+        assert np.unique(y[train_idx]).size == 2
+
+        np.testing.assert_array_equal(
+            np.bincount(treatment[test_idx], minlength=2),
+            [5, 5],
+        )
+
+
+def test_rclassifier_cv_falls_back_to_kfold():
+    treatment = np.array([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+    y = np.array([0, 0, 1, 1, 0, 0, 0, 1, 1, 1])
+
+    splits = rlearner._make_rclassifier_cv_splits(
+        treatment=treatment,
+        y=y,
+        n_fold=5,
+        random_state=42,
+    )
+
+    expected_splits = list(
+        KFold(
+            n_splits=5,
+            shuffle=True,
+            random_state=42,
+        ).split(np.zeros(len(y)))
+    )
+
+    assert len(splits) == 5
+
+    for (train_idx, test_idx), (expected_train, expected_test) in zip(
+        splits, expected_splits
+    ):
+        np.testing.assert_array_equal(train_idx, expected_train)
+        np.testing.assert_array_equal(test_idx, expected_test)
+
+        assert np.unique(treatment[train_idx]).size == 2
+        assert np.unique(y[train_idx]).size == 2
+
+
 def test_BaseRClassifier_with_sample_weights(generate_classification_data):
     rng = np.random.default_rng(RANDOM_SEED)
 
