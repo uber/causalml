@@ -598,7 +598,9 @@ class BaseRRegressor(BaseRLearner):
         )
 
 
-def _make_rclassifier_cv_splits(treatment, y, n_fold, random_state):
+def _make_rclassifier_cv_splits(
+    treatment, y, n_fold, random_state, stratify_joint=True
+):
     """Create safe cross-fitting splits for a treatment-control subset."""
     treatment = np.asarray(treatment)
     y = np.asarray(y)
@@ -628,40 +630,58 @@ def _make_rclassifier_cv_splits(treatment, y, n_fold, random_state):
             for train_idx, _ in splits
         )
 
-    # First try joint treatment/outcome stratification.
-    joint_keys = list(zip(treatment.tolist(), y.tolist()))
-    key_to_label = {key: index for index, key in enumerate(dict.fromkeys(joint_keys))}
-    joint_labels = np.asarray([key_to_label[key] for key in joint_keys])
-    joint_counts = np.bincount(joint_labels)
-
     splits = None
 
-    if joint_counts.min() >= n_fold:
-        splitter = StratifiedKFold(
-            n_splits=n_fold,
-            shuffle=True,
-            random_state=random_state,
-        )
-        candidate = list(splitter.split(np.zeros(len(y)), joint_labels))
+    if stratify_joint:
+        # First try joint treatment/outcome stratification.
+        joint_keys = list(zip(treatment.tolist(), y.tolist()))
+        key_to_label = {
+            key: index for index, key in enumerate(dict.fromkeys(joint_keys))
+        }
+        joint_labels = np.asarray([key_to_label[key] for key in joint_keys])
 
-        if valid_training_folds(candidate):
-            splits = candidate
+        if np.bincount(joint_labels).min() >= n_fold:
+            splitter = StratifiedKFold(
+                n_splits=n_fold,
+                shuffle=True,
+                random_state=random_state,
+            )
+            candidate = list(splitter.split(np.zeros(len(y)), joint_labels))
 
-    # Next try treatment-only stratification.
-    treatment_counts = np.unique(treatment, return_counts=True)[1]
+            if valid_training_folds(candidate):
+                splits = candidate
 
-    if splits is None and treatment_counts.min() >= n_fold:
-        splitter = StratifiedKFold(
-            n_splits=n_fold,
-            shuffle=True,
-            random_state=random_state,
-        )
-        candidate = list(splitter.split(np.zeros(len(y)), treatment))
+        # Fall back to treatment-only stratification.
+        treatment_counts = np.unique(treatment, return_counts=True)[1]
 
-        if valid_training_folds(candidate):
-            splits = candidate
+        if splits is None and treatment_counts.min() >= n_fold:
+            splitter = StratifiedKFold(
+                n_splits=n_fold,
+                shuffle=True,
+                random_state=random_state,
+            )
+            candidate = list(splitter.split(np.zeros(len(y)), treatment))
 
-    # Finally try ordinary KFold.
+            if valid_training_folds(candidate):
+                splits = candidate
+
+    else:
+        # A supplied propensity score means only outcome cross-fitting is needed.
+        # Preserve the previous outcome-only stratification behavior.
+        outcome_counts = np.unique(y, return_counts=True)[1]
+
+        if outcome_counts.min() >= n_fold:
+            splitter = StratifiedKFold(
+                n_splits=n_fold,
+                shuffle=True,
+                random_state=random_state,
+            )
+            candidate = list(splitter.split(np.zeros(len(y)), y))
+
+            if valid_training_folds(candidate):
+                splits = candidate
+
+    # Final fallback.
     if splits is None:
         splitter = KFold(
             n_splits=n_fold,
@@ -780,6 +800,7 @@ class BaseRClassifier(BaseRLearner):
                 y=y_filt,
                 n_fold=self.n_fold,
                 random_state=self.random_state,
+                stratify_joint=(p is None),
             )
 
             # Convert to global indices for _set_crossfit_propensity().
