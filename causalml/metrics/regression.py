@@ -111,6 +111,9 @@ def rmse(y, p):
 def gini(y, p):
     """Normalized Gini Coefficient.
 
+    Uses average ranks for ties. The normalized score is invariant to adding
+    a constant to the target and is defined for nonconstant zero-sum targets.
+
     Args:
         y (numpy.array): target of shape (n,) or (n, 1)
         p (numpy.array): prediction of shape (n,) or (n, 1)
@@ -133,27 +136,19 @@ def gini(y, p):
         # NaN when the constant is zero. Like a constant prediction,
         # it carries no ranking signal.
         return 0.0
-    n_samples = y.shape[0]
-    l_ones = np.linspace(1 / n_samples, 1, n_samples)
+    # In the ratio of Lorenz areas the shared target sum cancels. The
+    # remaining rank weights sum to zero, so remove the common offset
+    # before accumulating and keep the products bounded.
+    centered = y - (y.min() / 2 + y.max() / 2)
+    scaled = centered / np.max(np.abs(centered))
 
     def _gini_sorted_by(key):
-        # Bitwise inversion reverses integer order without overflowing
-        # at the minimum value or losing precision on large uint64 scores.
-        # NumPy cannot negate booleans, so they are inverted as well.
-        descending = ~key if key.dtype.kind in "biu" else -key
-        order = np.argsort(descending, kind="stable")
-        y_sorted = y[order]
-        # rows with tied keys have no order between them, so give each
-        # row in a tie the group's mean y; otherwise the result depends
-        # on the input row order (e.g. a constant prediction scores 1.0)
-        _, inverse, counts = np.unique(
-            key[order], return_inverse=True, return_counts=True
-        )
-        y_sorted = np.bincount(inverse, weights=y_sorted)[inverse] / counts[inverse]
-
-        # get Lorenz curve and Gini coefficient (area between curves)
-        lorenz = np.cumsum(y_sorted) / np.sum(y_sorted)
-        return np.sum(l_ones - lorenz)
+        # Each row contributes once for each smaller key and subtracts
+        # once for each larger key. Tied keys get identical weights.
+        _, inverse, counts = np.unique(key, return_inverse=True, return_counts=True)
+        ends = np.cumsum(counts)
+        weights = (ends - counts) - (len(y) - ends)
+        return np.sum(scaled * weights[inverse])
 
     # normalize to true Gini coefficient
     return _gini_sorted_by(p) / _gini_sorted_by(y)

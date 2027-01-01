@@ -231,6 +231,27 @@ def test_gini_perfect_and_untied_predictions_unchanged():
     assert isclose(gini(y, p), 0.6518378939231072)
 
 
+@pytest.mark.parametrize("offset", [0, -2, 10**15, 2**52])
+def test_gini_is_invariant_to_target_offset(offset):
+    y = np.array([1.0, 2.0, 3.0]) + offset
+    assert gini(y, [1, 2, 3]) == pytest.approx(1.0)
+    assert gini(y, [3, 2, 1]) == pytest.approx(-1.0)
+    assert gini(y, [1, 3, 2]) == pytest.approx(0.5)
+    assert gini(y, [1, 1, 1]) == pytest.approx(0.0)
+
+
+def test_gini_with_ties_matches_pairwise_ranking():
+    y = 2**52 + np.array([1.0, 2.0, 3.0, 2.0])
+    p = np.array([1, 1, 2, 0])
+    # Each pair contributes its target difference with the sign of the
+    # predicted ordering. A tie in the predictions contributes zero.
+    i, j = np.triu_indices(len(y), k=1)
+    delta = y[i] - y[j]
+    expected = np.sum(delta * np.sign(p[i] - p[j])) / np.sum(np.abs(delta))
+    assert gini(y, p) == pytest.approx(expected)
+    assert gini(y[::-1], p[::-1]) == pytest.approx(expected)
+
+
 @pytest.mark.parametrize(
     "y, p",
     [
