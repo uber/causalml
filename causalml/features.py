@@ -240,19 +240,21 @@ class OneHotEncoder(base.BaseEstimator):
                 without fitted column names must be refitted.
         """
         self.label_encoder._validate_columns(X)
-        X_new = None
+        blocks = []
         for i, col in enumerate(X.columns):
             X_col = self._transform_col(X[col], i)
             if X_col is not None:
-                if X_new is None:
-                    X_new = X_col
-                else:
-                    X_new = sparse.hstack((X_new, X_col))
+                blocks.append(X_col)
 
             logger.debug(
                 "{} --> {} features".format(col, self.label_encoder.label_maxes[i])
             )
 
+        # Stack once to avoid copying the accumulated matrix for each column.
+        if len(blocks) > 1:
+            return sparse.hstack(blocks, format="coo")
+
+        X_new = blocks[0] if blocks else None
         assert (
             X_new is not None
         ), "no column was transformed, please check your dataframe input"

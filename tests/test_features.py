@@ -355,3 +355,20 @@ def test_load_data_nullable_numeric_features(include_category):
     X = load_data(df, list(df.columns))
     assert np.issubdtype(X.dtype, np.number)
     np.testing.assert_allclose(X[:, :2], [[1, 1], [np.nan, 0], [3, np.nan]])
+
+
+def test_onehot_stacks_encoded_columns_once(monkeypatch):
+    df = pd.DataFrame(
+        {"a": [1, 1, 2], "constant": [0] * 3, "b": [2, 1, 1], "c": [1, 2, 1]}
+    )
+    calls = []
+    hstack = sparse.hstack
+
+    def record_stack(blocks, **kwargs):
+        calls.append(len(blocks))
+        return hstack(blocks, **kwargs)
+
+    monkeypatch.setattr(sparse, "hstack", record_stack)
+    result = OneHotEncoder(min_obs=1).fit_transform(df)
+    np.testing.assert_array_equal(result.toarray(), [[0, 1, 0], [0, 0, 1], [1, 0, 0]])
+    assert calls == [3]
