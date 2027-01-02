@@ -77,7 +77,7 @@ class PolicyLearner:
                 `sample_weight` as an input argument for `fit()`. Defaults to DecisionTreeClassifier
             clip_bounds (tuple, optional): lower and upper bounds for clipping propensity scores to avoid division by
                 zero in PolicyLearner.fit(). Must satisfy 0 < lower < upper < 1
-            n_fold (int, optional): the number of cross validation folds for outcome_learner
+            n_fold (int, optional): the number of cross-fitting folds for outcome_learner and treatment_learner
             random_state (int or RandomState, optional): a seed (int) or random number generator (RandomState)
                 for the cross validation folds and the default outcome and policy learners. Learners passed by
                 the caller keep their own random state
@@ -119,11 +119,11 @@ class PolicyLearner:
             )
         )
 
-    def _outcome_estimate(self, X, w, y):
+    def _outcome_estimate(self, X, w, y, folds):
         self._y_pred = np.zeros(len(y))
         self._tau_pred = np.zeros(len(y))
 
-        for train_index, test_index in self.cv.split(y):
+        for train_index, test_index in folds:
             X_train = _select_rows(X, train_index)
             X_test = _select_rows(X, test_index)
             w_train, w_test = w[train_index], w[test_index]
@@ -139,10 +139,10 @@ class PolicyLearner:
                 _append_treatment(X_test, np.ones(len(w_test)))
             ) - model_mu.predict(_append_treatment(X_test, np.zeros(len(w_test))))
 
-    def _treatment_estimate(self, X, w):
+    def _treatment_estimate(self, X, w, folds):
         self._w_pred = np.zeros(len(w))
 
-        for train_index, test_index in self.cv.split(w):
+        for train_index, test_index in folds:
             X_train = _select_rows(X, train_index)
             X_test = _select_rows(X, test_index)
             w_train, w_test = w[train_index], w[test_index]
@@ -198,16 +198,19 @@ class PolicyLearner:
             dhat = column_or_1d(dhat)
         check_consistent_length(X, treatment, y, p, dhat)
 
+        # Use the same cross-fitting folds for outcome and propensity models.
+        folds = list(self.cv.split(X, treatment))
+
         logger.info(
             "generating out-of-fold CV outcome estimates with {}".format(self.model_mu)
         )
-        self._outcome_estimate(X, treatment, y)
+        self._outcome_estimate(X, treatment, y, folds=folds)
 
         if dhat is not None:
             self._tau_pred = dhat
 
         if p is None:
-            self._treatment_estimate(X, treatment)
+            self._treatment_estimate(X, treatment, folds=folds)
         else:
             self._w_pred = np.clip(p, *clip_bounds)
 
