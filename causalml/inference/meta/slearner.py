@@ -5,7 +5,7 @@ from tqdm import tqdm
 from scipy.stats import norm
 from sklearn.dummy import DummyRegressor
 import statsmodels.api as sm
-from copy import deepcopy
+from copy import copy, deepcopy
 
 from causalml.inference.meta.base import BaseLearner
 from causalml.inference.meta.utils import (
@@ -169,6 +169,20 @@ class BaseSLearner(BaseLearner):
         else:
             return te, yhat_cs, yhat_ts
 
+    def _bootstrap_effects(self, X, treatment, y, n_bootstraps, bootstrap_size):
+        # fit replaces the models and group mapping. Keep the full fit intact
+        # even when a draw cannot be used for the interval.
+        learner = copy(self)
+        rng = check_random_state(self.random_state)
+        for _ in tqdm(range(n_bootstraps)):
+            effects = learner.bootstrap(X, treatment, y, size=bootstrap_size, rng=rng)
+            if not np.array_equal(learner.t_groups, self.t_groups):
+                raise ValueError(
+                    "Bootstrap sample must contain all treatment groups. "
+                    "Try increasing bootstrap_size."
+                )
+            yield effects
+
     def fit_predict(
         self,
         X,
@@ -210,30 +224,21 @@ class BaseSLearner(BaseLearner):
             treatment_np = to_numpy(treatment)
             y_np = to_numpy(y)
 
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_global = deepcopy(self.models)
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
 
             logger.info("Bootstrap Confidence Intervals")
-            rng = check_random_state(self.random_state)
-            for i in tqdm(range(n_bootstraps)):
-                te_b = self.bootstrap(
-                    X, treatment_np, y_np, size=bootstrap_size, rng=rng
-                )
-                te_bootstraps[:, :, i] = te_b
+            draws = self._bootstrap_effects(
+                X, treatment_np, y_np, n_bootstraps, bootstrap_size
+            )
+            for i, effects in enumerate(draws):
+                te_bootstraps[:, :, i] = effects
 
             te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
             te_upper = np.percentile(
                 te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models = deepcopy(models_global)
 
             return (te, te_lower, te_upper)
 
@@ -308,19 +313,14 @@ class BaseSLearner(BaseLearner):
         if not bootstrap_ci:
             return ate, ate_lb, ate_ub
         else:
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            models_global = deepcopy(self.models)
-
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
 
-            rng = check_random_state(self.random_state)
-            for n in tqdm(range(n_bootstraps)):
-                ate_b = self.bootstrap(
-                    X, treatment_np, y_np, size=bootstrap_size, rng=rng
-                )
-                ate_bootstraps[:, n] = ate_b.mean(axis=0)
+            draws = self._bootstrap_effects(
+                X, treatment_np, y_np, n_bootstraps, bootstrap_size
+            )
+            for i, effects in enumerate(draws):
+                ate_bootstraps[:, i] = effects.mean(axis=0)
 
             ate_lower = np.percentile(
                 ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
@@ -328,11 +328,6 @@ class BaseSLearner(BaseLearner):
             ate_upper = np.percentile(
                 ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
             )
-
-            # set member variables back to global (currently last bootstrapped outcome)
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.models = deepcopy(models_global)
 
             return ate, ate_lower, ate_upper
 
