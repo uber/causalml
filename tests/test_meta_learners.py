@@ -2788,6 +2788,98 @@ def test_BaseDRClassifier(generate_classification_data):
     assert te_separate.shape == te.shape
 
 
+def test_BaseDRClassifier_handles_imbalanced_outcomes():
+    n = 90
+    rng = np.random.RandomState(42)
+
+    X = rng.normal(size=(n, 3))
+    treatment = np.tile([0, 1], n // 2)
+
+    # Reproduce the original three-fold KFold partition.
+    folds = [
+        test_idx
+        for _, test_idx in KFold(
+            n_splits=3,
+            shuffle=True,
+            random_state=42,
+        ).split(X)
+    ]
+
+    # Concentrate all positive outcomes in one partition,
+    # while retaining positive observations in both treatment arms.
+    y = np.zeros(n, dtype=int)
+
+    for arm in (0, 1):
+        arm_indices = folds[0][treatment[folds[0]] == arm]
+        y[arm_indices[:3]] = 1
+
+    assert np.unique(y).size == 2
+    assert np.unique(y[treatment == 0]).size == 2
+    assert np.unique(y[treatment == 1]).size == 2
+
+    model = BaseDRClassifier(
+        control_outcome_learner=LogisticRegression(),
+        treatment_outcome_learner=LogisticRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    model.fit(
+        X=X,
+        treatment=treatment,
+        y=y,
+        p=np.full(n, 0.5),
+        seed=42,
+    )
+
+    predictions = model.predict(X)
+
+    assert predictions.shape == (n, 1)
+    assert np.isfinite(predictions).all()
+
+
+def test_BaseDRClassifier_rejects_insufficient_outcome_strata():
+    n = 90
+    rng = np.random.RandomState(42)
+
+    X = rng.normal(size=(n, 3))
+    treatment = np.tile([0, 1], n // 2)
+    y = np.zeros(n, dtype=int)
+
+    folds = [
+        test_idx
+        for _, test_idx in KFold(
+            n_splits=3,
+            shuffle=True,
+            random_state=42,
+        ).split(X)
+    ]
+
+    # Put only two positive observations from each arm in the same
+    # validation partition. KFold then leaves one training partition
+    # without positive observations.clear
+    for arm in (0, 1):
+        arm_indices = folds[0][treatment[folds[0]] == arm]
+        y[arm_indices[:2]] = 1
+
+    model = BaseDRClassifier(
+        control_outcome_learner=LogisticRegression(),
+        treatment_outcome_learner=LogisticRegression(),
+        treatment_effect_learner=LinearRegression(),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="at least 3 observations in every observed treatment/outcome combination",
+    ):
+        model.fit(
+            X=X,
+            treatment=treatment,
+            y=y,
+            p=np.full(n, 0.5),
+            seed=42,
+        )
+
+
 def test_BaseDRClassifier_fits_effect_on_outcome_probabilities():
     class ProbaLogisticRegression(LogisticRegression):
         def predict(self, X):
