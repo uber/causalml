@@ -254,3 +254,19 @@ def test_drlearner_bootstrap_matches_series_by_position():
         bootstrap(lambda values: pd.Series(values, index=index)),
         bootstrap(np.asarray),
     )
+
+
+@pytest.mark.parametrize("method", ["fit_predict", "estimate_ate"])
+def test_slearner_bootstrap_rejects_missing_treatment_group(method):
+    X = np.arange(21.0).reshape(-1, 1)
+    w = np.repeat([0, 1, 2], [10, 10, 1])
+    y = w.astype(float) ** 2
+    # The first draw omits group 2. Its effect must not be copied from group 1.
+    learner = BaseSRegressor(LinearRegression(), random_state=0)
+    with pytest.raises(ValueError, match="treatment groups"):
+        if method == "fit_predict":
+            learner.fit_predict(X, treatment=w, y=y, return_ci=True, n_bootstraps=1)
+        else:
+            learner.estimate_ate(X, treatment=w, y=y, bootstrap_ci=True, n_bootstraps=1)
+
+    np.testing.assert_allclose(learner.predict(X), np.tile([1.0, 4.0], (len(X), 1)))
