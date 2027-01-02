@@ -1,4 +1,4 @@
-from copy import deepcopy
+from copy import copy, deepcopy
 import logging
 import numpy as np
 from sklearn.utils import check_random_state
@@ -257,6 +257,22 @@ class BaseXLearner(BaseLearner):
         else:
             return te, dhat_cs, dhat_ts
 
+    def _bootstrap_effects(self, X, treatment, y, p, n_bootstraps, bootstrap_size):
+        # fit replaces the fitted models, propensities and arm mapping. Keep
+        # those updates off the full fit, including when a draw fails.
+        learner = copy(self)
+        rng = check_random_state(self.random_state)
+        for _ in tqdm(range(n_bootstraps)):
+            effects = learner.bootstrap(
+                X, treatment, y, p, size=bootstrap_size, rng=rng
+            )
+            if not np.array_equal(learner.t_groups, self.t_groups):
+                raise ValueError(
+                    "Bootstrap sample must contain all treatment groups. "
+                    "Try increasing bootstrap_size."
+                )
+            yield effects
+
     def fit_predict(
         self,
         X,
@@ -312,45 +328,21 @@ class BaseXLearner(BaseLearner):
             treatment_np = to_numpy(treatment)
             y_np = to_numpy(y)
 
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            model_mu_c_global = self.model_mu_c
-            models_mu_c_global = self.models_mu_c
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_c_global = deepcopy(self.models_tau_c)
-            models_tau_t_global = deepcopy(self.models_tau_t)
-            propensity_global = self.propensity
-            propensity_model_global = getattr(self, "propensity_model", None)
-            var_c_global, vars_c_global = self.var_c, self.vars_c
-            vars_t_global = self.vars_t
             te_bootstraps = np.zeros(
                 shape=(n_rows(X), self.t_groups.shape[0], n_bootstraps)
             )
 
             logger.info("Bootstrap Confidence Intervals")
-            rng = check_random_state(self.random_state)
-            for i in tqdm(range(n_bootstraps)):
-                te_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
-                )
-                te_bootstraps[:, :, i] = te_b
+            draws = self._bootstrap_effects(
+                X, treatment_np, y_np, p, n_bootstraps, bootstrap_size
+            )
+            for i, effects in enumerate(draws):
+                te_bootstraps[:, :, i] = effects
 
             te_lower = np.percentile(te_bootstraps, (self.ate_alpha / 2) * 100, axis=2)
             te_upper = np.percentile(
                 te_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=2
             )
-
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.model_mu_c = model_mu_c_global
-            self.models_mu_c = models_mu_c_global
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau_c = deepcopy(models_tau_c_global)
-            self.models_tau_t = deepcopy(models_tau_t_global)
-            self.propensity = propensity_global
-            self.propensity_model = propensity_model_global
-            self.var_c, self.vars_c = var_c_global, vars_c_global
-            self.vars_t = vars_t_global
 
             return (te, te_lower, te_upper)
 
@@ -457,27 +449,14 @@ class BaseXLearner(BaseLearner):
             return ate, ate_lb, ate_ub
         else:
             y_np = to_numpy(y)
-            t_groups_global = self.t_groups
-            _classes_global = self._classes
-            model_mu_c_global = self.model_mu_c
-            models_mu_c_global = self.models_mu_c
-            models_mu_t_global = deepcopy(self.models_mu_t)
-            models_tau_c_global = deepcopy(self.models_tau_c)
-            models_tau_t_global = deepcopy(self.models_tau_t)
-            propensity_global = self.propensity
-            propensity_model_global = getattr(self, "propensity_model", None)
-            var_c_global, vars_c_global = self.var_c, self.vars_c
-            vars_t_global = self.vars_t
-
             logger.info("Bootstrap Confidence Intervals for ATE")
             ate_bootstraps = np.zeros(shape=(self.t_groups.shape[0], n_bootstraps))
 
-            rng = check_random_state(self.random_state)
-            for n in tqdm(range(n_bootstraps)):
-                cate_b = self.bootstrap(
-                    X, treatment_np, y_np, p, size=bootstrap_size, rng=rng
-                )
-                ate_bootstraps[:, n] = cate_b.mean(axis=0)
+            draws = self._bootstrap_effects(
+                X, treatment_np, y_np, p, n_bootstraps, bootstrap_size
+            )
+            for i, effects in enumerate(draws):
+                ate_bootstraps[:, i] = effects.mean(axis=0)
 
             ate_lower = np.percentile(
                 ate_bootstraps, (self.ate_alpha / 2) * 100, axis=1
@@ -486,17 +465,6 @@ class BaseXLearner(BaseLearner):
                 ate_bootstraps, (1 - self.ate_alpha / 2) * 100, axis=1
             )
 
-            self.t_groups = t_groups_global
-            self._classes = _classes_global
-            self.model_mu_c = model_mu_c_global
-            self.models_mu_c = models_mu_c_global
-            self.models_mu_t = deepcopy(models_mu_t_global)
-            self.models_tau_c = deepcopy(models_tau_c_global)
-            self.models_tau_t = deepcopy(models_tau_t_global)
-            self.propensity = propensity_global
-            self.propensity_model = propensity_model_global
-            self.var_c, self.vars_c = var_c_global, vars_c_global
-            self.vars_t = vars_t_global
             return ate, ate_lower, ate_upper
 
 
