@@ -133,8 +133,8 @@ We are supporting to install the package through `conda`, in order to maintain t
 1. After a new release of the package, fork the repo.
 2. Create a new branch from the master branch.
 3. Edit the recipe:
-    - Update the version number [here](https://github.com/conda-forge/causalml-feedstock/blob/main/recipe/meta.yaml#L2) in `meta.yaml`
-    - Generate the new sha256 hash and update it [here](https://github.com/conda-forge/causalml-feedstock/blob/main/recipe/meta.yaml#L11):  the sha256 hash can get from PyPi; look for the SHA256 link next to the download link on PyPi package’s files page, e.g. https://pypi.org/project/causalml/#files
+    - Update the version number [here](https://github.com/conda-forge/causalml-feedstock/blob/main/recipe/recipe.yaml#L2) in `recipe.yaml`
+    - Generate the new sha256 hash and update it [here](https://github.com/conda-forge/causalml-feedstock/blob/main/recipe/recipe.yaml#L10):  the sha256 hash can get from PyPi; look for the SHA256 link next to the download link on PyPi package’s files page, e.g. https://pypi.org/project/causalml/#files
     - Reset the build number to 0
     - Update the dependencies if needed
 4. Submit the PR and the recipe will automatically be built;
