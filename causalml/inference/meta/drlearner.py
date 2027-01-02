@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 from scipy.stats import norm
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, StratifiedKFold
 from tqdm import tqdm
 
 try:
@@ -136,6 +136,11 @@ class BaseDRLearner(BaseLearner):
         # instead of AttributeError when called before fit().
         self.propensity = {}
 
+    def _make_split_indices(self, treatment, y, seed):
+        """Create the three cross-fitting partitions."""
+        cv = KFold(n_splits=3, shuffle=True, random_state=seed)
+        return [index for _, index in cv.split(y)]
+
     def fit(self, X, treatment, y, p=None, seed=None):
         """Fit the inference model.
 
@@ -198,8 +203,11 @@ class BaseDRLearner(BaseLearner):
         # Kept to recompute the out-of-fold outcome predictions in estimate_ate().
         self._cv_seed = seed
         self._fit_data = _data_fingerprint(X, treatment_np)
-        cv = KFold(n_splits=3, shuffle=True, random_state=seed)
-        split_indices = [index for _, index in cv.split(y_np)]
+        split_indices = self._make_split_indices(
+            treatment=treatment_np,
+            y=y_np,
+            seed=seed,
+        )
 
         self.models_mu_c = [
             deepcopy(_control_outcome_learner),
@@ -306,7 +314,7 @@ class BaseDRLearner(BaseLearner):
                 self.models_tau[group][ifold].fit(X_filt, dr)
 
         # Keep only the fold number per sorted observation, not the training
-        # data or predictions. This preserves the original seeded KFold split.
+        # data or predictions. This preserves the seeded split used during fit.
         digest, order = _row_order(
             X, treatment_np, y_np, self.propensity if p is None else p
         )
@@ -775,6 +783,76 @@ class BaseDRClassifier(BaseDRLearner):
             control_name=control_name,
             p_clip_bounds=p_clip_bounds,
         )
+
+    def _make_split_indices(self, treatment, y, seed):
+        """Create cross-fitting partitions for classifier outcome models."""
+        treatment = np.asarray(treatment)
+        y = np.asarray(y)
+
+        def valid_training_splits(split_indices):
+            for test_idx in split_indices:
+                train_mask = np.ones(len(y), dtype=bool)
+                train_mask[test_idx] = False
+
+                for arm in np.unique(treatment):
+                    arm_mask = treatment == arm
+
+                    # Preserve support for treatment arms with a constant outcome.
+                    if np.unique(y[arm_mask]).size < 2:
+                        continue
+
+                    if np.unique(y[train_mask & arm_mask]).size < 2:
+                        return False
+
+            return True
+
+        # Preserve the original KFold behavior whenever it is valid.
+        cv = KFold(n_splits=3, shuffle=True, random_state=seed)
+        split_indices = [test_idx for _, test_idx in cv.split(y)]
+
+        if valid_training_splits(split_indices):
+            return split_indices
+
+        # KFold produced a training partition without both outcome classes.
+        # Retry with joint treatment/outcome stratification.
+        joint_keys = list(zip(treatment.tolist(), y.tolist()))
+        key_to_label = {
+            key: index for index, key in enumerate(dict.fromkeys(joint_keys))
+        }
+        joint_labels = np.asarray(
+            [key_to_label[key] for key in joint_keys],
+            dtype=int,
+        )
+
+        # Count only combinations that actually occur in the data.
+        joint_counts = np.bincount(joint_labels)
+
+        if joint_counts.min() < 3:
+            raise ValueError(
+                "BaseDRClassifier requires at least 3 observations in every "
+                "observed treatment/outcome combination for stratified "
+                "3-fold cross-fitting. The smallest combination contains "
+                f"{joint_counts.min()} observations."
+            )
+
+        cv = StratifiedKFold(
+            n_splits=3,
+            shuffle=True,
+            random_state=seed,
+        )
+
+        split_indices = [
+            test_idx for _, test_idx in cv.split(np.zeros(len(y)), joint_labels)
+        ]
+
+        if not valid_training_splits(split_indices):
+            raise ValueError(
+                "Unable to construct valid cross-fitting partitions containing "
+                "both outcome classes in every treatment arm with variable "
+                "outcomes."
+            )
+
+        return split_indices
 
     def _predict_outcome(self, model, X):
         return predict_positive_proba(model, X)
